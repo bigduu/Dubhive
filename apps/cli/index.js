@@ -1,18 +1,27 @@
+import { mkdirSync } from 'node:fs';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { lockWorkspace, openJournal } from './journal.js';
 import { check, label } from './local.js';
-import { daemon, setup } from './service.js';
+import { daemon, moveDevice, setup } from './service.js';
+import { installService, serviceStatus, uninstallService } from './autostart.js';
 
 const usage = [
+  'dubhive connect --server URL (--code CODE | --code-stdin) [--pin SHA256] [--foreground]',
+  '  可选 --name 设备名 --workspace /absolute/path --config /absolute/client.json --bamboo /absolute/bamboo',
+  '  默认创建独立工作目录并安装用户登录时自动启动的后台服务。--foreground 仅在当前终端运行。',
+  'dubhive service install [--server HTTPS_URL --pin SHA256]',
+  'dubhive service status',
+  'dubhive service uninstall',
   'dubhive setup --server URL (--code CODE | --code-stdin) --workspace /absolute/path [--name Mac] [--bamboo /usr/local/bin/bamboo] [--config /absolute/path.json]',
   'dubhive status',
   'dubhive daemon start',
   '使用 --code-stdin 从标准输入读取单行配对码。',
   '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个项目。',
-  '常驻进程在前台运行。派工将使用本机执行端、账号和工具权限，请只绑定信任的项目和工作区。',
+  'daemon start 在前台运行。派工将使用本机执行端、账号和工具权限，请只绑定信任的项目和工作区。',
 ].join('\n');
 
 async function pairingCode() {
@@ -38,54 +47,111 @@ function status(journal, profile) {
     receipt && !last.acknowledged ? '回执待确认' : '', receipt?.notice ?? '');
 }
 
+function parse(args, keys, flags = []) {
+  const options = Object.fromEntries(keys.map(key => [key, { type: 'string' }]));
+  for (const key of flags) options[key] = { type: 'boolean' };
+  try {
+    // A base64url pairing code may begin with a hyphen.
+    const code = args.indexOf('--code');
+    if (code >= 0 && /^-[\w-]{23}$/.test(args[code + 1])) args.splice(code, 2, '--code=' + args[code + 1]);
+    return parseArgs({ args, options }).values;
+  } catch { check(false, usage); }
+}
+
+async function register(journal, args, connect) {
+  const keys = ['server', 'code', 'name', 'workspace', 'bamboo', 'config', 'pin'];
+  const parsed = parse(args, keys, connect ? ['code-stdin', 'foreground'] : ['code-stdin']);
+  if (journal.profile()) {
+    const message = '本机已注册。用 dubhive service install 启用自启，或用独立的 DUBHIVE_CLIENT_HOME 登记新设备。';
+    check(!connect, message);
+    console.log(message);
+    return false;
+  }
+  if (parsed['code-stdin']) {
+    check(parsed.code === undefined, '请只选择一种配对码输入方式。');
+    parsed.code = await pairingCode();
+  }
+  if (connect && parsed.workspace === undefined) {
+    parsed.workspace = join(journal.home, 'workspace');
+    mkdirSync(parsed.workspace, { recursive: true, mode: 0o700 });
+  }
+  await setup(journal, parsed);
+  return parsed.foreground;
+}
+
+async function foreground(journal, profile) {
+  const lock = lockWorkspace(profile.workspace);
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  console.log('Client 正在前台运行，按 Ctrl+C 停止。');
+  try { await daemon(journal, profile, controller.signal); }
+  finally { lock.close(); }
+}
+
+function describe({ installed, running, manager, label }) {
+  console.log('登录自启', installed ? '已安装' : '未安装', manager, label ?? '');
+  console.log('后台服务', running ? '运行中' : '未运行');
+}
+
+async function install(home) {
+  const started = Date.now();
+  try {
+    const result = await installService(home);
+    describe(result);
+  } catch (error) {
+    check(false, '已保留设备登记。' + (error.notice ?? '安装自启失败。') +
+      ' 可重试 dubhive service install 或用 dubhive daemon start 前台接单。');
+  }
+  // A running process alone is not evidence that the server saw this device.
+  const journal = openJournal(home, true);
+  try {
+    while (Date.now() - started < 10000) {
+      if (Date.parse(journal.status().seen) >= started) {
+        console.log('设备已上线。关闭终端后仍可接单。');
+        return;
+      }
+      await delay(250);
+    }
+    check(false, '已安装自启，尚未确认新心跳。请使用 dubhive status 和 dubhive service status 核对。');
+  } finally { journal.close(); }
+}
+
+async function service(home, [action, ...args]) {
+  if (action === 'status' && !args.length) return describe(await serviceStatus(home));
+  if (action === 'uninstall' && !args.length) return describe(await uninstallService(home));
+  check(action === 'install', usage);
+  const options = parse(args, ['server', 'pin']);
+  const move = options.server !== undefined || options.pin !== undefined;
+  const journal = openJournal(home, !move);
+  try {
+    check(journal.profile(), '设备尚未注册，请先运行配对页中的 connect 命令。');
+    if (move) await moveDevice(journal, options);
+  } finally { journal.close(); }
+  await install(home);
+}
+
 async function main([command, ...args]) {
   if (!command || ['help', '--help', '-h'].includes(command)) return console.log(usage);
-  const start = command === 'daemon' && args.length === 1 && args[0] === 'start';
-  check(start || command === 'setup' || (command === 'status' && !args.length), usage);
   const home = process.env.DUBHIVE_CLIENT_HOME ?? join(homedir(), '.dubhive', 'client');
   check(isAbsolute(home), '请使用绝对路径设置 DUBHIVE_CLIENT_HOME。');
   process.umask(0o077);
+  if (command === 'service') return service(home, args);
+  const start = command === 'daemon' && args.length === 1 && args[0] === 'start';
+  const connect = command === 'connect';
+  check(start || connect || command === 'setup' || (command === 'status' && !args.length), usage);
   const journal = openJournal(home, command === 'status');
   try {
-    if (command === 'setup') {
-      const options = Object.fromEntries(['server', 'code', 'name', 'workspace', 'bamboo', 'config'].map(key => [key, { type: 'string' }]));
-      options['code-stdin'] = { type: 'boolean' };
-      let parsed;
-      try {
-        // Pairing codes are base64url and can begin with a hyphen.
-        const code = args.indexOf('--code');
-        if (code >= 0 && /^-[\w-]{23}$/.test(args[code + 1])) args.splice(code, 2, '--code=' + args[code + 1]);
-        parsed = parseArgs({ args, options }).values;
-      } catch {
-        check(false, usage);
-      }
-      if (parsed['code-stdin']) {
-        check(parsed.code === undefined, '请只选择一种配对码输入方式。');
-        parsed.code = await pairingCode();
-      }
-      if (journal.profile()) console.log('本机已注册。登记其他设备或项目请使用独立的数据目录。');
-      else await setup(journal, parsed);
-    }
+    const attached = (connect || command === 'setup') && await register(journal, args, connect);
     const profile = journal.profile();
-    check(profile, '本机尚未注册，请先运行 dubhive setup。');
+    check(profile, '本机尚未注册，请先运行配对页中的 connect 命令。');
     status(journal, profile);
-    if (command === 'setup') console.log('运行 dubhive daemon start 开始前台接单。');
-    if (start) {
-      const lock = lockWorkspace(profile.workspace);
-      const controller = new AbortController();
-      const stop = () => controller.abort();
-      process.once('SIGINT', stop);
-      process.once('SIGTERM', stop);
-      console.log('Client 正在前台运行，按 Ctrl+C 停止。');
-      try {
-        await daemon(journal, profile, controller.signal);
-      } finally {
-        lock.close();
-      }
-    }
-  } finally {
-    journal.close();
-  }
+    if (command === 'setup') console.log('运行 dubhive service install 启用自启，或用 dubhive daemon start 前台接单。');
+    if (start || attached) return await foreground(journal, profile);
+  } finally { journal.close(); }
+  // Release the exclusive writer before the managed daemon opens the journal.
+  if (connect) await install(home);
 }
 
 if (import.meta.main) {
