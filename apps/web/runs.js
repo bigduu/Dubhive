@@ -92,7 +92,7 @@ export function runTimeline(last, earlier, evidence, phases) {
     const line = h("div", "run-line", h("strong", "", step.name),
       h("span", "grow truncate", step.botName),
       head && h("code", { className: "run-sha", title: head }, head.slice(0, 8)),
-      h("small", "hint", proof && "退出 " + proof.exitCode + " · ", state))
+      h("small", "hint", proof && (proof.exitCode === 0 ? "测试通过 · " : "测试失败 · "), state))
     const style = failed ? " returned" : done ? " done" : ""
     return h("li", { className: "run-stage" + style, "data-step-index": index,
       "aria-current": item === last && !finished ? "step" : null },

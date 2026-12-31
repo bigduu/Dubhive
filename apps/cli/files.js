@@ -14,7 +14,7 @@ export async function sourceFiles(checkout, paths, write) {
     bytes += info.size;
     check(info.isFile() && info.nlink === 1 && await realpath(absolute) === absolute && bytes <= 128 * 1024,
       '登记的源码需为普通文件，合计不超过 128 KB。');
-    const source = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(absolute));
+    const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await readFile(absolute));
     check(!source.includes('\0'), '登记的源码须为 UTF-8 文本。');
     sources.set(path, source);
   }

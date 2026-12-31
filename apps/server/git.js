@@ -6,7 +6,7 @@ function fields(value, keys) {
 }
 
 function commit(value) {
-  check(typeof value === 'string' && /^[0-9a-f]{40}$/.test(value), '需要完整的 Git 提交编号。')
+  check(typeof value === 'string' && /^[0-9a-f]{40}$/.test(value) && value !== '0'.repeat(40), '需要完整的 Git 提交编号。')
   return value
 }
 

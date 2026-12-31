@@ -58,7 +58,7 @@ export function createDispatch(db, store, access, workflows) {
     check(plan ? b.botId == null && b.botRevision == null : b.workflowRevision == null,
       '请选择工作流或单个智能体。')
     const steps = plan?.steps.map(step => ({ ...step, ...binding(p, step) }))
-    const target = binding(p, steps?.[0] ?? b)
+    const target = binding(p, steps?.[0] ?? { botId: b.botId, botRevision: b.botRevision })
     const notes = distinct(list(b.knowledgeIds ?? [], '知识', 8), '知识').map(k => store.get(p, 'knowledge', k))
     check(Buffer.byteLength(JSON.stringify(notes)) <= 24000, '所选知识超过 24 KB，请减少条目。')
     if (b.knowledgeRevisions) {
@@ -104,7 +104,7 @@ export function createDispatch(db, store, access, workflows) {
       a.notice = message + ' 已停止自动交接，请人工核对交付。'
       return false
     }
-    const failedCheck = a.git?.check && a.git.check.exitCode !== 0
+    const failedCheck = (a.git?.check?.exitCode ?? 0) !== 0
     const failed = failedCheck || /^DUBHIVE_REWORK(?:\r?\n|$)/.test(a.summary)
     a.outcome = failed ? 'fail' : 'pass'
     const index = failed ? flow.steps[flow.index].onFailure : flow.index + 1

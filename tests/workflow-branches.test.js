@@ -120,7 +120,7 @@ test('review feedback and a failed check both return to development, preserving 
 
 test('a third unsuccessful QA check exhausts the default budget without queuing another write', async () => {
   await using server = localServer()
-  const { agent, dispatch, board } = await fixture(server)
+  const { agent, dispatch, board, post, route } = await fixture(server)
   const dev = await agent('开发', 'write')
   const qa = await agent('测试', 'test', 0)
   const runId = await dispatch([dev, qa])
@@ -133,6 +133,10 @@ test('a third unsuccessful QA check exhausts the default budget without queuing 
   const { assignments, tickets } = await board()
   expect(assignments.map(a => a.status)).toEqual(['handed_off', 'returned', 'handed_off', 'returned', 'handed_off', 'review'])
   expect(assignments.at(-1)).toMatchObject({ handoffStopped: true, workflow: { runId, reworks: 2 } })
+  const review = { operationId: 'decision', version: tickets[0].version, note: '需处理剩余失败用例' }
+  await post(route + 'review', { ...review, decision: 'accept' }, 409)
+  await post(route + 'review', { ...review, decision: 'rework' })
+  expect((await board()).tickets[0].status).toBe('backlog')
   expect(tickets[0].status).toBe('review')
   expect(await dev.poll()).toBeNull()
 })
@@ -191,13 +195,17 @@ test('only the write step supplies a new head and QA must report its registered 
 
 test('incompatible repositories, absent checks and invalid failure routes cannot be scheduled', async () => {
   await using server = localServer()
-  const { agent, save, board } = await fixture(server)
+  const { agent, save, board, post, route } = await fixture(server)
   const dev = await agent('开发', 'write')
   const reader = await agent('复核', 'read')
   const plain = await agent('文档')
   const other = await agent('另一仓库', 'read', 0, { repository: 'another-repo' })
   const unconfigured = await agent('未注册检查', 'test', 0, { check: null })
   const qa = await agent('验证', 'test', 0)
+  await post(route + 'dispatch', { operationId: 'direct', version: (await board()).tickets[0].version,
+    botId: dev.step.botId, botRevision: dev.step.botRevision, mode: 'write' }, 409)
+  const old = await agent('旧基准', 'read', 0, { base: 'f'.repeat(40) })
+  await save([dev.step, old.step], 1, 409)
   await save([dev.step, other.step], 1, 409)
   await save([dev.step, unconfigured.step], 1, 409)
   await save([{ ...plain.step, mode: 'write' }], 1, 409)

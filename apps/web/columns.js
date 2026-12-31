@@ -70,9 +70,15 @@ export function editColumns(ctx, focusId) {
       const next = tool("右移", "right", () => move(1))
       next.disabled = index + 1 === columns.length
       const visible = h("input", { type: "checkbox", checked: !column.hidden, "aria-label": "显示该列",
-        onchange: e => { column.hidden = !e.target.checked; preview() } })
+        onchange: e => {
+          column.hidden = !e.target.checked
+          preview()
+        } })
       const input = h("input", { name: "columnName", value: column.name, placeholder: "列名", required: true,
-        maxLength: 24, "aria-label": "列名", oninput: e => { column.name = e.target.value; preview() } })
+        maxLength: 24, "aria-label": "列名", oninput: e => {
+          column.name = e.target.value
+          preview()
+        } })
       const remove = tool("删除列", "cross", () => {
         columns.splice(index, 1)
         render()

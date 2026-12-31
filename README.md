@@ -24,21 +24,49 @@ Expand a project in the sidebar to see its tickets. **全部工单** lists ticke
 ## Project workflow and board
 
 - Open **项目属性 → 工作流** on the overview or **… → 工作流** in the project header. Each row explains who handles a stage. In ticket properties, click the workflow name to see the current stage. Click a column in the overview progress section to filter tickets. Switch between board and list in **工单看板**.
-- Project administrators can rename, hide, and reorder columns under **工作流 → 自定义列**. They can also add and remove manual columns for that project. Removing one returns its tickets to **待办**. Built-in columns cannot be deleted. The list includes hidden columns.
+- Project administrators can rename, hide, and reorder columns under **工作流 → 自定义列**. They can also add and remove manual columns for that project. Removal uses **待办** when visible, then the first visible manual column. With every manual column hidden, tickets remain accessible in **待办** through the list. Built-in columns cannot be deleted. The list includes hidden columns.
 - **待规划** is the backlog. **待办** is the default for new tickets. Dispatchers can sort in a column and move tickets between these columns, **已阻塞**, and custom columns. Use the move handle for keyboard access. A drop on **待执行** or **进行中** requires agent selection and confirmation. Only the device can start execution.
 - Drag scheduled or queued tickets back to a manual column to confirm cancellation. Reviewers can drag a delivery from **待验收** to **已验收** to confirm acceptance, or back to a manual column to request rework with a reason. Moving between manual columns never starts an agent.
 - Click a ticket to open its permanent page. Shift-click previews it on the right. Cmd/Ctrl-click opens a new tab. During execution, the project event stream updates elapsed time, tool activity, and partial response text. The page continues polling during a disconnect.
 
 ### Run a sequence of agents
 
-1. Open **… → 工作流 → 工作流库** or use the board menu. Project administrators can start from a blank workflow or copy a delivery, content, or community template. Order one to eight steps, choose a bound project agent for each, and add instructions. An agent can serve more than one step.
+1. Open **… → 工作流 → 工作流库** or use the board menu. Project administrators can start from a blank workflow or copy a Git delivery, text delivery, content, or community template. Order one to eight steps, choose a bound project agent for each, and add instructions. An agent can serve more than one step.
 2. Optionally choose a default. On the ticket, check the agents, devices, Skills, MCP connections, and attachments before dispatching or scheduling. The default only preselects the form. Dispatchers can still explicitly select one agent.
-3. In the delivery preset, development hands off to Review, then QA, then a human reviewer. Expand earlier steps on the ticket to read the evidence. Each agent receives the selected project context and all prior text deliveries from this run. Devices do not synchronize files or repositories.
-4. **停止后续交接** stops future handoffs and lets the active agent finish. An exact first line of `DUBHIVE_REWORK`, lost authorization, a changed next binding, or serialized upstream deliveries over 128 KiB route the delivery to a human for inspection. Early acceptance requires a reason. A human return starts no work by itself. Redispatch starts a new run at step one with only the return note from the previous run.
+3. In the delivery preset, development hands off to Review, then QA, then a human reviewer. Expand earlier steps on the ticket to read the evidence. Each agent receives the selected project context and all prior text deliveries from this run. Git steps also share the exact commit and check results.
+4. Set the failure route to a human or a specific earlier step. The exact first line `DUBHIVE_REWORK` requests a return. A nonzero test exit always fails the step. Git steps can return only to an earlier writer. The run shares a budget of one to five automatic returns, default two. Existing workflows without a failure target still pause for a human.
 5. Editing the definition does not change the steps or input snapshot of an authorized run. Disabling the workflow clears its default selection, cancels unstarted work, and stops future handoffs. Reconfirm agent bindings after agent revisions change.
 6. A space administrator who also manages the project may review and publish generic workspace templates. Other projects can see the names and instructions. Remove private information before publishing. Bindings are excluded. Copies are independent of template updates.
 
 Link to the library with `/?project=<project-id>&view=workflows`. Dispatch takes either `workflowId` and `workflowRevision`, or `botId` and `botRevision`. Recording a delivery and enqueuing the next step share one SQLite transaction. Replaying the same receipt never enqueues another copy.
+
+Automatic returns preserve the latest write and include earlier reviews and test output. Expand any attempt on the ticket. **停止后续交接**, lost permissions, changed bindings, exhausted returns or more than 128 KiB of serialized upstream evidence stop automatic routing for inspection. Failed or incomplete Git workflows require rework. A new dispatch after human rework starts at the pinned base with the return note.
+
+### Local Git handoff and QA
+
+1. Use a trusted local bare repository. Each client needs a working clone at its root, a separate pairing code and its own `DUBHIVE_CLIENT_HOME`. Use identical fetch and push URLs pointing to an absolute local path or a hostless `file:///` URL. Only regular files are supported. Symlinks and submodules are excluded.
+2. Pass `--config /absolute/path/qa.json` during setup. Replace the base below with the full 40-character output of `git rev-parse HEAD` and set the actual executable path. Use the same repository alias and base for each client. Only the test client needs `check`.
+
+```json
+{
+  "git": {
+    "repository": "dubhive",
+    "remote": "origin",
+    "base": "<git rev-parse HEAD>",
+    "check": {
+      "name": "bun test tests/columns.test.js",
+      "command": "/opt/homebrew/bin/bun",
+      "args": ["test", "tests/columns.test.js"]
+    }
+  }
+}
+```
+
+3. Copy **Git 研发交付** in the workflow library. Bind agents to write, read-only review and test steps. Git clients serve only Git workflows. Each step runs in a fresh temporary checkout. The developer edits files and the client publishes a commit on a new `refs/heads/dubhive/<runId>/<assignmentId>` branch. Subsequent clients verify the exact commit. Original working copies and the main branch remain untouched.
+4. The QA client runs the locally configured executable directly without a shell. A ten-minute timeout yields exit code 124. The ticket records the check name, duration, exit code and up to 8,000 trailing characters of output. An agent cannot override a failing exit. Review and test checkouts must stay clean, including ignored files. Write caches and build artifacts elsewhere.
+5. For ACP agents without interactive file permissions, optionally set `"files": ["apps/server/columns.js", "tests/columns.test.js"]` inside `git`. The client supplies up to 16 existing UTF-8 files totaling 128 KiB as model context. Writers return exact text replacements. Keep sensitive files out of this list.
+
+Use trusted projects and hosts. Test code runs with the local account's permissions. Temporary checkouts do not provide OS isolation. Test logs and agent output are visible to project members and subsequent agents. Inspect the delivery branch and integrate it separately after approval.
 
 ## Give people access
 
@@ -73,7 +101,7 @@ As project administrator, choose **智能体 → 新建智能体**. Enter the ag
 
 ### Local configuration
 
-To configure local resources, add `--config` with the absolute path of a JSON file to the initial `setup` command. The file can be up to 1 MiB. All three top-level fields are optional.
+To configure local resources, add `--config` with the absolute path of a JSON file to the initial `setup` command. The file can be up to 1 MiB. The resource fields below and the separate Git configuration are optional.
 
 | Field | Value |
 | --- | --- |
