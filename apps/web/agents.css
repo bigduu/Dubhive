@@ -1,0 +1,74 @@
+.agent-empty {
+  display: flex;
+  min-height: min(68dvh, 640px);
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+.agent-symbol {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 5px;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--copy);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+}
+.agent-symbol .icon { width: 22px; height: 22px; }
+.agent-empty h2 { font-size: 16px; }
+.agent-empty .hint { max-width: 340px; text-wrap: balance; }
+.agent-empty .actions { justify-content: center; margin-top: 10px; }
+.agent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
+  gap: 12px;
+  align-items: start;
+}
+.agent-card { padding: 16px; }
+.agent-card h3 { font-size: 14px; }
+.agent-card .tool { margin-right: -6px; }
+.agent-card .avatar { border-radius: 9px; }
+.agent-card .prose { margin: 13px 0; line-height: 1.65; }
+.agent-facts, .agent-setup {
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  padding-top: 12px;
+}
+.agent-facts {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 0;
+}
+.agent-facts dd { margin: 0; color: var(--copy); overflow-wrap: anywhere; }
+.agent-setup, .agent-note, .agent-endpoint { display: flex; align-items: center; gap: 9px; }
+.agent-setup .quiet { font-size: 12px; color: var(--ink); padding: 4px 6px; min-height: 27px; }
+.agent-setup .icon { width: 15px; height: 15px; }
+
+.agent-editor .dialog-head, .agent-editor .dialog-foot { padding-block: 15px; }
+.agent-editor .dialog-body { gap: 15px; padding-block: 18px; }
+.agent-editor .field { gap: 5px; }
+.agent-editor .field :is(input, textarea, select) { padding-block: 7px; }
+.agent-capabilities { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.agent-note, .agent-endpoint {
+  padding: 11px 13px;
+  border-radius: 7px;
+  background: var(--layer);
+  color: var(--muted);
+}
+.agent-endpoint strong { font-size: 13px; color: var(--copy); }
+.agent-editor :is(.hint, .choice small) { font-size: 12px; }
+.agent-editor .choices { border-radius: 7px; }
+.agent-editor .choice { padding: 9px 0; }
+.agent-editor .choice > span { min-width: 0; overflow-wrap: anywhere; }
+.agent-editor .choice:last-child { padding-bottom: 4px; }
+@media (max-width: 620px) {
+  .agent-card { padding: 13px; }
+  .agent-editor .dialog-foot { padding-bottom: max(15px, env(safe-area-inset-bottom)); }
+}
