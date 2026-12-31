@@ -1,41 +1,63 @@
-/* Registration follows one pairing, independently of the device list. */
-.connect-intro { display: flex; align-items: center; gap: 14px; }
-.connect-intro .hint { margin-top: 5px; }
-.connect-flow { --tint: color-mix(in srgb, var(--accent) 8%, white); }
-.connect-step { display: flex; align-items: start; gap: 13px; position: relative; }
-.connect-step + .connect-step { margin-top: 22px; }
+/* The command is scoped to the open pairing dialog. */
+#page[data-view=devices] > .empty { background: var(--surface); border-color: var(--border); border-radius: 9px; }
+dialog.connect-dialog { width: min(508px, 95vw); }
+.connect-dialog .dialog-head { border-bottom: none; padding-bottom: 2px; }
+.connect-dialog .dialog-head h2 { font-size: 19px; font-weight: 640; }
+.connect-dialog .dialog-foot { padding-block: 13px; }
+.connect-dialog .dialog-body { gap: 16px; padding-block: 18px; }
+.connect-step, .connect-receipt { display: flex; align-items: flex-start; gap: 12px; position: relative; }
+.connect-step + .connect-step { margin-top: 18px; }
 .connect-step:first-child::before {
-  content: ""; position: absolute; width: 1px; left: 12px; top: 31px; bottom: -16px; background: var(--line);
+  content: ""; position: absolute; width: 1px; left: 11px; top: 29px; bottom: -13px; background: var(--line);
 }
 .step-count {
-  flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%;
-  background: var(--tint); color: var(--accent); font-size: 12px; font-weight: 620;
+  flex: none; display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%;
+  background: var(--active); color: var(--copy); font-size: 12px; font-weight: 580;
 }
-.connect-step.done .step-count { background: var(--accent); color: white; }
-.step-count .icon { width: 14px; height: 14px; stroke-width: 2.5; }
-.connect-step h3 { margin: 2px 0 6px; }
+.connect-step h3 { margin: 2px 0 6px; font-size: 14px; }
+.connect-download, .connect-expiry, .connect-state {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; color: var(--muted); font-size: 12px;
+}
+.connect-download a { padding: 6px 10px; font-size: 13px; }
+.connect-download .hint { font-size: 12px; }
+.connect-step .field {
+  display: flex; flex-flow: row wrap; align-items: center; gap: 8px; margin: 8px 0;
+  font-size: 12px; color: var(--muted); font-weight: 450;
+}
+.connect-step .field select { width: auto; min-height: 31px; padding: 3px 8px; color: var(--ink); font-size: 13px; }
 .connect-step .command {
-  background: #f6f7fa; color: var(--ink); border-radius: 7px; padding: 11px 12px; gap: 9px; margin-top: 10px;
+  border: 1px solid var(--line); color: var(--ink); border-radius: 7px; padding: 10px 12px; margin-top: 8px;
 }
-.connect-step .command code { white-space: pre-wrap; font-size: 12px; line-height: 1.7; }
-.connect-step .command .tool { color: var(--muted); }
-.connect-step .command .tool:hover { background: var(--tint); color: var(--accent); }
-.connect-step .command [role=status] { display: block; color: var(--accent); font-size: 12px; }
-.connect-step details { margin-top: 9px; }
-.connect-step summary { font-size: 12px; }
-.connect-flow .pair-code {
-  margin-top: 11px; padding: 0; background: none; display: flex; gap: 4px 8px; flex-wrap: wrap;
-  align-items: center; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;
+.connect-step .command code { white-space: pre-wrap; min-width: 0; font-size: 12px; line-height: 1.65; }
+.connect-expiry { margin: 7px 0 12px; gap: 4px 6px; font-variant-numeric: tabular-nums; }
+.connect-expiry .icon { width: 13px; height: 13px; }
+.connect-clock { margin-right: 3px; }
+.connect-options summary { display: list-item; color: var(--copy); font-size: 12px; font-weight: 480; }
+.connect-options summary:hover { color: var(--accent); }
+.connect-options .hint { margin-top: 8px; font-size: 12px; }
+.connect-options dl {
+  margin: 9px 0 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 12px;
+  color: var(--copy); font-size: 12px; line-height: 1.55;
 }
-.connect-flow .pair-code code { font-size: 12px; color: inherit; user-select: all; }
-.connect-name { font-size: 13px; overflow-wrap: anywhere; }
-.connect-state { margin-right: auto; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 8px; }
-.connect-state::before { content: ""; width: 7px; height: 7px; background: #d79936; border-radius: 50%; }
-.connect-state.online::before { background: #526be3; }
+.connect-options dt { font-family: ui-monospace, monospace; }
+.connect-options dd { margin: 0; color: var(--muted); }
+.connect-options .pair-code { margin-top: 9px; padding: 0; background: none; color: var(--muted); font-size: 12px; }
+.connect-options .pair-code code { font-size: inherit; color: inherit; user-select: all; margin-left: 8px; }
+.connect-receipt { align-items: center; }
+.connect-name { overflow-wrap: anywhere; }
+.connect-receipt .hint { margin-top: 2px; }
+.connect-state { margin: 0 auto 0 4px; }
+.connect-state::before {
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--amber) 11%, transparent);
+}
+.connect-state.online::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--blue) 11%, transparent); }
+.connect-dialog .actions > [role=status]:not(.connect-state) { color: var(--muted); font-size: 12px; }
+.connect-dialog .actions > [role=status]:empty { display: none; }
+#copy-connect { min-width: 108px; }
 @media (max-width: 520px) {
+  .connect-dialog .dialog-body { padding-block: 14px; }
   .connect-step { gap: 9px; }
-  .connect-state { flex-basis: 100%; }
+  .connect-dialog .dialog-foot { padding-bottom: max(13px, env(safe-area-inset-bottom)); }
+  .connect-state.online { flex-basis: 100%; }
 }
-
-.connect-route .field { margin-block: 10px; }
-.connect-route .command + .hint { margin-top: 12px; }

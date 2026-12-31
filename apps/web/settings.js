@@ -116,19 +116,8 @@ function download(board) {
     : hint("请先在执行机准备好本机版本的 Dubhive CLI。")
 }
 
-function command(text) {
-  const status = h("span", { role: "status" })
-  return h("div", "command", h("div", "grow", h("code", "", text), status), tool("复制命令", "copy", async () => {
-    try {
-      await navigator.clipboard.writeText(text)
-      status.textContent = "已复制命令"
-    } catch { status.textContent = "请选中命令后手动复制" }
-  }))
-}
-
-function step(number, title, done, ...contents) {
-  return h("section", "connect-step" + (done ? " done" : ""),
-    h("span", "step-count", done ? icon("check") : number),
+function step(number, title, ...contents) {
+  return h("section", "connect-step", h("span", "step-count", number),
     h("div", "grow", h("h3", "", title), ...contents))
 }
 
@@ -136,88 +125,89 @@ function pairRequest(ctx, botId) {
   return { path: "pair", data: {}, after: result => guide(ctx, result.pairingId, result, botId) }
 }
 
-function connectionGuide(pending) {
-  const port = pending.clientPort
-  const guide = h("div", "connect-route")
-  const help = h("div")
-  const render = remote => {
-    const setup = remote ? "./dubhive setup --server http://127.0.0.1:" + port +
-      " --code-stdin --workspace /absolute/path/to/workspace --config /absolute/path/client.json"
-      : pending.command.replace(/^(?:\.\/)?dubhive /, "./dubhive ").replace("--code ", "--code=")
-    help.replaceChildren(...[
-      remote && hint("在执行机上，把 server-host 换成已授权的 SSH 主机名。建立转发后保持窗口开启。已有同端口的隧道可跳过这一步。"),
-      remote && command("ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:" + port + ":127.0.0.1:" + port + " server-host"),
-      hint(remote ? "另开终端，替换工作区与配置文件路径。运行后粘贴下方配对码并回车。" :
-        "在下载目录打开终端，把 --workspace 后的示例改成已授权目录的绝对路径。"),
-      command("chmod +x ./dubhive\n" + setup),
-    ].filter(Boolean))
-  }
-  if (port) {
-    const mode = select("执行位置", "connectionMode", [["local", "服务器本机"], ["remote", "其他机器 · SSH 隧道"]], "local")
-    mode.onchange = e => render(e.target.value === "remote")
-    guide.append(mode)
-  }
-  guide.append(help)
-  render(false)
-  return guide
+function heading(ctx, title) {
+  const { board } = ctx
+  return { title, className: "connect-dialog", eyebrow: board.projects.find(p => p.id === board.projectId).name }
+}
+const downloadStep = board => step(1, "下载到执行设备",
+  h("div", "connect-download", download(board), board.cliAvailable && hint("已下载可跳过")))
+const state = (text, online = false) => h("span", {
+  className: "connect-state" + (online ? " online" : ""), role: "status",
+}, text)
+
+function registerDevice(ctx, botId) {
+  ctx.dialog({
+    ...heading(ctx, "连接执行设备"),
+    fields: [h("div", "connect-flow", downloadStep(ctx.board),
+      step(2, "运行一条连接命令",
+        hint("自动创建独立工作区，尝试设置后台自启。客户端断线后会自动重连。"))),
+    hint("命令仅限本项目使用，10 分钟内有效。请只在可信设备上运行。")],
+    actions: [submit("生成连接命令", "arrow")],
+    onSubmit: () => pairRequest(ctx, botId),
+  })
 }
 
-// Only the issuing project can associate a registration with this pairing.
-// After registration, follow the public ID alone and discard the setup command.
-function guide(ctx, pairingId, pending, botId) {
-  const { board, closeModal, dialog, navigate } = ctx
-  const match = b => pairingId && b.devices.find(item => item.pairingId === pairingId)
-  const device = match(board)
-  const active = device?.online && !device.revoked
-  const expiry = pending && Date.parse(pending.expiresAt)
-  const waiting = !device && expiry > Date.now()
-  const clock = h("span")
-  const back = button(ctx.tab === "devices" ? "返回设备列表" : "返回智能体", null, closeModal)
-  const watch = b => {
-    const item = match(b)
-    return item && [item.id, item.online, item.revoked]
+function connectionGuide(ctx, pending, watch, live) {
+  const { board } = ctx
+  const legacy = !pending.connectCommand
+  const remote = !!(pending.clientUrl && pending.localConnectCommand)
+  const mode = remote && select("执行位置", "connectionMode", [
+    ["local", "服务器本机"], ["remote", "其他机器 · HTTPS"],
+  ], "remote")
+  const code = h("code", { id: "connect-command", dir: "ltr", translate: false })
+  const expiry = Date.parse(pending.expiresAt)
+  const clock = h("span", "connect-clock")
+  const status = h("span", { role: "status" })
+  const copy = button("复制命令", "copy", async () => {
+    if (Date.now() >= expiry) return live(ctx)
+    const command = code.textContent
+    try {
+      await navigator.clipboard.writeText(command)
+      if (code.isConnected && command === code.textContent) copy.replaceChildren(icon("check"), "已复制")
+    } catch {
+      if (!code.isConnected || command !== code.textContent) return
+      const selection = window.getSelection()
+      selection.selectAllChildren(code)
+      status.textContent = "请手动复制已选中的命令。"
+    }
+  }, "primary", "copy-connect")
+  const render = () => {
+    const command = legacy ? pending.command.replace(/^dubhive /, "./dubhive ").replace("--code ", "--code=")
+      : remote && mode.lastChild.value === "local" ? pending.localConnectCommand : pending.connectCommand
+    const executable = /^(windows|win32)/i.test(board.cliPlatform) ? "" : "chmod +x ./dubhive && "
+    code.textContent = executable + command
+    status.textContent = ""
+    copy.replaceChildren(icon("copy"), "复制命令")
   }
-  const live = next => guide(next, pairingId, null, botId)
-  if (!device && !waiting) {
-    return dialog({
-      title: "配对码已过期",
-      fields: [hint("尚未收到这次注册的回执。请重新生成配对码，用新命令在本机登记。")],
-      watch, live, actions: [submit("重新生成", "refresh")], onSubmit: () => pairRequest(ctx, botId),
-    })
-  }
-  const register = waiting ? step(1, "登记设备和工作区", false,
-    connectionGuide(pending),
-    h("details", "", h("summary", "", "设备配置 · Git、Skill 与 MCP"),
-      hint("在 setup 命令末尾追加 --config /absolute/path/config.json，指定 Git 仓库、Skill 和受限 MCP 连接。"),
-      hint("用 machine 标记机器，用 git.transport 选择 local 或 ssh。机器标签对项目成员可见，请勿填写地址或路径。")),
-    h("div", "pair-code", "配对码", h("code", "", pending.code), clock))
-    : step(1, "设备已注册", true, h("p", "connect-name", destination(device)))
-  const start = step(2, active ? "设备已在线" : "启动执行端", active,
-    active ? hint("设备已连接到当前项目。配置智能体时会选中这台设备。") :
-      [hint("在同一目录运行并保持终端开启。连接后此页会自动更新。"), command("./dubhive daemon start")])
-  const configure = () => {
-    navigate("bots")
-    agentForm(ctx, { bot: board.bots.find(b => b.id === botId), deviceId: device.id })
-  }
-  dialog({
-    eyebrow: board.projects.find(p => p.id === board.projectId).name, wide: true,
-    title: active ? "设备已就绪" : device?.revoked ? "设备授权已撤销" : "在执行机完成注册",
-    fields: [h("div", "connect-flow", register,
-      device?.revoked ? warning("如需再次使用，请联系项目管理员重新登记。") : start)],
-    actions: [
-      !device?.revoked && h("span", { className: "connect-state" + (active ? " online" : ""), role: "status" },
-        active ? "已在线" : waiting ? "等待设备注册" : "已注册，等待上线"),
-      back, active && button(botId ? "绑定智能体" : "新建智能体", botId ? "arrow" : "plus", configure, "primary", "paired-bot"),
-    ],
+  if (mode) mode.onchange = render
+  render()
+  ctx.dialog({
+    ...heading(ctx, "连接执行设备"),
+    fields: [h("div", "connect-flow", downloadStep(board),
+      step(2, remote ? "在下载目录打开终端" : "在服务器本机的下载目录打开终端",
+        mode,
+        legacy ? hint("此版本需手动登记。请将示例工作区替换为已授权目录的绝对路径，执行后再启动客户端。")
+          : hint("粘贴并运行命令，即可在后台接单并自动重连。"),
+        h("div", "command", code),
+        h("div", "connect-expiry", icon("clock"), clock, "仅用一次，请勿转发"),
+        h("details", "connect-options", h("summary", "", "高级选项与连接帮助"),
+          !legacy && hint("默认在 DUBHIVE_CLIENT_HOME 下创建独立工作区，使用本机的 bamboo acp。后台自启状态请查看终端提示。"),
+          !legacy && hint("需要自定义时，在命令末尾追加以下可选参数。"),
+          !legacy && h("dl", "",
+            h("dt", "", "--name"), h("dd", "", "设备显示名称"),
+            h("dt", "", "--workspace"), h("dd", "", "已授权工作区的绝对路径"),
+            h("dt", "", "--config"), h("dd", "", "本机 ACP、Git、Skill 和 MCP 配置文件的绝对路径")),
+          !remote && !legacy && hint("当前仅支持服务器本机。要接入其他机器，请管理员配置可访问的 HTTPS 地址，例如 DUBHIVE_CLIENT_URL=https://name.local:43923。"),
+          h("p", "pair-code", "手动配对码", h("code", "", pending.code)))))],
+    actions: [state("等待设备注册"), status, copy],
     watch, live,
     init(form) {
-      if (!waiting) return
       const tick = () => {
         if (!form.isConnected) return
         const seconds = Math.ceil((expiry - Date.now()) / 1000)
         if (seconds <= 0) return live(ctx)
         const remaining = [Math.floor(seconds / 60), seconds % 60].map(x => String(x).padStart(2, "0")).join(":")
-        clock.textContent = "单次有效 · " + remaining
+        clock.textContent = remaining + " 后失效"
         setTimeout(tick, 1000)
       }
       tick()
@@ -225,22 +215,49 @@ function guide(ctx, pairingId, pending, botId) {
   })
 }
 
-function registerDevice(ctx, botId) {
-  const { board, dialog } = ctx
-  const project = board.projects.find(p => p.id === board.projectId)
+// Only follow the public pairing ID after registration. A different device's
+// heartbeat can never satisfy this dialog or select an agent's execution target.
+function guide(ctx, pairingId, pending, botId) {
+  const { board, closeModal, dialog, navigate } = ctx
+  const match = b => pairingId && b.devices.find(item => item.pairingId === pairingId)
+  const device = match(board)
+  const watch = b => {
+    const item = match(b)
+    return item && [item.id, item.online, item.revoked, !!item.lastSeenAt]
+  }
+  const live = next => guide(next, pairingId, null, botId)
+  if (!device && pending && Date.parse(pending.expiresAt) > Date.now()) return connectionGuide(ctx, pending, watch, live)
+  if (!device) return dialog({
+    ...heading(ctx, "连接命令已过期"),
+    fields: [hint("这次配对还未收到注册回执。请重新生成命令，在目标设备上运行。")],
+    watch, live, actions: [submit("重新生成", "refresh")], onSubmit: () => pairRequest(ctx, botId),
+  })
+
+  const active = device.online && !device.revoked
+  const title = device.revoked ? "设备授权已撤销" : active ? "设备已在线" : device.lastSeenAt ? "设备已离线" : "设备已注册"
+  const configure = () => {
+    navigate("bots")
+    agentForm(ctx, { bot: board.bots.find(b => b.id === botId), deviceId: device.id })
+  }
   dialog({
-    title: "注册执行设备",
+    ...heading(ctx, title),
     fields: [
-      h("div", "connect-intro", h("div", "glyph", icon("device")),
-        h("div", "grow", h("h3", "", "将设备接入「" + project.name + "」"), hint("在目标机器上登记工作区并启动接单。CLI 需要匹配该机器的系统与架构。"))),
-      download(board),
-      hint("CLI 默认运行本机的 bamboo acp。其他 ACP 执行端可通过 --config 配置。"),
-      h("details", "", h("summary", "", "如何连接另一台机器"),
-        hint("启动服务时设置 DUBHIVE_CLIENT_PORT，例如 43922。生成配对码后选择「其他机器」，按向导转发 Client 端口。Git 地址和登录凭据在执行机配置。")),
-      hint("下一步生成本项目的一次性配对码，10 分钟内有效。只在可信设备上使用，请勿转发。"),
+      h("div", "connect-receipt", h("div", "glyph", icon(active ? "check" : "device")),
+        h("div", "grow", h("h3", "connect-name", device.name),
+          hint([device.workspace, device.harness, gitLabel(device)].filter(Boolean).join(" · ")), executionLocation(device))),
+      device.revoked ? warning("如需再次使用，请联系项目管理员重新连接。")
+        : active ? hint("已收到设备心跳。现在可以为它" + (botId ? "绑定智能体。" : "新建智能体。"))
+        : [hint(device.lastSeenAt ? "上次在线 " + stamp(device.lastSeenAt) + "。恢复连接后，此页会自动更新。"
+          : "正在等待首次心跳。客户端上线后，此页会自动更新。"),
+          h("details", "connect-options", h("summary", "", "设备迟迟没有上线"),
+            hint("请检查设备网络和终端提示。使用旧版 setup 登记时，在同一目录运行 ./dubhive daemon start 并保持终端开启。"))],
     ],
-    actions: [submit("生成配对码", "arrow")],
-    onSubmit: () => pairRequest(ctx, botId),
+    actions: [
+      !device.revoked && state(active ? "已在线" : device.lastSeenAt ? "等待重连" : "等待上线", active),
+      button(ctx.tab === "devices" ? "返回设备列表" : "返回智能体", null, closeModal),
+      active && button(botId ? "绑定智能体" : "新建智能体", botId ? "arrow" : "plus", configure, "primary", "paired-bot"),
+    ],
+    watch, live,
   })
 }
 
@@ -254,7 +271,7 @@ function devices(ctx) {
     onSubmit: () => ({ path: "devices/" + encodeURIComponent(item.id) + "/revoke", data: {}, success: "已撤销设备授权" }),
   })
   return [
-    block("执行设备", "各设备通过 CLI 接单，自行配置工作区、仓库和凭据。Git 可混用本机和 SSH 传输。",
+    block("执行设备", "在执行设备上运行一次连接命令。客户端会在后台接单，断线后自动重连。",
       can("manage") && button("注册设备", "plus", () => registerDevice(ctx), "primary", "pair-device")),
     board.devices.length ? group(board.devices.map(item => h("article", "device",
       listRow("device", item.name, [[item.harness, item.workspace, gitLabel(item)].filter(Boolean).join(" · "), executionLocation(item)],
@@ -267,10 +284,10 @@ function devices(ctx) {
         hint("Skill　" + (item.skills.map(s => s.name + " v" + s.version).join("、") || "未配置")),
         hint("MCP　" + (!item.supportsMcp ? "此入口不支持附加 MCP" :
           item.mcp.map(m => m.name + "（" + m.tools.join("、") + "）").join("、") || "未配置"))))))
-      : empty("device", "还没有执行设备", can("manage") ? "通过 CLI 登记本机工作区和 ACP 执行端，再为智能体绑定这台设备。"
+      : empty("device", "还没有执行设备", can("manage") ? "点击「注册设备」，下载 CLI 并连接。设备上线后，即可绑定智能体。"
         : "请联系项目管理员登记执行设备。"),
     can("manage") && h("div", "install", h("div", "grow", h("h3", "", "Dubhive CLI"),
-      hint("通过 --config 配置机器标签、Git 仓库、本机已批准的 Skill 和受限 MCP 连接。")), download(board)),
+      hint("请使用与目标设备系统、架构匹配的版本。各设备独立保管工作区和凭据。")), download(board)),
   ]
 }
 
@@ -311,7 +328,7 @@ function agentForm({ board, can, dialog }, { bot, deviceId, after }) {
     resources.replaceChildren(
       h("div", "agent-endpoint", icon("device"), h("div", "grow", h("strong", "", "ACP · " + device.harness),
         executionLocation(device), hint("工作区 · " + device.workspace), device.git && hint(gitLabel(device))), connectionState(device)),
-      !device.online && hint("可提交派工，设备上线后开始接单。超过最晚开始时间的任务将退回待办。"),
+      ...(device.online ? [] : [hint("可提交派工，设备上线后开始接单。超过最晚开始时间的任务将退回待办。")]),
       skills.length ? choices("Skill · 按所选版本附加本机指引", skills) : hint("Skill · 此设备未登记本机指引。"),
       servers.length ? choices("MCP · 每个连接会开放列出的全部工具", servers)
         : hint(device.supportsMcp ? "MCP · 此设备未登记连接。" : "MCP · 此设备未启用按会话附加连接。"),

@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
 import { chromium } from 'playwright';
 
 const root = resolve(import.meta.dirname, '..');
@@ -19,12 +18,12 @@ async function stop(child) {
   try { await closed; } finally { clearTimeout(timer); }
 }
 
-test('download the CLI, dispatch through the registered device and accept its delivery', { timeout: 120000 }, async t => {
+test('download and connect the CLI via HTTPS, dispatch into its default workspace and accept delivery', { timeout: 120000 }, async t => {
   const home = await realpath(await mkdtemp(join(tmpdir(), 'dubhive platform-')));
-  const workspace = join(home, 'project');
   const cli = join(home, 'dubhive');
   const config = join(home, 'client.json');
   const env = { HOME: home, DUBHIVE_CLIENT_HOME: join(home, 'client'), PATH: '/no/executables' };
+  const workspace = join(env.DUBHIVE_CLIENT_HOME, 'workspace');
   let server, daemon, browser;
   t.after(async () => {
     await stop(daemon);
@@ -33,7 +32,6 @@ test('download the CLI, dispatch through the registered device and accept its de
     await rm(home, { recursive: true, force: true });
   });
 
-  await mkdir(workspace);
   const command = await realpath(process.execPath);
   const skill = { id: 'style', name: 'Style', version: '4', text: 'Write in short paragraphs.' };
   const mcp = { id: 'docs', name: 'Docs', tools: ['list', 'read'], command, args: ['--version'] };
@@ -43,7 +41,8 @@ test('download the CLI, dispatch through the registered device and accept its de
   }));
   server = spawn('bun', ['apps/server/index.js'], {
     cwd: root, stdio: ['ignore', 'pipe', 'inherit'],
-    env: { HOME: home, PATH: process.env.PATH, DUBHIVE_PORT: '0', DUBHIVE_CLIENT_PORT: '0', DUBHIVE_HOME: join(home, 'server') },
+    env: { HOME: home, PATH: process.env.PATH, DUBHIVE_PORT: '0', DUBHIVE_HOME: join(home, 'server'),
+      DUBHIVE_CLIENT_URL: 'https://localhost:0', DUBHIVE_CLIENT_BIND: '127.0.0.1' },
   });
   const output = createInterface({ input: server.stdout });
   const [line] = await once(output, 'line', { signal: AbortSignal.timeout(15000) });
@@ -96,30 +95,46 @@ test('download the CLI, dispatch through the registered device and accept its de
   await page.locator('.time-row .time-bar').click();
   await tab('devices');
 
+  await page.locator('#pair-device').click();
+  await page.setViewportSize({ width: 360, height: 740 });
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.locator('a[href="/api/download/cli"]').click(),
+    modal.locator('a[href="/api/download/cli"]').click(),
   ]);
   await download.saveAs(cli);
   await chmod(cli, 0o700);
-  await page.locator('#pair-device').click();
   await submit();
-  const code = await modal.locator('.pair-code code').innerText();
+  const connectArgs = async () => (await modal.locator('#connect-command').textContent())
+    .replace(/^chmod \+x \.\/dubhive && /, '').split(' ');
+  await input('connectionMode').selectOption('local');
+  const local = await connectArgs();
+  assert.deepEqual(local.slice(0, 4), ['./dubhive', 'connect', '--server', url]);
+  assert.ok(local.length === 5 && /^--code=[\w-]+$/.test(local[4]));
   await input('connectionMode').selectOption('remote');
-  const commands = await modal.locator('.connect-route .command code').allTextContents();
-  assert.match(commands[0], /ssh -NT .* -L 127\.0\.0\.1:/);
-  assert.match(commands[1], /--code-stdin/);
-  assert(!commands.join(' ').includes(code));
-  const endpoint = commands[1].match(/--server (http:\/\/127\.0\.0\.1:\d+)/)[1];
-  assert.notEqual(endpoint, url);
-  assert.equal((await page.request.get(endpoint + '/api/board')).status(), 404);
-  await promisify(execFile)(cli, ['setup', '--server', endpoint, '--code=' + code, '--name', 'Test runner',
-    '--workspace', workspace, '--config', config], { env, cwd: home, timeout: 20000 });
-  await modal.locator('.connect-name').waitFor();
+  const args = await connectArgs();
+  assert.deepEqual(args.slice(0, 3), ['./dubhive', 'connect', '--server']);
+  assert.match(args[3], /^https:\/\/localhost:[1-9]\d*$/);
+  assert.ok(args.length === 7 && args[4] === local[4] && args[5] === '--pin' && /^[a-f0-9]{64}$/.test(args[6]));
+  assert.equal(await modal.locator('#paired-bot').count(), 0);
+  assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth));
+  // Verify the exact active command without writing a test code to the system clipboard.
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    writeText: async text => { if (text !== document.querySelector('#connect-command').textContent) throw new Error(); },
+  } }));
+  await modal.locator('#copy-connect').click();
+  await modal.getByText('已复制', { exact: true }).waitFor();
+  await page.evaluate(() => { delete navigator.clipboard; });
+  // Keep the automated run in the foreground and exercise the optional local ACP settings.
+  daemon = spawn(cli, [...args.slice(1), '--foreground', '--name', 'Test runner', '--config', config],
+    { env, cwd: home, stdio: ['ignore', 'ignore', 'inherit'] });
+  await modal.locator('.connect-name').filter({ hasText: 'Test runner' }).waitFor();
   assert.equal(await modal.locator('.pair-code').count(), 0);
-  daemon = spawn(cli, ['daemon', 'start'], { env, cwd: home, stdio: ['ignore', 'ignore', 'inherit'] });
+  assert.ok(!await page.locator('body').evaluate((body, arg) => body.textContent.includes(arg), args[4].slice(7)));
+  await modal.locator('.connect-state.online').waitFor();
+  await page.setViewportSize({ width: 1440, height: 900 });
   await modal.locator('#paired-bot').click();
   assert.ok(await input('deviceId').inputValue());
+  assert.doesNotMatch(await modal.locator('.agent-capabilities').innerText(), /^false$/m);
   await input('name').fill('Editor');
   await input('instructions').fill('Check the release notes.');
   await input('skill').check();
