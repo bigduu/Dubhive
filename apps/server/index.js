@@ -79,7 +79,8 @@ export function createServer({
     return catalog.manage(scope, route, b, origin)
   })
 
-  async function route(req, actualPort) {
+  async function route(req, server) {
+    const actualPort = server.port
     const host = req.headers.get('host')
     const origin = 'http://' + host
     check((host === '127.0.0.1:' + actualPort || host === 'localhost:' + actualPort)
@@ -88,7 +89,11 @@ export function createServer({
     const url = new URL(req.url)
     const path = url.pathname
     if (req.method === 'GET') {
-      if (path === '/api/events') return events.subscribe(req, url.searchParams.get('project'))
+      if (path === '/api/events') {
+        const response = events.subscribe(req, url.searchParams.get('project'))
+        server.timeout(req, 0)
+        return response
+      }
       if (path === '/api/board') return Response.json(board.immediate(req, url.searchParams.get('project')))
       if (path === '/api/download/cli') {
         check(access.snapshot(req).user, '请先登录。', 401)
@@ -120,7 +125,7 @@ export function createServer({
   const server = Bun.serve({
     hostname: '127.0.0.1', port, development: false, maxRequestBodySize: maxJson,
     async fetch(req, server) {
-      try { return protectedResponse(await route(req, server.port)) }
+      try { return protectedResponse(await route(req, server)) }
       catch (error) {
         const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 500 ? error.status : 500
         if (status === 500) console.error('Dubhive request failed', error.name, error.code ?? '')

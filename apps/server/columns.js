@@ -8,9 +8,13 @@ const standard = [
   ['accepted', '已验收', 'accepted'],
 ].map(([id, name, stage]) => ({ id, name, stage, hidden: false, builtin: true }))
 
-export function manualColumn(columns, value = 'backlog') {
+export function manualColumn(columns, value) {
+  if (value === undefined) {
+    const visible = columns.filter(c => c.stage === 'backlog' && !c.hidden)
+    return visible.find(c => c.id === 'backlog')?.id ?? visible[0]?.id ?? 'backlog'
+  }
   const target = columns.find(c => c.id === value)
-  check(target?.stage === 'backlog', '请选择当前项目中的手动列。', 409)
+  check(target?.stage === 'backlog' && !target.hidden, '请选择当前项目中的手动列。', 409)
   return target.id
 }
 
