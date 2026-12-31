@@ -45,7 +45,7 @@ Automatic returns preserve the latest write and include earlier reviews and test
 ### Git handoff and QA
 
 1. Prepare a trusted shared Git repository. Each client needs its own working clone, pairing code and `DUBHIVE_CLIENT_HOME`. Use the clone root as the workspace. Only regular files are supported. Symlinks and submodules are excluded. This QA example runs on the host of the bare repository. See [Dispatch across machines](#dispatch-across-machines) for remote clients.
-2. Pass `--config /absolute/path/qa.json` during setup. Replace the base below with the full 40-character output of `git rev-parse HEAD` and set the actual executable path. Use the same repository alias and base for each client. Only the test client needs `check`.
+2. Pass `--config /absolute/path/qa.json` when running `connect`. Replace the base below with the full 40-character output of `git rev-parse HEAD` and set the actual executable path. Use the same repository alias and base for each client. Only the test client needs `check`.
 
 ```json
 {
@@ -72,29 +72,19 @@ Use trusted projects and hosts. Test code runs with the local account's permissi
 
 ### Dispatch across machines
 
-**Connect the client.** Start the project center with `DUBHIVE_CLIENT_PORT=43922 bun run start`. The extra listener exposes only device registration, polling and reporting. Keep the management port on the server machine. In **执行设备 → 注册设备 → 生成配对码**, choose **其他机器**. Replace the hostname and keep this SSH tunnel open from the worker.
+**Connect clients.** Workers initiate outbound HTTPS connections to the device API. The management UI stays on loopback. At deployment, replace this hostname with a DNS name or IPv4 address reachable by workers. Set the bind address to the server's corresponding private IPv4 address.
 
 ```sh
-ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:43922:127.0.0.1:43922 server-host
+DUBHIVE_CLIENT_URL=https://build.example.net:43923 DUBHIVE_CLIENT_BIND=10.0.0.8 bun run start
 ```
 
-If only the server can SSH into the worker, use this command on the server instead. Choose one direction and one tunnel per worker host. Keep the client port number identical at both ends.
+The server uses OpenSSL on first start to generate a certificate in `$DUBHIVE_HOME/client-tls`. Protect this directory in backups. The pairing page includes the certificate fingerprint in the command. The CLI checks it before sending the one-time code. When changing the certificate or address, verify the new fingerprint with the administrator and update the client binding. Limit the device listener to trusted networks.
 
-```sh
-ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:43922:127.0.0.1:43922 client-host
-```
+**On the worker.** Under **执行设备 → 注册设备**, download a CLI for the worker OS and architecture, choose **生成连接命令 → 其他机器 · HTTPS**, and run the copied line in the download directory. Close the terminal after the client comes online. No SSH forwarding or separate daemon command is required. Choose **服务器本机** for a local worker.
 
-In another terminal on the worker, use a CLI built for its OS and architecture. Paste a fresh pairing code when prompted by `setup`. Repeat registration separately for each client. This example uses the QA configuration above.
+**Existing devices.** Keep the original `DUBHIVE_CLIENT_HOME`. Stop the old daemon when idle. Run `./dubhive service install` if the endpoint stays the same. To switch to the same server's HTTPS listener, append the trusted `--server` and `--pin` values from the pairing page to `service install`. The client checks the original device and project IDs before saving the new endpoint. An already running service picks up a staged CLI update at its next process start.
 
-```sh
-export DUBHIVE_CLIENT_HOME="$HOME/.dubhive/qa"
-./dubhive setup --server http://127.0.0.1:43922 --code-stdin \
-  --name Mini-QA --workspace /absolute/path/qa-clone --config /absolute/path/qa.json
-./dubhive status
-./dubhive daemon start
-```
-
-**Share the code.** Git travels independently of the task tunnel. Point each clone's `origin` to the **same repository**, with matching `git.repository` and `git.base` across clients. Within each clone use one identical literal URL for fetch and push.
+**Share the code.** Git access is independent of device registration. Point each clone's `origin` to the **same repository**, with matching `git.repository` and `git.base` across clients. Within each clone use one identical literal URL for fetch and push.
 
 - On the repository host, use `"transport": "local"` (the default) with an absolute bare repository path or a hostless `file:///` URL.
 - Elsewhere, set `"transport": "ssh"` inside `git` and use `ssh://user@host:2222/absolute/repo.git` or `git@host:owner/repo.git`. Verify the host key and set up noninteractive access on that machine first. The client uses `/usr/bin/ssh` and supports a local SSH agent with forwarding disabled. Developers need permission to create delivery branches. Review and QA need read access. Registration omits remote URLs and keys.
@@ -122,21 +112,26 @@ The project lead is a planning field and grants no permissions. Marking a projec
 
 Only connect trusted projects and workspaces. A job can modify files, use tools, and incur model charges under your local account. The workspace sets the working directory. It does not confine the agent's access.
 
-1. Install and authenticate Bamboo locally. The CLI's built-in Bamboo integration runs `bamboo acp`. It looks up `bamboo` on `PATH`. To specify the executable, add `--bamboo` with its absolute path to `setup`. For a different agent, see [Local configuration](#local-configuration).
-2. As a project administrator, open **执行设备**, choose **注册设备**, then **生成配对码**. Keep the single-use code private. It expires after 10 minutes.
-3. Open a terminal in `dist` or the download directory. On Unix, make the downloaded file executable with `chmod +x ./dubhive`. Run the `./dubhive setup` command shown in the browser. Keep the generated server address and pairing options. Set `--workspace` to the absolute path of an existing, approved directory. Use `--name` to set a device label instead of sharing the hostname.
-4. In the same directory, check the registration and start the foreground process. Leave this terminal open while the device accepts work.
+1. Install and authenticate Bamboo locally. The CLI's built-in Bamboo integration runs `bamboo acp`. It looks up `bamboo` on `PATH`. To specify the executable, add `--bamboo` with its absolute path to `connect`. For a different agent, see [Local configuration](#local-configuration).
+2. In **执行设备 → 注册设备**, download the CLI and select **生成连接命令**. Run the entire copied line in the worker's download directory. Keep the single-use code private. It expires after 10 minutes. To read the code from standard input, replace `--code=…` with `--code-stdin`.
+3. `connect` creates `$DUBHIVE_CLIENT_HOME/workspace`. For Git or an existing workspace, append `--workspace` with its authorized absolute path. Override the default hostname with `--name`. The CLI installs a stable copy in the device directory and confirms two successive heartbeats before reporting readiness.
+4. A macOS LaunchAgent or Linux systemd user service normally starts at login after reboot. The OS restarts a crashed service. macOS may ask for local network access. Keep the client directory under the user's home so it is available at login. To run temporarily without installing a service, append `--foreground`.
 
-```sh
-./dubhive status
-./dubhive daemon start
-```
+| Command | Purpose |
+| --- | --- |
+| `./dubhive status` | Check the project, harness, heartbeat and receipts |
+| `./dubhive service status` | Inspect autostart and process state |
+| `./dubhive service uninstall` | Stop and remove the service, retaining the registration and receipts |
+| `./dubhive service install` | Install and start the service for an existing registration |
+| `./dubhive daemon start` | Run a registered client in the foreground |
+
+If service installation fails, the registration remains available. Check `$DUBHIVE_CLIENT_HOME/autostart/service.log` on macOS or the user journal for the unit shown by `service status` on Linux. The earlier `setup` command remains available for registration alone.
 
 As project administrator, choose **智能体 → 新建智能体**. Enter the agent name and instructions, choose a device, and select its registered Skills and MCP connections. You can also create an agent with the plus button beside **项目资源** or directly in the ticket's dispatch form. Save a draft without a device and use **绑定设备** later. Each device runs one assignment at a time.
 
 ### Local configuration
 
-To configure local resources, add `--config` with the absolute path of a JSON file to the initial `setup` command. The file can be up to 1 MiB. The resource fields below and the separate Git configuration are optional.
+To configure local resources, add `--config` with the absolute path of a JSON file to the initial `connect` command. The file can be up to 1 MiB. The resource fields below and the separate Git configuration are optional.
 
 | Field | Value |
 | --- | --- |
@@ -157,18 +152,20 @@ Registration sends device and agent labels, the workspace folder name, and resou
 
 ## Local data and recovery
 
-The server listens on IPv4 loopback only. Keep it on a trusted computer. Forward only the dedicated client port for remote workers.
+The browser UI is loopback only. The device-only HTTPS listener is opt-in.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `DUBHIVE_PORT` | `4317` | Project center port |
+| `DUBHIVE_CLIENT_URL` | Disabled | Advertised HTTPS origin for remote workers |
+| `DUBHIVE_CLIENT_BIND` | `0.0.0.0` | IPv4 bind address when HTTPS is enabled |
 | `DUBHIVE_CLIENT_PORT` | Disabled | Optional device-only loopback port, distinct from the project center port |
 | `DUBHIVE_HOME` | `~/.dubhive/server` | Space data in `space.sqlite` |
 | `DUBHIVE_CLIENT_HOME` | `~/.dubhive/client` | Device registration, credentials, and receipts in `client.sqlite` |
 
-Protect both data directories. Each client directory holds one registration. Use a separate absolute directory for another project or configuration. Set the same directory for `setup`, `status`, and `daemon start`. Only one daemon per OS user can hold a given workspace at a time.
+Protect both data directories. Each client directory holds one registration. Use a separate absolute directory for another project or configuration. Set the same directory for `connect`, `service`, `status`, and `daemon start`. Only one daemon per OS user can hold a given workspace at a time.
 
-After a disconnect, restart the daemon with its original data. It retries saved receipts. If you see **待核对**, check the original agent session. Dubhive does not automatically repeat a bound run. Revoking access can prevent pending work from starting, but cannot guarantee that a running agent stops.
+After a disconnect, the client retries with jitter and up to 30 seconds between attempts. Authorization failures slow retries to 45–60 seconds. The client resends unacknowledged receipts before polling for new work. If you see **待核对**, check the original agent session. Dubhive does not automatically repeat a bound run. Revoking access can prevent pending work from starting, but cannot guarantee that a running agent stops.
 
 ## Run tests
 

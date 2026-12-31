@@ -45,7 +45,7 @@ bun run start
 ### Git 交接和实测
 
 1. 为可信项目准备共享 Git 仓库。开发、Review、QA 各用独立克隆、`DUBHIVE_CLIENT_HOME` 和配对码。每个工作区必须是仓库根目录。仅支持普通文件，暂不支持子模块和符号链接。下面是 QA 与裸仓库同机时的示例，其他执行机的设置见[跨机器派工](#跨机器派工)。
-2. 首次 `setup` 时传入 `--config /绝对路径/qa.json`。把示例中的基准替换为本机 `git rev-parse HEAD` 的完整 40 位输出，命令路径替换为实际可执行文件。各设备登记同一仓库别名和基准。只有测试设备需要 `check`。
+2. 首次 `connect` 时传入 `--config /绝对路径/qa.json`。把示例中的基准替换为本机 `git rev-parse HEAD` 的完整 40 位输出，命令路径替换为实际可执行文件。各设备登记同一仓库别名和基准。只有测试设备需要 `check`。
 
 ```json
 {
@@ -72,29 +72,19 @@ bun run start
 
 ### 跨机器派工
 
-**接通 Client**　启动项目中心时运行 `DUBHIVE_CLIENT_PORT=43922 bun run start`。新增端口只提供设备注册、轮询和回执接口。保留管理页面在服务端本机。在**执行设备 → 注册设备 → 生成配对码**中选择**其他机器**。从执行机建立 SSH 隧道，替换主机名并保持连接。
+**接入设备**　执行机主动连接项目中心的 HTTPS 设备接口。管理页面继续只监听本机。管理员首次部署时指定执行机可访问的主机名或 IPv4 地址，并把监听地址改成服务端对应的私网 IPv4 地址。下面是部署示例。
 
 ```sh
-ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:43922:127.0.0.1:43922 server-host
+DUBHIVE_CLIENT_URL=https://build.example.net:43923 DUBHIVE_CLIENT_BIND=10.0.0.8 bun run start
 ```
 
-如果只有服务端可以登录执行机，改在服务端运行下列命令。两个方向选一个即可。每台执行机只需一条隧道，两端使用相同的 Client 端口。
+服务端首次启用时用 OpenSSL 生成证书，保存在 `$DUBHIVE_HOME/client-tls`。备份时一同保护。配对页面生成的命令包含证书指纹，CLI 核对后才发送一次性配对码。证书过期、被替换或更换服务地址后，请让管理员核对新指纹并更新设备绑定。只将设备端口开放给可信网络。
 
-```sh
-ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:43922:127.0.0.1:43922 client-host
-```
+**在执行机上**　从项目的 **执行设备 → 注册设备** 下载匹配系统及架构的 CLI，选择 **生成连接命令 → 其他机器 · HTTPS**，在下载目录运行复制的一行命令。成功后可以关闭终端。无需设置 SSH 转发，也无需单独执行 `daemon start`。纯本机使用可直接选 **服务器本机**。
 
-在执行机另开终端，使用与该机系统和架构匹配的 CLI。运行 `setup` 后按提示粘贴一次性配对码。每个 Client 独立注册。下例对应前面的 QA 配置。
+**升级已登记设备**　保留原 `DUBHIVE_CLIENT_HOME`，等设备空闲再停旧进程。原服务地址不变可执行 `./dubhive service install`。若需要迁移到同一服务器的 HTTPS 设备接口，从可信管理页的连接命令中取出 `--server` 和 `--pin` 两项，追加到 `service install`。只有服务端确认原设备 ID 和项目 ID 后才会更新地址。更新已运行服务的 CLI 副本后，下一次进程启动使用新版。
 
-```sh
-export DUBHIVE_CLIENT_HOME="$HOME/.dubhive/qa"
-./dubhive setup --server http://127.0.0.1:43922 --code-stdin \
-  --name Mini-QA --workspace /absolute/path/qa-clone --config /absolute/path/qa.json
-./dubhive status
-./dubhive daemon start
-```
-
-**共享代码**　Git 传输独立于派工隧道。为每个克隆设置指向**同一个仓库**的 `origin`，各机统一 `git.repository` 与 `git.base`。同一克隆须使用完全相同的单一拉取和推送地址。
+**共享代码**　Git 的访问授权独立于设备注册。为每个克隆设置指向**同一个仓库**的 `origin`，各机统一 `git.repository` 与 `git.base`。同一克隆须使用完全相同的单一拉取和推送地址。
 
 - 仓库所在主机可选择 `"transport": "local"`（默认），使用裸仓库绝对路径或无主机名的 `file:///` 地址。
 - 其他机器在 `git` 内配置 `"transport": "ssh"`，使用 `ssh://user@host:2222/absolute/repo.git` 或 `git@host:owner/repo.git`。先在执行机核验主机密钥并配置非交互登录。Client 使用本机的 `/usr/bin/ssh`，支持本机 SSH Agent，不转发 Agent。开发机需要创建交付分支的权限，Review 和 QA 只需读权限。注册信息不含远端地址或密钥。
@@ -122,21 +112,26 @@ export DUBHIVE_CLIENT_HOME="$HOME/.dubhive/qa"
 
 只接入可信的项目和工作区。任务会使用本机账号的权限，可能修改文件、调用工具并产生模型费用。工作区指定程序的工作目录，无法限制智能体对其他目录的访问。
 
-1. 在本机安装 Bamboo 并完成登录。CLI 内置的 Bamboo 接入方式会在 `PATH` 中查找 `bamboo`，运行 `bamboo acp`。也可以在 `setup` 命令中用 `--bamboo` 指定可执行文件的绝对路径。其他智能体的接入方式见[本机配置](#本机配置)。
-2. 以项目管理员身份打开**执行设备**，选择**注册设备**，再选择**生成配对码**。配对码仅可使用一次，10 分钟内有效，请勿转发。
-3. 在 `dist` 或下载目录中打开终端。在 Unix 系统上，先运行 `chmod +x ./dubhive` 赋予下载文件执行权限。使用浏览器给出的 `./dubhive setup` 命令，保留生成的服务地址和配对选项，把 `--workspace` 改为已获授权且存在的目录绝对路径。设备名默认为主机名，如不希望公开主机名，可用 `--name` 指定设备名。
-4. 在同一目录检查注册信息并启动前台进程。设备接单期间保持终端开启。
+1. 在本机安装 Bamboo 并完成登录。CLI 内置的 Bamboo 接入方式会在 `PATH` 中查找 `bamboo`，运行 `bamboo acp`。也可以在 `connect` 命令中用 `--bamboo` 指定可执行文件的绝对路径。其他智能体的接入方式见[本机配置](#本机配置)。
+2. 项目管理员在**执行设备 → 注册设备**下载 CLI，点击**生成连接命令**。在执行机的下载目录粘贴并运行整行命令。配对码 10 分钟内单次有效，请勿分享。也可以用 `--code-stdin` 替换 `--code=…`，从标准输入提供配对码。
+3. `connect` 自动创建 `$DUBHIVE_CLIENT_HOME/workspace`。需要使用 Git 或已有目录时追加 `--workspace` 和已授权的绝对路径。默认设备名为主机名，可用 `--name` 更改。CLI 将程序副本放在设备数据目录，连续确认两次心跳后报告上线。
+4. macOS 使用 LaunchAgent，Linux 使用 systemd 用户服务，通常在重启后登录时自动接单。服务异常退出会由系统重新拉起。在 macOS 上，局域网访问可能需要单独允许本地网络权限。优先将客户端数据保存在用户主目录内，确保登录时可用。临时运行可追加 `--foreground`，不会安装自启服务。
 
-```sh
-./dubhive status
-./dubhive daemon start
-```
+| 命令 | 作用 |
+| --- | --- |
+| `./dubhive status` | 查看项目、执行端、最近心跳及回执状态 |
+| `./dubhive service status` | 查看自启和进程状态 |
+| `./dubhive service uninstall` | 停止托管进程并移除自启，保留设备登记和回执 |
+| `./dubhive service install` | 为已登记的客户端安装自启并启动 |
+| `./dubhive daemon start` | 使用已有登记在当前终端运行 |
+
+若安装自启失败，登记仍会保留。macOS 上可检查 `$DUBHIVE_CLIENT_HOME/autostart/service.log`，Linux 上可根据 `service status` 返回的服务名查看用户日志。旧的 `setup` 仍可用于仅登记。
 
 项目管理员打开 **智能体 → 新建智能体**，填写名称和职责，选择执行设备及其登记的 Skill 和 MCP 连接。也可以从项目概览的「项目资源」旁边的加号，或从工单的派工设置中创建。暂不绑定设备会保存为草稿。设备注册完成后，选择**绑定设备**即可继续配置。每台设备一次执行一项派工。
 
 ### 本机配置
 
-首次运行 `setup` 时，可追加 `--config` 和本机 JSON 配置文件的绝对路径。文件最大为 1 MiB。以下配置项均可省略，还可以单独配置 Git。
+首次运行 `connect` 时，可追加 `--config` 和本机 JSON 配置文件的绝对路径。文件最大为 1 MiB。以下配置项均可省略，还可以单独配置 Git。
 
 | 字段 | 内容 |
 | --- | --- |
@@ -157,18 +152,20 @@ export DUBHIVE_CLIENT_HOME="$HOME/.dubhive/qa"
 
 ## 本机数据与恢复
 
-服务只监听 IPv4 回环地址，请在可信的电脑上使用。跨机器派工时只转发设备专用端口。
+浏览器管理页面只监听本机回环地址。按需开启设备专用 HTTPS 端口。
 
 | 设置 | 默认值 | 用途 |
 | --- | --- | --- |
 | `DUBHIVE_PORT` | `4317` | 项目中心端口 |
+| `DUBHIVE_CLIENT_URL` | 关闭 | 执行机可访问的 HTTPS 设备服务地址 |
+| `DUBHIVE_CLIENT_BIND` | `0.0.0.0` | 启用 HTTPS 时的 IPv4 监听地址 |
 | `DUBHIVE_CLIENT_PORT` | 关闭 | 可选的设备专用回环端口，须与项目中心端口不同 |
 | `DUBHIVE_HOME` | `~/.dubhive/server` | 空间数据，保存在 `space.sqlite` |
 | `DUBHIVE_CLIENT_HOME` | `~/.dubhive/client` | 设备登记、凭据和回执，保存在 `client.sqlite` |
 
-妥善保护两个数据目录。每个客户端目录只能登记一次。接入其他项目或更换配置时，另选一个绝对路径作为客户端目录。对同一份登记，运行 `setup`、`status` 和 `daemon start` 时使用相同目录。同一系统用户的一个工作区同时只能由一个接单进程占用。
+妥善保护两个数据目录。每个客户端目录只能登记一次。接入其他项目或更换配置时，另选一个绝对路径作为客户端目录。对同一份登记，运行 `connect`、`service`、`status` 和 `daemon start` 时使用相同目录。同一系统用户的一个工作区同时只能由一个接单进程占用。
 
-断线后，使用原数据目录重启接单进程，CLI 会重试尚未确认的回执。遇到**待核对**时，请在原执行端检查会话。枢巢不会自动重复执行已绑定会话的任务。撤销授权可以阻止待执行的任务启动，但无法保证正在运行的智能体停止。
+断线后自动重连，间隔逐步增加并加入随机延迟，最长 30 秒。认证失败会降频至 45 至 60 秒。恢复后先补发未确认回执，再接新任务。遇到**待核对**时，请在原执行端检查会话。枢巢不会自动重复执行已绑定会话的任务。撤销授权可以阻止待执行的任务启动，但无法保证正在运行的智能体停止。
 
 ## 运行测试
 
