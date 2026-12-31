@@ -6,9 +6,10 @@ import { check, label } from './local.js';
 import { daemon, setup } from './service.js';
 
 const usage = [
-  'dubhive setup --server URL --code CODE --workspace /absolute/path [--name Mac] [--bamboo /usr/local/bin/bamboo] [--config /absolute/path.json]',
+  'dubhive setup --server URL (--code CODE | --code-stdin) --workspace /absolute/path [--name Mac] [--bamboo /usr/local/bin/bamboo] [--config /absolute/path.json]',
   'dubhive status',
   'dubhive daemon start',
+  '使用 --code-stdin 从标准输入读取单行配对码。',
   '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个项目。',
   '常驻进程在前台运行。派工将使用本机执行端、账号和工具权限，请只绑定信任的项目和工作区。',
 ].join('\n');
@@ -37,6 +38,7 @@ async function main([command, ...args]) {
   try {
     if (command === 'setup') {
       const options = Object.fromEntries(['server', 'code', 'name', 'workspace', 'bamboo', 'config'].map(key => [key, { type: 'string' }]));
+      options['code-stdin'] = { type: 'boolean' };
       let parsed;
       try {
         // Pairing codes are base64url and can begin with a hyphen.
@@ -45,6 +47,10 @@ async function main([command, ...args]) {
         parsed = parseArgs({ args, options }).values;
       } catch {
         check(false, usage);
+      }
+      if (parsed['code-stdin']) {
+        check(parsed.code === undefined, '请只选择一种配对码输入方式。');
+        parsed.code = (await Bun.stdin.text()).trim();
       }
       if (journal.profile()) console.log('本机已注册。登记其他设备或项目请使用独立的数据目录。');
       else await setup(journal, parsed);

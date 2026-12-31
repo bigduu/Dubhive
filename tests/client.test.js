@@ -87,7 +87,7 @@ test('compiled CLI registers Bamboo, enforces one daemon, and replays only the u
   let clientHome = home;
   function launch(...args) {
     const child = Bun.spawn([cli, ...args], {
-      cwd: root, stdout: 'pipe', stderr: 'pipe',
+      cwd: root, stdin: args.includes('--code-stdin') ? 'pipe' : 'ignore', stdout: 'pipe', stderr: 'pipe',
       env: { HOME: root, PATH: '/no/executables', DUBHIVE_CLIENT_HOME: clientHome, DUBHIVE_TEST: 'private' },
     });
     cleanup.push(async () => {
@@ -98,6 +98,10 @@ test('compiled CLI registers Bamboo, enforces one daemon, and replays only the u
   }
   async function invoke(...args) {
     const child = launch(...args);
+    if (args.includes('--code-stdin')) {
+      child.stdin.write('-other\n');
+      child.stdin.end();
+    }
     const output = await new Response(child.stdout).text() + await new Response(child.stderr).text();
     assert.equal(await child.exited, 0, output);
     assert(!output.includes(root) && !output.includes('private-token') && !output.includes('single-use'));
@@ -113,7 +117,8 @@ test('compiled CLI registers Bamboo, enforces one daemon, and replays only the u
   const alias = join(root, 'alias');
   symlinkSync(workspace, alias, 'dir');
   clientHome = join(root, 'other-profile');
-  await invoke('setup', '--server', options.server, '--code=-other', '--workspace', alias, '--bamboo', bamboo);
+  await invoke('setup', '--server', options.server, '--code-stdin', '--workspace', alias, '--bamboo', bamboo);
+  assert.equal(byAction('register').at(-1).code, '-other');
   clientHome = home;
   state.holdReceipts = true;
   let child = launch('daemon', 'start');

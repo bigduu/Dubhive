@@ -36,10 +36,14 @@ function seed(root) {
 
 test('setup and execute route a real failing Bun check back to development before manual acceptance', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dubhive delivery-')));
-  const server = createServer({ home: join(root, 'server'), port: 0 });
+  const server = createServer({ home: join(root, 'server'), port: 0, clientPort: 0 });
   const journals = [];
   try {
     const { origin, base } = seed(root);
+    expect(server.clientUrl).not.toBe(server.url);
+    const tunnel = connection({ url: server.clientUrl });
+    await tunnel.request('board', undefined, 404);
+    await tunnel.request('setup', { name: 'client port', password: 'test-password' }, 404);
     const owner = connection(server);
     await owner.request('setup', { name: '负责人', password: 'delivery-test-only' });
     const project = await owner.request('projects', { name: '本机交付' });
@@ -53,17 +57,18 @@ test('setup and execute route a real failing Bun check back to development befor
       const harness = { name: 'Scripted ACP', command: process.execPath,
         args: [join(import.meta.dir, 'client-peer.js'), 'delivery', trace, answer] };
       const check = mode === 'test' ? { name: 'bun test', command: process.execPath, args: ['test'] } : undefined;
-      writeFileSync(config, JSON.stringify({ harness, git: {
+      writeFileSync(config, JSON.stringify({ harness, machine: mode === 'write' ? 'Laptop' : 'Desk', git: {
         repository: 'addition', remote: 'origin', base, files: ['sum.js'], check,
       } }));
       const journal = openJournal(workspace + '.client');
       journals.push(journal);
-      await setup(journal, { server: server.url, name, code, workspace, config });
+      const endpoint = mode === 'write' ? server : { url: server.clientUrl };
+      await setup(journal, { server: endpoint.url, name, code, workspace, config });
       const profile = journal.profile();
       const bot = await post('bots', { name, deviceId: profile.deviceId, instructions: '执行' + name });
       const step = { name, botId: bot.id, botRevision: bot.revision, mode, onFailure: mode === 'write' ? null : 0 };
       async function run(reply, input, sourceId) {
-        const { job } = await connection(server, profile.token).client('poll');
+        const { job } = await connection(endpoint, profile.token).client('poll');
         expect(job).toMatchObject({ started: false, git: { mode, base, input, sourceId } });
         writeFileSync(answer, reply);
         await execute(journal, profile, job);
@@ -124,6 +129,7 @@ test('setup and execute route a real failing Bun check back to development befor
 
     const final = await board();
     expect(final.tickets[0].status).toBe('accepted');
+    expect(final.assignments.map(a => a.machine)).toEqual(['Laptop', 'Desk', 'Desk', 'Laptop', 'Desk', 'Desk']);
     expect(final.assignments.map(row => row.status)).toEqual([
       'handed_off', 'handed_off', 'returned', 'handed_off', 'handed_off', 'accepted',
     ]);

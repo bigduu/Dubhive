@@ -13,6 +13,7 @@ import { createWork } from './work.js'
 
 const root = resolve(import.meta.dir, '../..')
 const maxJson = 2 * 1024 * 1024
+const clientPath = /^\/api\/client\/(register|poll|start|progress|report)$/
 
 function protectedResponse(response) {
   const h = response.headers
@@ -26,9 +27,12 @@ function protectedResponse(response) {
 export function createServer({
   home = process.env.DUBHIVE_HOME ?? join(homedir(), '.dubhive', 'server'),
   port = Number(process.env.DUBHIVE_PORT ?? '4317'),
+  clientPort = process.env.DUBHIVE_CLIENT_PORT === undefined ? null : Number(process.env.DUBHIVE_CLIENT_PORT),
   web = join(root, 'apps/web'),
   cli = join(root, 'dist/dubhive'),
 } = {}) {
+  check(clientPort === null || (Number.isInteger(clientPort) && clientPort >= 0 && clientPort <= 65535 &&
+    (clientPort === 0 || clientPort !== port)), 'Client 端口无效或与 Web 端口重复。')
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const db = new Database(join(home, 'space.sqlite'), { create: true })
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
@@ -60,7 +64,7 @@ export function createServer({
   })
 
   const mutate = db.transaction((req, path, b, origin, event) => {
-    const client = /^\/api\/client\/(register|poll|start|progress|report)$/.exec(path)
+    const client = clientPath.exec(path)
     if (client) {
       if (client[1] === 'register') return catalog.register(b)
       const auth = catalog.authenticate(req.headers.get('authorization'), client[1])
@@ -89,7 +93,7 @@ export function createServer({
     return result
   })
 
-  async function route(req, server) {
+  async function route(req, server, clientsOnly) {
     const actualPort = server.port
     const host = req.headers.get('host')
     const origin = 'http://' + host
@@ -98,6 +102,9 @@ export function createServer({
       && req.headers.get('sec-fetch-site') !== 'cross-site', '只接受本机同源访问。', 403)
     const url = new URL(req.url)
     const path = url.pathname
+    // The tunnel endpoint shares the same device authentication, queue and
+    // transaction boundary, but has no account, project UI or file routes.
+    if (clientsOnly) check(req.method === 'POST' && clientPath.test(path), '操作不存在。', 404)
     if (req.method === 'GET') {
       if (path === '/api/events') {
         const response = events.subscribe(req, url.searchParams.get('project'))
@@ -132,10 +139,10 @@ export function createServer({
     return Response.json(result)
   }
 
-  const server = Bun.serve({
+  const listen = (port, clientsOnly) => Bun.serve({
     hostname: '127.0.0.1', port, development: false, maxRequestBodySize: maxJson,
     async fetch(req, server) {
-      try { return protectedResponse(await route(req, server)) }
+      try { return protectedResponse(await route(req, server, clientsOnly)) }
       catch (error) {
         const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 500 ? error.status : 500
         if (status === 500) console.error('Dubhive request failed', error.name, error.code ?? '')
@@ -143,12 +150,29 @@ export function createServer({
       }
     },
   })
-  return { url: 'http://127.0.0.1:' + server.port, async stop() { await server.stop(true); db.close() } }
+  let server, devices
+  try {
+    server = listen(port, false)
+    if (clientPort != null) devices = listen(clientPort, true)
+  } catch (error) {
+    server?.stop(true)
+    db.close()
+    throw error
+  }
+  return {
+    url: 'http://127.0.0.1:' + server.port,
+    clientUrl: devices ? 'http://127.0.0.1:' + devices.port : null,
+    async stop() {
+      await Promise.all([server.stop(true), devices?.stop(true)])
+      db.close()
+    },
+  }
 }
 
 if (import.meta.main) {
   const app = createServer()
   console.log('Dubhive · 枢巢  ' + app.url)
+  if (app.clientUrl) console.log('Dubhive · Client API  ' + app.clientUrl)
   const stop = () => app.stop().then(() => process.exit(0))
   process.once('SIGTERM', stop)
   process.once('SIGINT', stop)
