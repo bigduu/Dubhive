@@ -237,5 +237,13 @@ test('download the CLI, dispatch through the registered device and accept its de
   await page.locator('.nav-link[data-view=projects]').click();
   assert.equal(await page.locator('.project-table .project-row').count(), 2);
   assert.equal(await page.locator('#page').evaluate(p => p.scrollWidth <= p.clientWidth), true);
+  const bookmarked = url + '/?project=' + board.projectId + '&view=activity';
+  await page.context().clearCookies();
+  await page.goto(bookmarked);
+  await page.locator('#login [name=name]').fill('Owner');
+  await page.locator('#login [name=password]').fill(password);
+  await page.locator('#login button[type=submit]').click();
+  await page.locator('.project-activity .activity').filter({ hasText: 'Review changes' }).waitFor();
+  assert.equal(page.url(), bookmarked);
   assert.deepEqual(errors, []);
 });

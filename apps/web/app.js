@@ -157,9 +157,16 @@ async function mutate(command, error, fields) {
   fields.disabled = false
   closeModal()
   if (auth || path === "/projects") {
+    const destination = tab
     reset()
-    if (!auth) tab = "overview"
-    chooseProject(auth ? null : result.id)
+    if (path === "/login") {
+      // Resolve a bookmarked project under the new session's actual permissions.
+      tab = destination
+      chooseProject(projectId)
+    } else {
+      if (!auth) tab = "overview"
+      chooseProject(auth ? null : result.id)
+    }
   }
   if (success) toast(success)
   const project = projectId
@@ -400,8 +407,10 @@ async function refresh() {
     if (serial !== mine) return
     if (!next.user) {
       const expired = board?.user
+      const destination = tab
       reset()
-      chooseProject(null)
+      if (expired || next.setup) chooseProject(null)
+      else tab = destination
       board = next
       login(next.setup)
       if (expired) toast("登录已失效，请重新登录。")
