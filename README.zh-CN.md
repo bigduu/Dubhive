@@ -1,8 +1,10 @@
 # Dubhive · 枢巢
 
-[English](README.md) · [执行契约草案](docs/execution-contract.md)
+[English](README.md) · [产品与架构设计](docs/design/README.md) · [执行契约草案](docs/execution-contract.md)
 
 枢巢负责智能体团队的项目协作。首版提供独立的本地看板，可以创建目标、拆分工单、派给一台模拟主机，再根据交付记录决定验收或返工。
+
+下一阶段采用 Bun 和 JavaScript。参见[多项目与团队隔离](docs/design/access.md)、[Bot 的 Skill 与 MCP](docs/design/bot.md) 和[独立 CLI](docs/design/client.md)。下方命令用于当前演示版。
 
 ## 启动
 

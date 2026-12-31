@@ -1,8 +1,10 @@
 # Dubhive · 枢巢
 
-[简体中文](README.zh-CN.md) · [Execution contract](docs/execution-contract.md)
+[简体中文](README.zh-CN.md) · [Product design · 中文](docs/design/README.md) · [Execution contract](docs/execution-contract.md)
 
 Dubhive is a project coordination platform for autonomous agent teams. The first local board lets you define goals, dispatch tickets to one simulated host, compare deliveries and record a review.
+
+The [Bun and JavaScript design](docs/design/development.md) covers the next server and standalone CLI. The commands below run the existing demo.
 
 ## Run the local board
 
