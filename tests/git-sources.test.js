@@ -44,3 +44,27 @@ test('review uses source context without applying proposed edits', async () => {
   expect(await files.apply(answer)).toBe(answer);
   expect(files.read()).toBe(files.original);
 });
+
+for (const [half, before] of [['high', String.fromCharCode(0xD83D)], ['low', String.fromCharCode(0xDE00)]]) {
+  test(`matching only the ${half} surrogate of an emoji rejects the entire batch`, async () => {
+    using files = await fixture();
+    const edits = [
+      { path: 'notes.txt', before: 'b', after: '😀' },
+      { path: 'notes.txt', before, after: 'c' },
+    ];
+    const body = JSON.stringify({ edits, summary: '交付' });
+    expect(await files.apply(body)).toStartWith('DUBHIVE_REWORK\n');
+    expect(files.read()).toBe(files.original);
+  });
+}
+
+test('matching a complete emoji supports ordered edits and preserves BOM', async () => {
+  using files = await fixture();
+  const edits = [
+    { path: 'notes.txt', before: 'b', after: '😀' },
+    { path: 'notes.txt', before: '😀', after: 'c' },
+  ];
+  const body = JSON.stringify({ edits, summary: '已修改' });
+  expect(await files.apply(body)).toBe('已修改');
+  expect(files.read()).toBe('\uFEFFa c a\n');
+});

@@ -36,7 +36,7 @@ export async function sourceFiles(checkout, paths, write) {
           patch.summary.includes('\0') || !Array.isArray(patch.edits) || patch.edits.length > 64) throw Error();
       for (const { path, before, after } of patch.edits) {
         if (!sources.has(path) || typeof before !== 'string' || typeof after !== 'string' ||
-            !after.isWellFormed() || after.includes('\0')) throw Error();
+            !before.isWellFormed() || !after.isWellFormed() || after.includes('\0')) throw Error();
         const source = changes.get(path) ?? sources.get(path);
         const pos = before ? source.indexOf(before) : source.length;
         if (pos < 0 || (before && source.indexOf(before, pos + 1) !== -1)) throw Error();
