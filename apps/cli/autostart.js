@@ -44,7 +44,7 @@ async function runManager(command, args) {
   }
 }
 
-function launchAgent({ label, args, env }, domain) {
+function launchAgent({ label, args, env, log }, domain) {
   const escape = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
   const string = value => '<string>' + escape(value) + '</string>';
@@ -52,6 +52,7 @@ function launchAgent({ label, args, env }, domain) {
     '<plist version="1.0"><dict>',
     '<key>Label</key>' + string(label),
     '<key>ProgramArguments</key><array>' + args.map(string).join('') + '</array>',
+    '<key>StandardErrorPath</key>' + string(log),
     '<key>EnvironmentVariables</key><dict>',
     ...Object.entries(env).map(([key, value]) => '<key>' + key + '</key>' + string(value)),
     '</dict>',
@@ -190,13 +191,19 @@ export function createAutostart({
         ':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
     };
     const args = entry ? [path(executable), '--no-env-file', path(entry)] : [binary];
-    const config = { label, env, args: [...args, 'daemon', 'start'] };
+    const log = join(dir, 'service.log');
+    const config = { label, env, log, args: [...args, 'daemon', 'start'] };
     const text = marker + (entry ? 'source' : 'standalone') + (mac ? ' -->\n' : '\n') +
       (mac ? launchAgent(config, state.domain) : systemdUnit(config));
-    if (!entry) {
-      if (!runtime) mkdirSync(dir, { mode: 0o700 });
-      await stageBinary(executable, binary, managed);
+    if (!runtime && (mac || !entry)) mkdirSync(dir, { mode: 0o700 });
+    if (mac) {
+      const existing = info(log);
+      if (existing) {
+        check(existing.isFile() && existing.nlink === 1 && existing.uid === process.getuid());
+        chmodSync(log, 0o600);
+      } else writeFileSync(log, '', { flag: 'wx', mode: 0o600 });
     }
+    if (!entry) await stageBinary(executable, binary, managed);
     if (text !== old) {
       mkdirSync(dirname(unit), { recursive: true, mode: 0o700 });
       atomic(unit, 0o600, temp => writeFileSync(temp, text, { flag: 'wx', mode: 0o600 }));

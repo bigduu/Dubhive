@@ -89,12 +89,14 @@ for (const platform of ['darwin', 'linux']) {
     if (platform === 'darwin') {
       assert(state.domain.startsWith('gui/'));
       assert(text.includes('&amp;') && text.includes('&quot;'));
+      assert(!text.includes('StandardOutPath'));
       assert.match(text, /<key>KeepAlive<\/key>\s*<true\/>/);
       assert.match(text, /<key>ThrottleInterval<\/key>\s*<integer>15<\/integer>/);
       if (process.platform === 'darwin') {
         const data = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file]));
         assert.deepEqual(data.ProgramArguments, [binary, 'daemon', 'start']);
         assert.equal(data.EnvironmentVariables.DUBHIVE_CLIENT_HOME, home);
+        assert.equal(data.StandardErrorPath, join(home, 'autostart', 'service.log'));
       }
     } else {
       assert(text.includes('Restart=always') && text.includes('RestartSec=15') && text.includes('WantedBy=default.target'));
@@ -162,6 +164,22 @@ test('Bun source uses the fixed CLI entrypoint and does not copy the Bun runtime
   const text = readFileSync(unit(label), 'utf8');
   assert(text.includes(entry) && text.includes(executable));
   assert(!existsSync(binary));
+});
+
+test('source LaunchAgents keep only stderr in a private log and preserve it on reinstall', async () => {
+  const { home, unit, installService } = fixture('darwin', '/trusted/apps/cli/index.js');
+  const { label } = await installService(home);
+  const dir = join(home, 'autostart'), log = join(dir, 'service.log');
+  const text = readFileSync(unit(label), 'utf8');
+  assert(text.includes('StandardErrorPath') && !text.includes('StandardOutPath'));
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(log).mode & 0o777, 0o600);
+  writeFileSync(log, 'diagnostic');
+  await installService(home);
+  assert.equal(readFileSync(log, 'utf8'), 'diagnostic');
+  rmSync(log);
+  symlinkSync(join(home, 'client.sqlite'), log);
+  await assert.rejects(installService(home));
 });
 
 test('a compiled CLI launches from its private copy after the download is removed', () => {
