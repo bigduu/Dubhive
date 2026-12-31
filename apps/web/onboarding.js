@@ -1,7 +1,5 @@
 import { button, h, icon, select, submit, tool } from "./ui.js"
-
-const states = { planned: "计划中", in_progress: "进行中", paused: "已暂停", completed: "已完成", cancelled: "已取消" }
-const priorities = { none: "无优先级", urgent: "紧急", high: "高", medium: "中", low: "低" }
+import { states, priorities } from "./project-profile.js"
 
 export function projectForm(ctx, create = false) {
   const { board: b, dialog } = ctx
@@ -52,7 +50,7 @@ function projectExamples() {
       h("div", "pi-line", "13 / 21 张工单已验收", h("small", "", "62%")),
       h("progress", { max: 21, value: 13 }),
       h("div", "pi-owner", h("b", "", "M"), "Mia", icon("calendar"), "11 月 20 日"))],
-    ["把任务交给 Agent", "为 Bot 指定设备和能力，再选择本轮需要的知识。", card("bot", "发布助手",
+    ["把任务交给 Agent", "为智能体指定设备和能力，再选择本轮需要的知识。", card("bot", "发布助手",
       row("device", "工作站", "在线"), row("book", "发布规范", "v2"), row("check", "核对更新说明", "待验收"))],
     ["按目标拆分工单", "在项目下组织目标，逐项跟进工单和交付。", card("folder", "官网改版",
       h("div", "pi-tree", row("target", "发布新版首页"),
@@ -89,7 +87,7 @@ export function welcome(ctx) {
     h("div", "pi-body",
       h("div", "pi-copy", h("span", "", icon("folder"), "项目"),
         h("h1", "", "从一个项目开始协作"),
-        h("p", "", "把目标拆成工单，交给团队和 Bot 执行。在项目里跟进进度，逐项验收交付。"),
+        h("p", "", "把目标拆成工单，交给团队和智能体执行。在项目里跟进进度，逐项验收交付。"),
         button("新建项目", "plus", () => projectForm(ctx, true), "primary", "first-project")),
       examples()))
 }
