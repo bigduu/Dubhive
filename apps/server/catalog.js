@@ -40,6 +40,14 @@ export function createCatalog(db, store, access) {
     ) STRICT;
   `)
 
+  function invalidatePairings() {
+    for (const row of db.query('SELECT fingerprint,owner,project FROM pairings').all()) {
+      if (!access.allowed(row.owner, row.project, 'manage')) {
+        db.query('DELETE FROM pairings WHERE fingerprint=?').run(row.fingerprint)
+      }
+    }
+  }
+
   function register(data) {
     const hash = digest(field(data.code, '配对码', 100))
     const pair = db.query('SELECT * FROM pairings WHERE fingerprint=?').get(hash)
@@ -100,7 +108,7 @@ export function createCatalog(db, store, access) {
       db.query('INSERT INTO pairings VALUES(?,?,?,?,?)')
         .run(digest(code), p, board.projects.find(pr => pr.id === p).name, board.user.id, expires)
       return { code, expiresAt: new Date(expires).toISOString(),
-        command: 'dubhive setup --server ' + origin + ' --code ' + code + ' --workspace /absolute/path/to/workspace' }
+        command: 'dubhive setup --server ' + origin + ' --code=' + code + ' --workspace /absolute/path/to/workspace' }
     }
     const revoke = /^devices\/([^/]+)\/revoke$/.exec(path)
     if (revoke) {
@@ -123,5 +131,5 @@ export function createCatalog(db, store, access) {
       instructions: field(data.instructions, 'Bot 指引', 4000), ...authorizedResources(device, data) })
   }
 
-  return { register, authenticate, snapshot, manage }
+  return { register, authenticate, snapshot, manage, invalidatePairings }
 }

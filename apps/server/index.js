@@ -28,7 +28,12 @@ export function createServer({
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const db = new Database(join(home, 'space.sqlite'), { create: true })
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
-  const access = createAccess(db)
+  // Capture loss of the last access path in the same transaction as the
+  // change. A quick removal and re-grant between polls must not revive work.
+  const access = createAccess(db, () => {
+    catalog.invalidatePairings()
+    work.recheck()
+  })
   const store = records(db)
   const catalog = createCatalog(db, store, access)
   const work = createWork(db, store, access)

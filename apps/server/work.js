@@ -35,13 +35,21 @@ export function createWork(db, store, access) {
           continue
         }
         if (a.status === 'scheduled' && Date.parse(a.runAt) <= Date.now()) update(p, a, 'queued')
-      } else if (revoked && a.status === 'running') {
-        a.notice = '设备已撤销，原任务可能仍在执行，请核对原执行端。'
+      } else if (!allowed && !a.authorityLost) {
+        a.authorityLost = true
+        a.notice = '派工人或设备授权已变化，原任务可能仍在执行，请核对原执行端。'
         update(p, a, 'unknown')
       }
       items.push(a)
     }
     return items
+  }
+
+  function recheck() {
+    for (const { project } of db.query(`SELECT DISTINCT project FROM entities WHERE kind='assignment'
+      AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')`).all()) {
+      reconcile(project)
+    }
   }
 
   function snapshot(p) {
@@ -131,7 +139,7 @@ export function createWork(db, store, access) {
     const items = reconcile(p, device.id)
     const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued')
     if (!a) return { job: null }
-    const revoked = !access.allowed(a.actor, p, 'dispatch')
+    const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch')
     return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
       revoked, prompt: revoked ? '' : a.prompt, skills: revoked ? [] : a.skills, mcp: revoked ? [] : a.mcp } }
   }
@@ -146,7 +154,7 @@ export function createWork(db, store, access) {
     if (a.claimId) current(a.claimId, claimId)
 
     if (operation === 'start') {
-      check(!device.revoked && access.allowed(a.actor, p, 'dispatch'), '委派已失效。', 403)
+      check(!device.revoked && !a.authorityLost && access.allowed(a.actor, p, 'dispatch'), '委派已失效。', 403)
       if (a.status === 'running' && a.claimId === claimId) return { ok: true }
       check(a.status === 'queued' && Date.parse(a.expiresAt) > Date.now() && !a.claimId &&
         poll(p, device).job?.id === a.id, '该工作未轮到或已取消。', 409)
@@ -157,7 +165,8 @@ export function createWork(db, store, access) {
 
     if (b.status === 'not_started') {
       if (a.status === 'failed' && a.claimId === claimId) return { ok: true }
-      check(['queued', 'running'].includes(a.status) && !a.sessionId, '已绑定原执行，无法释放。', 409)
+      check((['queued', 'running'].includes(a.status) || a.authorityLost) && !a.sessionId,
+        '已绑定原执行，无法释放。', 409)
       a.claimId = claimId
       a.notice = field(b.notice, '未启动原因', 2000)
       update(p, a, 'failed', 'backlog')
@@ -197,5 +206,5 @@ export function createWork(db, store, access) {
     return { ok: true }
   }
 
-  return { snapshot, command, client }
+  return { snapshot, command, client, recheck }
 }
