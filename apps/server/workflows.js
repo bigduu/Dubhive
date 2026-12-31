@@ -1,3 +1,4 @@
+import { compatible } from './git.js'
 import { check, current, field, id, list, requireRole } from './data.js'
 
 function builtin(id, name, steps) {
@@ -21,12 +22,17 @@ const presets = [
     ['拟定回复', '针对反馈拟定回复，说明可行的处理办法。'],
     ['复核', '检查隐私和措辞，整理供人工确认的回复稿。'],
   ]),
+  { id: 'git-delivery', name: 'Git 研发交付', revision: 1, builtin: true, maxReworks: 2, steps: [
+    { name: '开发', mode: 'write', onFailure: null, instructions: '按验收标准在当前检出上修改代码和测试。返工时依据最近的审查或测试结果修复。' },
+    { name: 'Review', mode: 'read', onFailure: 0, instructions: '只读审查当前提交的实现与测试。未通过时首行写 DUBHIVE_REWORK 并列出修复要求。' },
+    { name: 'QA', mode: 'test', onFailure: 0, instructions: '结合本机实际测试结果核对验收标准。不修改文件，说明通过项、失败项和仍需人工核对的内容。' },
+  ] },
 ]
 
 // Projects have non-empty IDs. Only explicitly published templates use this namespace.
 const space = ''
-const documentKeys = ['operationId', 'id', 'revision', 'name', 'steps']
-const stepKeys = ['name', 'instructions']
+const documentKeys = ['operationId', 'id', 'revision', 'name', 'steps', 'maxReworks']
+const stepKeys = ['name', 'instructions', 'mode', 'onFailure']
 const resourceId = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i
 
 function fields(data, allowed) {
@@ -56,11 +62,14 @@ export function createWorkflows(store) {
 
   function verifyBindings(p, flow) {
     check(!flow.disabled, '工作流已停用。', 409)
+    let repo
     for (const step of flow.steps) {
       const bot = store.get(p, 'bot', step.botId)
       current(bot.revision, step.botRevision)
       check(bot.deviceId, '请为每个步骤选择已绑定设备的智能体。', 409)
-      check(!store.get(p, 'device', bot.deviceId).revoked, '智能体的设备授权已撤销。', 409)
+      const device = store.get(p, 'device', bot.deviceId)
+      check(!device.revoked, '智能体的设备授权已撤销。', 409)
+      repo = compatible(device, step, repo)
     }
     return flow
   }
@@ -102,10 +111,26 @@ export function createWorkflows(store) {
     const steps = list(data.steps, '步骤', 8).map(item => {
       fields(item, publish ? stepKeys : [...stepKeys, 'botId', 'botRevision'])
       const step = { name: nameOf(item.name), instructions: field(item.instructions, '步骤说明', 2000, true) }
+      if (item.mode !== undefined) {
+        check(['text', 'write', 'read', 'test'].includes(item.mode), '步骤模式无效。')
+        step.mode = item.mode
+      }
+      if (item.onFailure !== undefined) step.onFailure = item.onFailure
       return publish ? step : { ...step, botId: item.botId, botRevision: item.botRevision }
     })
     check(steps.length, '至少需要一个步骤。')
     const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, name, steps }
+    const git = steps[0].mode === 'write'
+    steps.forEach(({ mode = 'text', onFailure }, i) => {
+      check(git === (mode !== 'text'), 'Git 流程须从开发写入开始，不能混用文本步骤。')
+      if (onFailure == null) return
+      check(Number.isInteger(onFailure) && onFailure >= 0 && onFailure < i &&
+        (!git || steps[onFailure].mode === 'write'), '返工须指向更早的步骤，Git 流程仅可退回开发写入步骤。')
+    })
+    if (data.maxReworks !== undefined) {
+      check(Number.isInteger(data.maxReworks) && data.maxReworks >= 1 && data.maxReworks <= 5, '自动返工上限为 1 至 5 次。')
+      entry.maxReworks = data.maxReworks
+    }
     if (publish) {
       check(!resourceId.test(JSON.stringify({ name, steps })), '公开模板不能包含项目资源编号。')
       return store.put(space, kind, { ...entry, builtin: false })

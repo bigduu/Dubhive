@@ -35,7 +35,7 @@ test('workspace templates are generic and changes do not modify existing project
     workflowTemplates: [], workflows: [], workflowSettings: { revision: 0, defaultId: null },
   })
   const builtins = w.snapshot('a').workflowTemplates
-  expect(builtins.map(t => t.name)).toEqual(['研发交付', '内容生产', '社区维护'])
+  expect(builtins.map(t => t.name)).toEqual(['研发交付', '内容生产', '社区维护', 'Git 研发交付'])
   expect(builtins[0].steps.map(s => s.name)).toEqual(['开发', 'Review', 'QA'])
   expect(builtins.every(t => t.builtin && t.revision === 1)).toBe(true)
   const input = { operationId: 'publish', name: '核对流程', steps: [{ name: '检查', instructions: '提供依据' }] }
@@ -71,7 +71,7 @@ test('publishing requires both privileges and rejects embedded project bindings'
     { steps: [{ name: '检查', deviceId: null }] }, { steps: [{ name: '检查', knowledge: [] }] },
     { steps: [{ name: '检查', instructions: '交给 ' + w.bot.id }] },
   ]) assert.throws(() => w.command(a, templates, { ...input, ...change }), { status: 400 })
-  expect(w.snapshot('b').workflowTemplates).toHaveLength(3)
+  expect(w.snapshot('b').workflowTemplates).toHaveLength(4)
   w.command(a, templates, input)
   assert.throws(() => w.command(manager, templates, input), { status: 403 })
 })

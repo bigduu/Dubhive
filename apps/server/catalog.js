@@ -1,3 +1,4 @@
+import { registration } from './git.js'
 import { randomBytes } from 'node:crypto'
 import { check, current, digest, distinct, field, id, list, now, requireRole, secret } from './data.js'
 
@@ -66,7 +67,7 @@ export function createCatalog(db, store, access) {
       id: id(), pairingId: pair.pairingId, name: field(data.name, '设备名称'), workspace: field(data.workspace, '工作区别名', 255),
       harness: field(data.harness, '执行端'), createdAt: now(), revoked: false,
       skills: distinct(skills, 'Skill', s => s.id), mcp: distinct(mcp, 'MCP', m => m.id),
-      supportsMcp: data.supportsMcp === true,
+      supportsMcp: data.supportsMcp === true, ...registration(data.git),
     })
     const token = secret()
     db.query('DELETE FROM pairings WHERE fingerprint=?').run(hash)

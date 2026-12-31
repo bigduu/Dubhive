@@ -1,3 +1,4 @@
+import { evidence } from './git.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 import { createDispatch } from './dispatch.js'
 import { manualColumn } from './columns.js'
@@ -5,6 +6,7 @@ import { progressSnapshot } from './progress.js'
 
 const pending = ['scheduled', 'queued']
 const active = ['running', 'unknown']
+const hasRoute = flow => flow.index + 1 < flow.steps.length || flow.steps[flow.index].onFailure != null
 const publicAssignment = ({ prompt, claimId, actor, ...visible }) => visible
 
 export function createWork(db, store, access, workflows) {
@@ -45,7 +47,7 @@ export function createWork(db, store, access, workflows) {
         a.authorityLost = true
         a.notice = '派工人或设备授权已变化，原任务可能仍在执行，请核对原执行端。'
         update(p, a, 'unknown')
-      } else if (a.workflow && !a.handoffStopped && a.workflow.index + 1 < a.workflow.steps.length) {
+      } else if (a.workflow && !a.handoffStopped && hasRoute(a.workflow)) {
         const reason = dispatch.blocked(p, a)
         if (reason) {
           a.handoffStopped = true
@@ -145,7 +147,7 @@ export function createWork(db, store, access, workflows) {
       const a = store.get(p, 'assignment', t.assignmentId)
       if (match[2] === 'stop') {
         check(a.workflow && active.includes(a.status) && !a.handoffStopped &&
-          a.workflow.index + 1 < a.workflow.steps.length, '当前没有可停止的后续交接。', 409)
+          hasRoute(a.workflow), '当前没有可停止的后续交接。', 409)
         a.handoffStopped = true
         a.notice = '已停止后续交接。当前步骤仍可能在执行，交付后请人工核对。'
         return update(p, a, a.status)
@@ -156,6 +158,8 @@ export function createWork(db, store, access, workflows) {
       }
       check(a.status === 'review' && t.status === 'review' && a.summary, '没有可供验收的交付。', 409)
       const accept = input.decision === 'accept'
+      check(!accept || !a.git || (a.outcome === 'pass' && a.workflow.index + 1 === a.workflow.steps.length),
+        'Git 工作流尚未通过，请退回后重新派工。', 409)
       check(accept || input.decision === 'rework', '验收决定无效。')
       Object.assign(a, { decision: input.decision, reviewer: user.name, reviewerId: user.id, reviewedAt: now(),
         note: field(input.note, '验收意见', 2000, accept && !a.handoffStopped) })
@@ -169,7 +173,7 @@ export function createWork(db, store, access, workflows) {
     if (!a) return { job: null }
     const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch')
     return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
-      revoked, prompt: revoked ? '' : a.prompt, skills: revoked ? [] : a.skills, mcp: revoked ? [] : a.mcp } }
+      ...(!revoked && a.git && { git: a.git }), revoked, prompt: revoked ? '' : a.prompt, skills: revoked ? [] : a.skills, mcp: revoked ? [] : a.mcp } }
   }
 
   function client(operation, { project: p, device }, b) {
@@ -234,11 +238,13 @@ export function createWork(db, store, access, workflows) {
     check(b.status === 'completed', '状态不正确。')
     current(a.sessionId, sessionId)
     const summary = field(b.summary, '交付正文', 262144)
+    const git = evidence(device, a, b.git)
     if (a.summary) {
       current(a.summary, summary)
       return { ok: true }
     }
     check(active.includes(a.status), '本轮已结束。', 409)
+    if (git) a.git = git
     a.summary = summary
     a.completedAt = now()
     if (!a.handoffStopped) delete a.notice
