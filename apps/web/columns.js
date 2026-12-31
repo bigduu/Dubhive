@@ -47,6 +47,15 @@ export function editColumns(ctx, focusId) {
     render(column.id)
   }, "quiet", "add-column")
 
+  function preview() {
+    const kept = new Set(columns.map(c => c.id))
+    const moved = b.tickets.filter(t => t.status === "backlog" && t.columnId && !kept.has(t.columnId)).length
+    const manual = columns.filter(c => c.stage === "backlog" && !c.hidden)
+    const target = manual.find(c => c.id === "backlog") ?? manual[0] ?? columns.find(c => c.id === "backlog")
+    notice.textContent = moved ? "保存后，删除列中的 " + moved + " 张工单将移到「" +
+      target.name + "」" + (target.hidden ? "（已隐藏，可在列表中查看）" : "") + "。" : "隐藏列只影响看板。列表仍会显示全部工单。"
+  }
+
   function render(focus) {
     rows.replaceChildren()
     for (const [index, column] of columns.entries()) {
@@ -61,9 +70,9 @@ export function editColumns(ctx, focusId) {
       const next = tool("右移", "right", () => move(1))
       next.disabled = index + 1 === columns.length
       const visible = h("input", { type: "checkbox", checked: !column.hidden, "aria-label": "显示该列",
-        onchange: e => { column.hidden = !e.target.checked } })
+        onchange: e => { column.hidden = !e.target.checked; preview() } })
       const input = h("input", { name: "columnName", value: column.name, placeholder: "列名", required: true,
-        maxLength: 24, "aria-label": "列名", oninput: e => { column.name = e.target.value } })
+        maxLength: 24, "aria-label": "列名", oninput: e => { column.name = e.target.value; preview() } })
       const remove = tool("删除列", "cross", () => {
         columns.splice(index, 1)
         render()
@@ -73,10 +82,7 @@ export function editColumns(ctx, focusId) {
       rows.append(h("div", { className: "column-line", "data-column": column.id }, visible, input,
         h("small", "", kind), prev, next, column.builtin ? h("span", "fixed-column", icon("lock")) : remove))
     }
-    const kept = new Set(columns.map(c => c.id))
-    const moved = b.tickets.filter(t => t.status === "backlog" && t.columnId && !kept.has(t.columnId)).length
-    notice.textContent = moved ? "保存后，删除列中的 " + moved + " 张工单将移到「" +
-      columns.find(c => c.id === "backlog").name + "」。" : "隐藏列只影响看板。列表仍会显示全部工单。"
+    preview()
     add.disabled = columns.length >= 24
     if (focus) rows.querySelector('[data-column="' + focus + '"] input[name]')?.select()
   }

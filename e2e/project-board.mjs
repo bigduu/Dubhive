@@ -88,4 +88,18 @@ test("a project owner can drag into a custom column and cancel dispatch without 
   assert.equal(board.tickets[0].columnId, columnId)
   assert.equal(board.tickets[0].status, "backlog")
   assert.deepEqual(board.assignments, [])
+
+  // Keep the preview in sync when the destination changes after deletion.
+  await page.goto(url + "/?project=" + project.id + "&view=board")
+  await custom.locator(".column-options").click()
+  await row.getByRole("button", { name: "删除列" }).click()
+  const notice = page.locator("#modal [role=status]")
+  await notice.filter({ hasText: "移到「待办」" }).waitFor()
+  await page.locator('[data-column=backlog] input[type=checkbox]').uncheck()
+  await notice.filter({ hasText: "移到「待规划」" }).waitFor()
+  await page.locator('[data-column=planning] [name=columnName]').fill("需要规划")
+  await notice.filter({ hasText: "移到「需要规划」" }).waitFor()
+  await page.locator("#modal button[type=submit]").click()
+  await page.locator("[data-lane=planning]").locator(card).waitFor()
+  assert.equal(await backlog.count(), 0)
 })
