@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-枢巢让你在一台电脑上管理多个私有项目。你可以先在浏览器中整理目标和工单，接入执行设备后，再通过枢巢 CLI 把工作交给本机智能体，逐轮验收交付。
+枢巢让你在浏览器中管理多个私有项目、目标和工单。通过枢巢 CLI 接入执行设备后，可以把开发、Review 和 QA 分配给不同机器上的智能体，在同一张工单逐轮核对交付并验收。
 
 ## 启动项目中心
 
@@ -42,14 +42,16 @@ bun run start
 
 自动返工沿用最近一次写入的提交，附上之前的交付、审查意见和测试输出。工单时间线可展开每次执行。点击**停止后续交接**、权限失效、绑定变化、返工额度用尽或交付序列化后超过 128 KiB 时，系统保留结果并转人工核对。未跑完或未通过的 Git 流程只能退回。人工退回后重新派工会从基准提交开始，只继承退回意见。
 
-### 本机 Git 交接和实测
+### Git 交接和实测
 
-1. 为可信项目准备本机裸仓库和独立克隆。开发、Review、QA 可各用一份，使用不同的 `DUBHIVE_CLIENT_HOME` 和配对码。每个工作区必须是仓库根目录。远端的拉取和推送地址都指向同一个本机绝对路径或无主机名的 `file:///` 裸仓库。仅支持普通文件，暂不支持子模块或符号链接。
+1. 为可信项目准备共享 Git 仓库。开发、Review、QA 各用独立克隆、`DUBHIVE_CLIENT_HOME` 和配对码。每个工作区必须是仓库根目录。仅支持普通文件，暂不支持子模块和符号链接。下面是 QA 与裸仓库同机时的示例，其他执行机的设置见[跨机器派工](#跨机器派工)。
 2. 首次 `setup` 时传入 `--config /绝对路径/qa.json`。把示例中的基准替换为本机 `git rev-parse HEAD` 的完整 40 位输出，命令路径替换为实际可执行文件。各设备登记同一仓库别名和基准。只有测试设备需要 `check`。
 
 ```json
 {
+  "machine": "Mac mini",
   "git": {
+    "transport": "local",
     "repository": "dubhive",
     "remote": "origin",
     "base": "<git rev-parse HEAD>",
@@ -67,6 +69,39 @@ bun run start
 5. 对无法交互批准文件工具的 ACP 执行端，可以在 `git` 中增加 `"files": ["apps/server/columns.js", "tests/columns.test.js"]`。Client 把最多 16 份已存在的 UTF-8 源文件（合计 128 KiB）放进模型上下文。写入时应用模型返回的精确文本替换。不要列入私密文件。
 
 临时检出不会隔离本机账号权限。测试会执行上游提交中的代码，只在可信环境中启用。测试输出和模型可见正文会进入项目记录并传递给后续步骤。验收后可在本机核对分支并按自己的发布流程集成。
+
+### 跨机器派工
+
+**接通 Client**　启动项目中心时运行 `DUBHIVE_CLIENT_PORT=43922 bun run start`。新增端口只提供设备注册、轮询和回执接口。保留管理页面在服务端本机。在**执行设备 → 注册设备 → 生成配对码**中选择**其他机器**。从执行机建立 SSH 隧道，替换主机名并保持连接。
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:43922:127.0.0.1:43922 server-host
+```
+
+如果只有服务端可以登录执行机，改在服务端运行下列命令。两个方向选一个即可。每台执行机只需一条隧道，两端使用相同的 Client 端口。
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes -R 127.0.0.1:43922:127.0.0.1:43922 client-host
+```
+
+在执行机另开终端，使用与该机系统和架构匹配的 CLI。运行 `setup` 后按提示粘贴一次性配对码。每个 Client 独立注册。下例对应前面的 QA 配置。
+
+```sh
+export DUBHIVE_CLIENT_HOME="$HOME/.dubhive/qa"
+./dubhive setup --server http://127.0.0.1:43922 --code-stdin \
+  --name Mini-QA --workspace /absolute/path/qa-clone --config /absolute/path/qa.json
+./dubhive status
+./dubhive daemon start
+```
+
+**共享代码**　Git 传输独立于派工隧道。为每个克隆设置指向**同一个仓库**的 `origin`，各机统一 `git.repository` 与 `git.base`。同一克隆须使用完全相同的单一拉取和推送地址。
+
+- 仓库所在主机可选择 `"transport": "local"`（默认），使用裸仓库绝对路径或无主机名的 `file:///` 地址。
+- 其他机器在 `git` 内配置 `"transport": "ssh"`，使用 `ssh://user@host:2222/absolute/repo.git` 或 `git@host:owner/repo.git`。先在执行机核验主机密钥并配置非交互登录。Client 使用本机的 `/usr/bin/ssh`，支持本机 SSH Agent，不转发 Agent。开发机需要创建交付分支的权限，Review 和 QA 只需读权限。注册信息不含远端地址或密钥。
+
+顶层 `machine` 为可选的公开显示名，同一主机的多个 Client 可以使用相同名称。它只用于展示交接，授权依赖项目和已登记的设备。创建智能体并分别绑定设备，在工作流选择各步骤的智能体。工单会显示每次执行的机器、输入输出提交和 QA 结果。
+
+如果 SSH 发布重试后仍无法确认，流程停在**待核对**。若本次生成了新提交，Client 会尝试将增量恢复包保存在开发机的 `$DUBHIVE_CLIENT_HOME/recovery-<assignmentId>/delivery.bundle`。先核对远端分支，再在含输入提交的克隆中执行 `git bundle verify <文件>` 和 `git fetch <文件> HEAD`，通过 `git show FETCH_HEAD` 查看。恢复包不会触发自动重派或合并。
 
 ## 管理成员和项目权限
 
@@ -89,7 +124,7 @@ bun run start
 
 1. 在本机安装 Bamboo 并完成登录。CLI 内置的 Bamboo 接入方式会在 `PATH` 中查找 `bamboo`，运行 `bamboo acp`。也可以在 `setup` 命令中用 `--bamboo` 指定可执行文件的绝对路径。其他智能体的接入方式见[本机配置](#本机配置)。
 2. 以项目管理员身份打开**执行设备**，选择**注册设备**，再选择**生成配对码**。配对码仅可使用一次，10 分钟内有效，请勿转发。
-3. 在 `dist` 或下载目录中打开终端。在 Unix 系统上，先运行 `chmod +x ./dubhive` 赋予下载文件执行权限。使用浏览器给出的 `./dubhive setup` 命令，保留生成的 `--server` 和 `--code`，把 `--workspace` 改为已获授权且存在的目录绝对路径。设备名默认为主机名，如不希望公开主机名，可用 `--name` 指定设备名。
+3. 在 `dist` 或下载目录中打开终端。在 Unix 系统上，先运行 `chmod +x ./dubhive` 赋予下载文件执行权限。使用浏览器给出的 `./dubhive setup` 命令，保留生成的服务地址和配对选项，把 `--workspace` 改为已获授权且存在的目录绝对路径。设备名默认为主机名，如不希望公开主机名，可用 `--name` 指定设备名。
 4. 在同一目录检查注册信息并启动前台进程。设备接单期间保持终端开启。
 
 ```sh
@@ -122,11 +157,12 @@ bun run start
 
 ## 本机数据与恢复
 
-服务只监听 IPv4 回环地址，请在可信的电脑上使用。当前版本不支持远程执行设备或多机调度。
+服务只监听 IPv4 回环地址，请在可信的电脑上使用。跨机器派工时只转发设备专用端口。
 
 | 设置 | 默认值 | 用途 |
 | --- | --- | --- |
-| `DUBHIVE_PORT` | `4317` | 服务端口 |
+| `DUBHIVE_PORT` | `4317` | 项目中心端口 |
+| `DUBHIVE_CLIENT_PORT` | 关闭 | 可选的设备专用回环端口，须与项目中心端口不同 |
 | `DUBHIVE_HOME` | `~/.dubhive/server` | 空间数据，保存在 `space.sqlite` |
 | `DUBHIVE_CLIENT_HOME` | `~/.dubhive/client` | 设备登记、凭据和回执，保存在 `client.sqlite` |
 
