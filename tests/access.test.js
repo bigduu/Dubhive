@@ -11,10 +11,10 @@ afterEach(() => {
   for (const db of databases.splice(0)) db.close();
 });
 
-function fixture() {
+function fixture(onPermissionsChanged) {
   const db = new Database(":memory:");
   databases.push(db);
-  const api = createAccess(db);
+  const api = createAccess(db, onPermissionsChanged);
   const request = cookie => new Request("http://127.0.0.1/api/board", {
     headers: cookie ? { Cookie: cookie } : {},
   });
@@ -149,7 +149,8 @@ test("invalid changes roll back and at least one personal owner remains", async 
     { subjectType, subjectId, role }, admin.cookie);
   await expect(role(team.id, "viewer")).rejects.toMatchObject({ status: 404 });
   await expect(role(user.id, "admin")).rejects.toMatchObject({ status: 400 });
-  await role(team.id, "owner", "team");
+  await expect(role(team.id, "owner", "team")).rejects.toMatchObject({ status: 400 });
+  expect(board(user.cookie).projects).toEqual([]);
   await expect(role(admin.id, "viewer")).rejects.toMatchObject({ status: 409 });
   await expect(role(admin.id, null)).rejects.toMatchObject({ status: 409 });
   expect(board(admin.cookie).permissions).toContain("manage");
@@ -157,6 +158,37 @@ test("invalid changes roll back and at least one personal owner remains", async 
   await role(admin.id, null);
   expect(board(admin.cookie).projects).toEqual([]);
   expect(board(user.cookie).permissions).toContain("manage");
+});
+
+test("grant and membership changes reconcile permissions inside the audit transaction", async () => {
+  const changes = [];
+  let observe;
+  const { api, db, post, signIn } = fixture(() => {
+    if (!observe) return;
+    expect(db.inTransaction).toBe(true);
+    const { action } = db.query("SELECT action FROM access_changes ORDER BY seq DESC LIMIT 1").get();
+    changes.push([action, observe()]);
+    if (changes.length === 2) throw new Error("模拟对账失败");
+  });
+  const owner = await signIn("项目负责人");
+  const person = await signIn("组员", owner.cookie);
+  const { body: project } = await post("projects", { name: "桌面" }, owner.cookie);
+  const { body: team } = await post("teams", { name: "设备组", memberIds: [person.id] }, owner.cookie);
+  observe = () => api.allowed(person.id, project.id, "dispatch");
+  const path = "projects/" + project.id + "/grants";
+  const target = { subjectType: "team", subjectId: team.id };
+  await post(path, { ...target, role: "dispatcher" }, owner.cookie);
+  const leave = () => post("teams", { ...team, memberIds: [] }, owner.cookie);
+  await expect(leave()).rejects.toThrow("模拟对账失败");
+  expect(observe()).toBe(true);
+  expect(db.query("SELECT count(*) AS n FROM access_changes WHERE action='team.updated'").get().n).toBe(0);
+  await leave();
+  await post("teams", team, owner.cookie);
+  await post(path, { ...target, role: null }, owner.cookie);
+  expect(changes).toEqual([
+    ["project.grant", true], ["team.updated", false], ["team.updated", false],
+    ["team.updated", true], ["project.grant", false],
+  ]);
 });
 
 test("HTTP sessions and project grants survive reopening SQLite, revocation reaches the old browser", async () => {

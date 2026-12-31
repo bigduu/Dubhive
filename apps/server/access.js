@@ -48,8 +48,10 @@ function sessionResponse(request, body, token = "") {
 }
 
 /** A database holds one space. Session credentials identify the person only.
- * Resolve their project rights on each request, including delayed dispatch. */
-export function createAccess(db) {
+ * Resolve their project rights on each request, including delayed dispatch.
+ * onPermissionsChanged must reconcile pending authorizations synchronously
+ * in this same transaction, before a subsequent grant could restore access. */
+export function createAccess(db, onPermissionsChanged = () => {}) {
   db.exec(`
     PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS access_users (
@@ -75,14 +77,16 @@ export function createAccess(db) {
       projectId TEXT NOT NULL REFERENCES access_projects,
       subjectType TEXT NOT NULL CHECK(subjectType IN ('team','user')), subjectId TEXT NOT NULL,
       role TEXT NOT NULL CHECK(role IN ('owner','dispatcher','reviewer','viewer')),
+      CHECK(role <> 'owner' OR subjectType='user'),
       PRIMARY KEY(projectId,subjectType,subjectId)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS access_subjects ON access_grants(subjectType,subjectId,projectId);
-    CREATE VIEW IF NOT EXISTS access_roles AS
+    CREATE TEMP VIEW IF NOT EXISTS access_effective_roles AS
       SELECT projectId, subjectId AS userId, role FROM access_grants WHERE subjectType='user'
       UNION ALL
       SELECT g.projectId, m.userId, g.role FROM access_grants g
-        JOIN access_members m ON g.subjectType='team' AND g.subjectId=m.teamId;
+        JOIN access_members m ON g.subjectType='team' AND g.subjectId=m.teamId
+        WHERE g.role<>'owner';
     CREATE TABLE IF NOT EXISTS access_changes (
       seq INTEGER PRIMARY KEY, at TEXT NOT NULL, actorId TEXT NOT NULL,
       action TEXT NOT NULL, targetId TEXT NOT NULL, details TEXT NOT NULL
@@ -153,7 +157,7 @@ export function createAccess(db) {
 
   function permissionsFor(userId, projectId) {
     if (typeof userId !== "string" || typeof projectId !== "string") return [];
-    const paths = db.query("SELECT role FROM access_roles WHERE userId=? AND projectId=?").all(userId, projectId);
+    const paths = db.query("SELECT role FROM access_effective_roles WHERE userId=? AND projectId=?").all(userId, projectId);
     return roles.get("owner").filter(permission => paths.some(path => roles.get(path.role).includes(permission)));
   }
 
@@ -165,7 +169,7 @@ export function createAccess(db) {
     const user = current(request);
     if (!user) return { setup: needsSetup(), user: null };
     const projects = db.query(`SELECT id,name FROM access_projects
-      WHERE id IN (SELECT projectId FROM access_roles WHERE userId=?) ORDER BY rowid`).all(user.id);
+      WHERE id IN (SELECT projectId FROM access_effective_roles WHERE userId=?) ORDER BY rowid`).all(user.id);
     const projectId = selected ?? projects[0]?.id ?? null;
     const permissions = permissionsFor(user.id, projectId);
     if (projectId !== null && !permissions.length) fail(404, "未找到项目");
@@ -209,6 +213,7 @@ export function createAccess(db) {
       db.query("INSERT INTO access_members VALUES(?,?)").run(id, member);
     }
     record(user, creating ? "team.created" : "team.updated", id, { memberIds });
+    if (!creating) onPermissionsChanged();
     return { id, name, memberIds };
   }
 
@@ -216,6 +221,7 @@ export function createAccess(db) {
     const { subjectType, subjectId, role } = data;
     if (!["user", "team"].includes(subjectType) || typeof subjectId !== "string" ||
         (role !== null && !roles.has(role))) fail(400, "授权对象或角色无效");
+    if (subjectType === "team" && role === "owner") fail(400, "项目负责人只能直接授予个人");
     const table = subjectType === "user" ? "access_users" : "access_teams";
     if (!db.query("SELECT 1 FROM " + table + " WHERE id=?").get(subjectId)) fail(404, "未找到授权对象");
     if (role === null) {
@@ -231,6 +237,7 @@ export function createAccess(db) {
       .get(projectId)) fail(409, "项目至少需要保留一名直接授权的个人负责人");
     const result = { subjectType, subjectId, role };
     record(user, "project.grant", projectId, result);
+    onPermissionsChanged();
     return result;
   }
 
