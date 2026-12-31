@@ -58,26 +58,40 @@ export function createWork(db, store, access) {
       assignments: store.all(p, 'assignment').map(publicAssignment) }
   }
 
-  const totals = db.query(`SELECT count(*) total,
-    count(*) FILTER (WHERE json_extract(body,'$.status')='accepted') accepted,
-    count(*) FILTER (WHERE json_extract(body,'$.status')='review') review,
-    count(*) FILTER (WHERE json_extract(body,'$.status')='running') running
-    FROM entities WHERE project=? AND kind='ticket'`)
-  const ready = db.query(`SELECT t.project projectId,t.id, json_extract(t.body,'$.title') title,
-    json_extract(t.body,'$.number') number, json_extract(a.body,'$.botName') botName,
+  const indexed = db.query(`SELECT t.project projectId,t.id, json_extract(t.body,'$.title') title,
+    json_extract(t.body,'$.number') number, json_extract(t.body,'$.status') status,
+    json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
+    json_extract(a.body,'$.botName') botName,
     json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
-    FROM entities t JOIN entities a ON t.project=a.project AND a.kind='assignment'
+    FROM entities t LEFT JOIN entities a ON t.project=a.project AND a.kind='assignment'
     AND a.id=json_extract(t.body,'$.assignmentId')
-    WHERE t.project=? AND t.kind='ticket' AND json_extract(t.body,'$.status')='review'`)
+    WHERE t.project=? AND t.kind='ticket'`)
 
   function portfolio({ user, projects }) {
-    const stats = {}, reviews = []
+    const stats = {}, reviews = [], workIndex = [], projectActions = {}
     for (const { id } of projects) {
-      stats[id] = totals.get(id)
-      if (access.allowed(user.id, id, 'review')) reviews.push(...ready.all(id))
+      projectActions[id] = {
+        dispatch: access.allowed(user.id, id, 'dispatch'),
+        manage: access.allowed(user.id, id, 'manage'),
+      }
+      const canReview = access.allowed(user.id, id, 'review')
+      const rows = indexed.all(id)
+      const counts = { total: rows.length, accepted: 0, review: 0, running: 0 }
+      for (const { generation, completedAt, ...item } of rows) {
+        workIndex.push(item)
+        if (item.status === 'accepted') counts.accepted++
+        if (item.status === 'running') counts.running++
+        if (item.status === 'review') {
+          counts.review++
+          if (canReview && completedAt) reviews.push({ projectId: id, id: item.id, title: item.title,
+            number: item.number, botName: item.botName, generation, completedAt })
+        }
+      }
+      stats[id] = counts
     }
+    workIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     reviews.sort((a, b) => a.completedAt.localeCompare(b.completedAt))
-    return { stats, reviews }
+    return { stats, reviews, workIndex, projectActions }
   }
 
   function createTicket(p, b) {
