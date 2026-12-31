@@ -129,6 +129,27 @@ test('hiding preserves tickets and deleting a manual column moves only planning 
   expect((await owner.board(other)).tickets).toEqual([isolated])
 })
 
+test('default placement uses a custom column listed first when backlog is hidden', async () => {
+  await using server = workspace()
+  const { post, read, defaults } = await fixture(server)
+  const lane = column('待分拣')
+  const columns = [lane, ...defaults.map(c => ({ ...c, hidden: c.id === 'backlog' }))]
+  await post('columns', { operationId: 'layout', revision: 0, columns })
+  const created = await post('tickets', ticket('默认目标'))
+  expect(created).toMatchObject({ status: 'backlog', columnId: lane.id })
+  expect((await read()).ticketOrder[lane.id].ids).toEqual([created.id])
+})
+
+test('default placement falls back to backlog when all manual columns are hidden and execution columns remain visible', async () => {
+  await using server = workspace()
+  const { post, read, defaults } = await fixture(server)
+  const columns = [column('待分拣'), ...defaults].map(c => ({ ...c, hidden: c.stage === 'backlog' }))
+  await post('columns', { operationId: 'hide-manual', revision: 0, columns })
+  const created = await post('tickets', ticket('默认目标'))
+  expect(created).toMatchObject({ status: 'backlog', columnId: 'backlog' })
+  expect((await read()).ticketOrder.backlog.ids).toEqual([created.id])
+})
+
 test('default placement follows a visible planning column if backlog is hidden', async () => {
   await using server = workspace()
   const { post, read, defaults } = await fixture(server)
