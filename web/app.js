@@ -47,6 +47,34 @@ const ticketNumber = ticket => "D-" + String(board.tickets.indexOf(ticket) + 1).
 const time = value => node("time", "", date.format(new Date(value)))
 const pending = ticket => ["queued", "running"].includes(ticket.status)
 
+function renderHost() {
+  const { id, workspace } = board.host
+  const bamboo = id === "bamboo"
+  const host = $("#host")
+  host.classList.toggle("bamboo", bamboo)
+  message(host, bamboo ? "Bamboo 本机执行" : "本地模拟执行")
+  $("#welcome p").textContent = bamboo
+    ? "把目标拆成工单，派给本机 Bamboo，再根据交付证据验收。"
+    : "把目标拆成工单，派给本地模拟主机，再根据交付证据验收。"
+  $("#workspace").hidden = !bamboo
+  if (bamboo) {
+    const busy = board.tickets.find(pending)
+    $("#workspace-path").textContent = workspace
+    $("#capacity").textContent = busy
+      ? ticketNumber(busy) + " · " + statuses[busy.status]
+      : "一次执行一张工单"
+  }
+}
+
+function dispatchBlock(assignments) {
+  if (assignments.some(item => item.hostId !== board.host.id)) {
+    return "本工单的执行主机与当前主机不一致，请切回原主机后再派工。"
+  }
+  // The host is shared by all goals, including those hidden by the filter.
+  const busy = board.host.id === "bamboo" && board.tickets.find(pending)
+  return busy ? "Bamboo 一次只接收一张工单。请等 " + ticketNumber(busy) + " 交付后再派工。" : ""
+}
+
 function selectGoal(id) {
   filter = id
   render()
@@ -73,6 +101,7 @@ function card(ticket) {
   const button = node("button", "card " + phase,
     node("span", "row", node("span", "code", ticketNumber(ticket)), label),
     node("strong", "", ticket.title), node("small", "", goal(ticket.goalId).title))
+  if (last?.warning) button.append(node("span", "warning", last.warning))
   button.dataset.ticket = ticket.id
   button.onclick = () => {
     activeId = ticket.id
@@ -88,6 +117,7 @@ function card(ticket) {
 
 function render() {
   const focus = document.activeElement.dataset
+  renderHost()
   renderGoals()
   const tickets = board.tickets.filter(ticket => !filter || ticket.goalId === filter)
   const accepted = tickets.filter(ticket => ticket.status === "accepted").length
@@ -118,17 +148,30 @@ function render() {
 }
 
 function evidence(assignment) {
-  const { generation, result, review, status, executionId, warning, hostId } = assignment
+  const { generation, result, review, status, executionId, warning, hostId, binding } = assignment
+  const host = hostId === "bamboo" ? "Bamboo 本机执行" : "主机 demo · 本地模拟执行"
   const article = node("article", "",
     node("div", "row", node("strong", "", "第 " + generation + " 轮"), node("span", "status " + status, statuses[status])),
-    node("p", "caption", "主机 " + hostId + " · 本地模拟执行 · ", time(assignment.createdAt)))
-  if (executionId) article.append(node("code", "", "执行 ID　" + executionId))
-  if (warning) article.append(node("p", "error", warning))
+    node("p", "caption", host + " · ", time(assignment.createdAt)))
+  if (warning) article.append(node("p", "warning", warning))
+  if (hostId === "bamboo" && pending(assignment)) {
+    article.append(node("p", "", "请在 Bamboo 中查看进度并处理审批。"))
+  }
   if (result) {
-    article.append(node("code", "", "交付版本　" + result.revision),
-      node("p", "", result.summary),
-      node("ul", "", ...result.checks.map(check => node("li", "", check))),
-      node("p", "caption", result.terminated ? "执行已终止" : "尚未确认终止"))
+    article.append(node("p", "delivery", result.summary))
+    if (result.checks.length) {
+      article.append(node("strong", "checks-label", "检查记录"),
+        node("ul", "", ...result.checks.map(check => node("li", "", check))))
+    }
+    article.append(node("p", "caption", result.terminated ? "执行已终止" : "尚未确认终止"))
+  }
+  const ids = [
+    ["交付版本", result?.revision], ["执行 ID", executionId ?? binding?.runId],
+    ["会话 ID", binding?.sessionId], ["会话创建时间", binding?.sessionCreatedAt],
+    ["消息 ID", binding?.messageId], ["输入序号", binding?.ingressSeq],
+  ].filter(([, value]) => value != null)
+  if (ids.length) {
+    article.append(node("div", "identities", ...ids.map(([name, value]) => node("code", "", name + "　" + value))))
   }
   if (review) {
     const decision = review.decision === "accept" ? "验收通过" : "退回返工"
@@ -150,6 +193,8 @@ function renderDetail(ticket) {
   }
   if (ticket.status === "review") reviewVersion = ticket.version
   const assignments = rounds(ticket.id)
+  const { id: hostId, workspace } = board.host
+  const bamboo = hostId === "bamboo"
   const title = node("h2", "", ticket.title)
   title.id = "ticket-title"
   const history = node("details", "", node("summary", "", "操作记录"))
@@ -163,19 +208,38 @@ function renderDetail(ticket) {
     ...(ticket.description ? [node("h3", "", "工单描述"), node("p", "", ticket.description)] : []),
     node("h3", "", "验收标准"), node("p", "", ticket.acceptance),
     node("h3", "", "交付证据"),
-    ...(assignments.length ? assignments.map(evidence) : [node("p", "", "派工后由本地模拟主机执行，不会修改真实工作区。")]), history)
+    ...(assignments.length ? assignments.map(evidence) : [node("p", "", bamboo
+      ? "尚未派工。Bamboo 完成后，可在此查看交付正文和执行记录。"
+      : "派工后由本地模拟主机执行，不会修改真实工作区。")]), history)
 
   const actions = $("#actions")
   actions.replaceChildren()
+  const note = $("#dispatch-note")
+  note.replaceChildren()
+  note.hidden = true
   $("#feedback").hidden = ticket.status !== "review"
   const button = (name, label, className) => {
     const action = node("button", className, label)
     action.value = name
     action.disabled = saving
     actions.append(action)
+    return action
   }
   if (ticket.status === "backlog") {
-    button("dispatch", assignments.length ? "重新派工" : "派工", "primary")
+    const label = bamboo ? "派给 Bamboo" : "派工"
+    const blocked = dispatchBlock(assignments)
+    const action = button("dispatch", (assignments.length ? "重新" : "") + label, "primary")
+    if (bamboo) {
+      note.append(node("div", "host-info", node("strong", "", "本机 Bamboo 将在以下目录执行"),
+        node("code", "", workspace),
+        node("p", "", "使用当前模型和本机权限，可能修改文件并产生模型费用。请在 Bamboo 中处理审批。")))
+    }
+    if (blocked) {
+      note.append(node("p", "warning", blocked))
+      action.disabled = true
+    }
+    note.hidden = !note.childElementCount
+    if (!note.hidden) action.setAttribute("aria-describedby", note.id)
   } else if (ticket.status === "review") {
     button("rework", "退回返工", "secondary")
     button("accept", "验收通过", "primary")
@@ -183,10 +247,10 @@ function renderDetail(ticket) {
   detail.querySelector("form").onsubmit = event => {
     event.preventDefault()
     const decision = event.submitter?.value
-    if (!decision) return
+    if (!decision || event.submitter.disabled) return
     const path = "tickets/" + encodeURIComponent(ticket.id)
     const version = ticket.version
-    if (decision === "dispatch") return submit(detail, path + "/dispatch", { version, hostId: "demo" })
+    if (decision === "dispatch") return submit(detail, path + "/dispatch", { version, hostId })
     const note = event.currentTarget.elements.note.value.trim()
     if (!note && decision === "rework") {
       message(detail.querySelector(".error"), "请填写退回返工的原因。")
@@ -280,6 +344,9 @@ async function refresh() {
   try {
     const next = await api("board")
     if (current !== request) return
+    if (next.host?.id !== "demo" && !(next.host?.id === "bamboo" && next.host.workspace)) {
+      throw new Error("执行主机配置不可用")
+    }
     board = next
     if (filter && !goal(filter)) filter = ""
     render()

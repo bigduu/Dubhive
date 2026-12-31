@@ -84,6 +84,8 @@ export function createHttpServer(store, dispatcher) {
       if (req.method === 'GET') {
         if (path === '/api/board') {
           const board = store.board();
+          const { id, workspace } = store.host;
+          board.host = { id, workspace };
           for (const assignment of board.assignments) {
             const warning = dispatcher.warnings.get(assignment.id);
             if (warning) assignment.warning = warning;
