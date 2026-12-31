@@ -193,9 +193,9 @@ function events(ctx, limit) {
   const { board: b } = ctx
   const tickets = new Map(b.tickets.map(t => [t.id, t]))
   const activity = b.assignments.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const messages = { handed_off: "已交接", scheduled: "已预约", queued: "等待接单", running: "正在执行", unknown: "需要核对",
+  const messages = { returned: "自动打回返工", handed_off: "已交接", scheduled: "已预约", queued: "等待接单", running: "正在执行", unknown: "需要核对",
     review: "提交了交付", accepted: "验收通过", rework: "已退回", cancelled: "已取消", failed: "未执行" }
-  const symbols = { accepted: "check", rework: "back", unknown: "warning", failed: "warning", scheduled: "clock", review: "inbox" }
+  const symbols = { returned: "back", accepted: "check", rework: "back", unknown: "warning", failed: "warning", scheduled: "clock", review: "inbox" }
   return activity.length ? h("div", "event-stream", activity.slice(0, limit).map(a => {
     const t = tickets.get(a.ticketId)
     return button([

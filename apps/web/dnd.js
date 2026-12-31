@@ -1,3 +1,4 @@
+import { requiresRework } from "./runs.js"
 import { h, select, submit } from "./ui.js"
 
 // Cross-column drops select a command. Only the existing ticket forms may
@@ -30,6 +31,10 @@ function destination(ctx, source, target) {
     if (source.stage === "queued") return { error: "设备接单后会自动开始执行。可拖回待办以取消派工。" }
     if (source.stage === "review") return { error: "请验收交付或退回返工。" }
     return { error: "请先派工，收到交付后才能验收。" }
+  }
+  if (action === "accept") {
+    const id = source.cards[source.index].assignmentId
+    if (requiresRework(ctx.board.assignments.find(a => a.id === id))) return { error: "Git 工作流尚未通过，请退回返工。" }
   }
   const [permission, prompt] = actions[action]
   if (!ctx.can(permission)) return { error: permission === "review" ? "需要验收权限。" : "需要派工权限。" }

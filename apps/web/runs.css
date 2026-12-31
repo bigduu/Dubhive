@@ -67,3 +67,20 @@
 .evidence, .evidence .delivery { min-width: 0; }
 .delivery-code { font: 12px/1.65 ui-monospace, monospace; white-space: pre; padding: 12px; margin: 5px 0; max-width: 100%; overflow-x: auto; border-radius: 6px; background: var(--layer); border: 1px solid var(--line); }
 .delivery-code code { background: transparent; padding: 0; white-space: inherit; font: inherit; color: var(--copy); }
+
+.run-stage.returned .run-marker { color: var(--red); border-color: currentColor; }
+.run-stage.returned .run-line .hint { color: var(--red); }
+.run-sha, .git-record code { font: 12px/1.45 ui-monospace, SFMono-Regular, monospace; }
+.run-sha { color: var(--muted); }
+.return-path { display: flex; align-items: center; gap: 5px; margin-top: 3px; color: var(--accent); }
+.return-path svg { width: 13px; height: 13px; }
+.git-record { margin-top: 10px; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.git-record > details { min-width: 0; padding: 9px 12px; }
+.git-record > details + details { border-top: 1px solid var(--line); }
+.git-record summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; cursor: pointer; }
+.git-record summary::-webkit-details-marker { display: none; }
+.git-record summary::after { content: "＋"; margin-left: auto; color: var(--muted); }
+.git-record details[open] summary::after { content: "−"; }
+.git-record code { overflow-wrap: anywhere; }
+.git-commit > code { display: block; margin-top: 7px; color: var(--muted); user-select: all; }
+.git-check .delivery-code { max-height: 320px; overflow: auto; margin-top: 10px; }

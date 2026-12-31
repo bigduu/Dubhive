@@ -1,12 +1,12 @@
 import { badge, block, button, choice, empty, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
-import { planPreview, runTimeline, stepLabel, workflowPicker } from "./runs.js"
+import { gitRecord, requiresRework, planPreview, runTimeline, stepLabel, workflowPicker } from "./runs.js"
 import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"
 import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
 
 export const phases = {
-  handed_off: "已交接", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
+  handed_off: "已交接", returned: "自动打回", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
   review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
 }
 const lanes = [
@@ -165,7 +165,7 @@ function evidence(item) {
   return h("article", "evidence",
     h("div", "row", h("h3", "grow", item.workflow ? stepLabel(item.workflow) + " · 交付记录" : "第 " + item.generation + " 轮"), status(item.status)),
     h("p", "byline", source(item)), resources(item),
-    item.notice && warning(item.notice), execution(item),
+    item.notice && warning(item.notice), gitRecord(item), execution(item),
     item.summary && h("div", "delivery prose", delivery(item.summary)),
     item.decision && h("div", "decision",
       h("strong", "", item.decision === "accept" ? "验收通过" : "退回返工"),
@@ -196,7 +196,7 @@ function prepare(ctx, previous, ticket, move) {
       actions: can("manage") ? [button(devices.length ? "配置智能体" : "注册设备", "arrow", () => navigate(target), "primary")] : [],
     }
   }
-  const target = select("执行智能体", "botId", [["", "选择智能体和执行位置"], ...bots.map(bot => {
+  const target = select("执行智能体", "botId", [["", "选择智能体和执行位置"], ...bots.filter(bot => !find(devices, bot.deviceId).git).map(bot => {
     const device = find(devices, bot.deviceId)
     return [bot.id, bot.name + " v" + bot.revision + " · " + device.name + " · " + device.harness]
   })])
@@ -226,7 +226,11 @@ function prepare(ctx, previous, ticket, move) {
       if (previous) info.append(hint("本次仅附带上次退回意见，不转发上次交付。"))
       return
     }
-    if (!bot) return
+    if (!bot) {
+      if (bots.every(b => find(devices, b.deviceId).git))
+        info.append(hint("本项目只有 Git 设备。请从工作流库配置 Git 流程，或选择已绑定的 Git 工作流。"))
+      return
+    }
     const device = find(devices, bot.deviceId)
     info.append(h("div", "preview",
       h("div", "row", h("strong", "grow", device.name + " / " + device.workspace + " / " + device.harness),
@@ -305,16 +309,19 @@ export function ticketActions(ctx, id, move) {
     const cancel = current === "scheduled" ? "取消预约" : "取消派工"
     actions.push(submit(move ? "确认" + cancel : cancel, "cross", "cancel", "light"))
   } else if (["running", "unknown"].includes(current) && can("dispatch") && last?.workflow &&
-    !last.handoffStopped && last.workflow.index + 1 < last.workflow.steps.length) {
+    !last.handoffStopped && (last.workflow.index + 1 < last.workflow.steps.length ||
+      last.workflow.steps[last.workflow.index].onFailure != null)) {
     actions.push(h("details", "stop-handoff", h("summary", "", "停止后续交接"),
       hint("当前智能体会继续执行。收到交付后将转给人核对，不再启动后续步骤。"),
       submit("确认停止交接", null, "stop", "light")))
   } else if (current === "review" && can("review")) {
-    if (last.handoffStopped) fields.push(warning("流程提前停止。若要人工验收通过，请在意见中说明原因。"))
+    const blocked = requiresRework(last)
+    if (blocked) fields.push(warning("Git 工作流尚未通过。请核对记录，填写意见并退回返工。"))
+    else if (last.handoffStopped) fields.push(warning("流程提前停止。若要人工验收通过，请在意见中说明原因。"))
     fields.push(field(move?.action === "rework" ? "返工意见" : move ? "验收意见" : last.handoffStopped ? "处理意见（必填）" : "验收意见（退回时必填）",
       "note", { rows: 3, required: move?.action === "rework" || !!last.handoffStopped, maxLength: 2000, placeholder: "说明仍需改进的内容或验收结论" }))
     if (move?.action !== "accept") actions.push(submit(move ? "确认退回返工" : "退回返工", "back", "rework", move ? "primary" : "light"))
-    if (move?.action !== "rework") actions.push(submit(move ? "确认验收通过" : "验收通过", "check", "accept"))
+    if (!blocked && move?.action !== "rework") actions.push(submit(move ? "确认验收通过" : "验收通过", "check", "accept"))
   }
   if (prior.length) fields.push(h("details", "history", h("summary", "", "更早的交付记录 · " + prior.length),
     prior.map(evidence)))

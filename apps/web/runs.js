@@ -37,11 +37,15 @@ export function planPreview(board, flow, resources) {
           step.instructions && h("p", "prose", step.instructions),
           h("p", "hint", binding.bot.name + " v" + binding.bot.revision + " · " + binding.bot.instructions),
           resources(binding.bot)),
-      binding && hint([binding.device.name, binding.device.workspace, binding.device.harness].join(" / "))))
+      binding && hint([binding.device.name, binding.device.workspace, binding.device.harness].join(" / ")),
+      binding?.device.git && hint([binding.device.git.repository + "@" + binding.device.git.base.slice(0, 8),
+        step.mode === "test" ? binding.device.git.check : step.mode === "write" ? "开发写入" : "只读审查"].join(" · ")),
+      step.onFailure != null && h("small", "return-path", icon("back"), "未通过时退回 " + flow.steps[step.onFailure].name)))
   })
   return h("section", "run-overview dispatch-plan",
     h("div", "row", icon("workflow"), h("strong", "grow", flow.name), h("small", "hint", "v" + flow.revision)),
     h("ol", "run-stages", steps, h("li", "run-stage", marker(steps.length), h("strong", "", "人工验收"))),
+    flow.steps.some(step => step.onFailure != null) && hint("本次最多自动返工 " + (flow.maxReworks ?? 2) + " 次，超出转人工核对。"),
     hint("确认后依次自动派工。每步接收所选资料和本轮全部上游交付，可能修改文件、调用模型并产生费用。"))
 }
 
@@ -49,30 +53,60 @@ export function stepLabel(flow) {
   return (flow.index + 1) + "/" + flow.steps.length + " · " + flow.steps[flow.index].name
 }
 
+export function gitRecord({ git }) {
+  if (!git) return null
+  const check = git.check
+  return h("div", "git-record",
+    h("details", "git-commit",
+      h("summary", "", h("span", "truncate", git.repository), h("code", "", (git.head ?? git.input).slice(0, 10)),
+        h("span", "hint", !git.head ? "输入" : git.mode === "write" ? "交付" : "已核对")),
+      h("code", "", "输入　" + git.input),
+      git.ref && h("code", "", "提交　" + git.head),
+      git.ref && h("code", "", git.ref)),
+    check && h("details", { className: "git-check", open: check.exitCode !== 0 },
+      h("summary", "", badge(check.exitCode === 0 ? "测试通过" : "测试失败", check.exitCode === 0 ? "green" : "failed"),
+        h("code", "", check.name), h("small", "hint", "退出码 " + check.exitCode + " · " + check.durationMs + " ms")),
+      h("pre", "delivery-code", check.output || "命令未输出内容")))
+}
+
+export function requiresRework(a) {
+  return a?.git && (a.outcome !== "pass" || a.workflow.index + 1 !== a.workflow.steps.length)
+}
+
 // The immutable plan attached to this run may differ from today's project default.
 export function runTimeline(last, earlier, evidence, phases) {
   const flow = last.workflow
   const finished = ["review", "accepted", "rework"].includes(last.status)
   const stopped = last.handoffStopped || ["failed", "cancelled"].includes(last.status)
-  const stages = flow.steps.map((step, index) => {
-    const item = index === flow.index ? last : earlier.find(a => a.workflow.index === index)
-    const done = item?.status === "handed_off" || (item === last && finished)
-    const state = done ? "完成" : item ? phases[item.status] : stopped ? "未执行" : "等待上一步"
+  // Include each actual handoff in order, then only the remaining planned steps.
+  const visits = [...earlier.toReversed(), last].map(item => ({ item, index: item.workflow.index }))
+  for (let i = flow.index + 1; i < flow.steps.length; i++) visits.push({ index: i })
+  const stages = visits.map(({ item, index }) => {
+    const step = flow.steps[index]
+    const failed = item?.outcome === "fail"
+    const done = !failed && (item?.status === "handed_off" || (item === last && finished))
+    const state = item?.status === "returned" ? "打回 " + flow.steps[item.returnTo].name : failed ? "未通过" :
+      done ? stamp(item.completedAt) : item ? phases[item.status] : stopped ? "未执行" : "等待上一步"
+    const head = item?.git?.head
+    const proof = item?.git?.check
     const line = h("div", "run-line", h("strong", "", step.name),
       h("span", "grow truncate", step.botName),
-      h("small", "hint", done ? stamp(item.completedAt) : state))
-    return h("li", { className: "run-stage" + (done ? " done" : ""), "data-step-index": index,
+      head && h("code", { className: "run-sha", title: head }, head.slice(0, 8)),
+      h("small", "hint", proof && "退出 " + proof.exitCode + " · ", state))
+    const style = failed ? " returned" : done ? " done" : ""
+    return h("li", { className: "run-stage" + style, "data-step-index": index,
       "aria-current": item === last && !finished ? "step" : null },
-      marker(index, done), h("div", "grow",
+      failed ? h("span", "run-marker", icon("back")) : marker(index, done), h("div", "grow",
         item && item !== last ? h("details", "run-info", h("summary", "", line), evidence(item)) : line))
   })
   const human = last.status === "accepted" ? "已通过" : last.status === "rework" ? "已退回" :
     last.status === "review" ? (stopped ? "流程中止，待核对" : "等待验收") : "等待交付"
   return h("section", { className: "run-overview", "data-run": flow.runId },
-    h("div", "row", icon("workflow"), h("strong", "grow", flow.name), h("small", "hint", "v" + flow.revision)),
+    h("div", "row", icon("workflow"), h("strong", "grow", flow.name),
+      flow.reworks > 0 && badge("已返工 " + flow.reworks + "/" + flow.maxReworks, "amber"), h("small", "hint", "v" + flow.revision)),
     h("ol", "run-stages", stages, h("li", { className: "run-stage" + (last.status === "accepted" ? " done" : ""),
       "aria-current": last.status === "review" ? "step" : null },
-      marker(stages.length, last.status === "accepted"), h("div", "run-line grow",
+      marker(flow.steps.length, last.status === "accepted"), h("div", "run-line grow",
         h("strong", "grow", "人工验收"), h("small", "hint", stopped && !finished ? "流程中止" : human)))))
 }
 

@@ -10,7 +10,8 @@ const roles = {
 const group = (...rows) => h("div", "panel row-group", ...rows)
 const choices = (label, items) => h("fieldset", "choices", h("legend", "", label), items)
 const ref = item => item ? { id: item.id, revision: item.revision } : {}
-const destination = device => [device.name, device.workspace, device.harness].join(" / ")
+const gitLabel = device => device.git && "Git · " + device.git.repository + "@" + device.git.base.slice(0, 8)
+const destination = device => [device.name, device.workspace, device.harness, gitLabel(device)].filter(Boolean).join(" / ")
 
 function teams({ board, dialog }) {
   const addUser = () => dialog({
@@ -228,10 +229,12 @@ function devices(ctx) {
     block("执行设备", "设备通过独立的 Dubhive CLI 接收任务，工作区和凭据保留在本机。",
       can("manage") && button("注册设备", "plus", () => registerDevice(ctx), "primary", "pair-device")),
     board.devices.length ? group(board.devices.map(item => h("article", "device",
-      listRow("device", item.name, item.harness + " · " + item.workspace,
+      listRow("device", item.name, [item.harness, item.workspace, gitLabel(item)].filter(Boolean).join(" · "),
         item.revoked ? badge("已撤销") : item.online ? badge("在线", "green") : badge("离线", "amber"),
         can("manage") && !item.revoked && button("撤销", null, () => revoke(item), "quiet")),
       h("details", "", h("summary", "", "能力与连接信息"),
+        item.git && hint("基准提交　" + item.git.base),
+        item.git && hint("本机测试　" + (item.git.check || "未登记")),
         hint("设备 ID　" + item.id), hint("最近在线　" + (stamp(item.lastSeenAt) || "尚未连接")),
         hint("Skill　" + (item.skills.map(s => s.name + " v" + s.version).join("、") || "未配置")),
         hint("MCP　" + (!item.supportsMcp ? "此入口不支持附加 MCP" :
@@ -279,7 +282,7 @@ function agentForm({ board, can, dialog }, { bot, deviceId, after }) {
       !!prior?.mcp.some(entry => entry.id === m.id), m.name, m.tools.join("、"))) : []
     resources.replaceChildren(
       h("div", "agent-endpoint", icon("device"), h("div", "grow", h("strong", "", "ACP · " + device.harness),
-        hint("工作区 · " + device.workspace)), connectionState(device)),
+        hint("工作区 · " + device.workspace), device.git && hint(gitLabel(device))), connectionState(device)),
       !device.online && hint("可提交派工，设备上线后开始接单。超过最晚开始时间的任务将退回待办。"),
       skills.length ? choices("Skill · 按所选版本附加本机指引", skills) : hint("Skill · 此设备未登记本机指引。"),
       servers.length ? choices("MCP · 每个连接会开放列出的全部工具", servers)
