@@ -226,3 +226,29 @@ test('deleting a manual column moves tickets to planning when backlog is hidden'
   expect(board.ticketOrder.planning.ids).toEqual([created.id])
   expect(board.ticketOrder.backlog?.ids ?? []).toEqual([])
 })
+
+test('a not_started report returns a ticket to planning when backlog is hidden', async () => {
+  await using server = workspace()
+  const { post, read, defaults } = await fixture(server)
+  const columns = defaults.map(c => ({ ...c, hidden: c.id === 'backlog' }))
+  await post('columns', { operationId: 'hide', revision: 0, columns })
+  const created = await post('tickets', ticket('核对版本', 'blocked'))
+  const { code } = await post('pair', {})
+  const { deviceId, token } = await connection(server).client('register', {
+    code, name: '测试设备', workspace: '发布', harness: 'ACP',
+  })
+  const bot = await post('bots', { name: '助手', instructions: '核对版本', deviceId })
+  const { id, generation } = await post('tickets/' + created.id + '/dispatch', {
+    operationId: 'dispatch', version: created.version, botId: bot.id, botRevision: bot.revision,
+  })
+  expect((await read()).ticketOrder.queued.ids).toEqual([created.id])
+  const { client } = connection(server, token)
+  await client('report', {
+    id, generation, claimId: crypto.randomUUID(), status: 'not_started', notice: '设备未能启动任务',
+  })
+  const board = await read()
+  expect(board.tickets[0]).toMatchObject({ id: created.id, status: 'backlog', columnId: 'planning' })
+  expect(board.ticketOrder.planning.ids).toEqual([created.id])
+  expect(board.ticketOrder.backlog?.ids ?? []).toEqual([])
+  expect(board.ticketOrder.queued?.ids ?? []).toEqual([])
+})
