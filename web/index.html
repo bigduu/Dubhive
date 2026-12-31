@@ -16,14 +16,14 @@
       </svg>
       Dubhive <span>枢巢</span>
     </div>
-    <span class="host"><span aria-hidden="true"></span>本地模拟执行</span>
+    <span class="host" id="host" hidden></span>
     <button class="icon" id="refresh" aria-label="刷新看板" title="刷新看板">
       <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/>
       </svg>
     </button>
   </header>
-  <aside aria-label="目标筛选">
+  <aside aria-label="目标筛选" hidden>
     <div class="side-head"><h2>项目目标</h2>
       <button class="icon" id="new-goal" aria-label="新建目标" title="新建目标"><span class="plus"></span></button>
     </div>
@@ -31,12 +31,39 @@
     <select id="filter" aria-label="筛选目标"></select>
   </aside>
   <main>
+    <section id="project-bar" aria-label="项目空间" hidden>
+      <div class="project-heading">
+        <select id="project-select" aria-label="切换项目"></select>
+        <button id="rename-project" class="quiet">重命名</button>
+        <button id="new-project" class="secondary"><span class="plus"></span>新建项目</button>
+      </div>
+      <code id="project-path"></code>
+      <div id="views" role="group" aria-label="项目导航">
+        <button data-view="board">看板</button>
+        <button data-view="connections">连接</button>
+        <button data-view="bots">Bot</button>
+        <button data-view="knowledge">知识库</button>
+        <button data-view="schedules">调度</button>
+      </div>
+    </section>
+    <p id="error" role="alert" hidden></p>
+    <section id="project-panel" hidden>
+      <div class="heading"><h1 id="panel-title"></h1><button class="primary" id="panel-action"></button></div>
+      <p id="panel-intro"></p>
+      <input id="knowledge-search" type="search" aria-label="搜索知识库" placeholder="搜索标题或正文" hidden>
+      <div id="panel-items"></div>
+    </section>
+    <div id="board-area">
     <div class="heading">
       <h1>工单看板</h1>
       <button class="primary" id="new-ticket" hidden><span class="plus"></span>新建工单</button>
     </div>
     <p id="notice" role="status">正在加载看板…</p>
-    <p id="error" role="alert" hidden></p>
+    <section id="workspace" class="host-info" aria-label="执行主机" hidden>
+      <div class="row"><strong>Bamboo 工作区</strong><span id="capacity"></span></div>
+      <code id="workspace-path"></code>
+      <p>派工会使用 Bamboo 当前模型和本机权限，可能修改文件并产生模型费用。请在 Bamboo 中处理审批。</p>
+    </section>
     <section id="welcome" hidden>
       <svg viewBox="0 0 210 118" width="210" height="118" aria-hidden="true">
         <g stroke="#bfc6bd" fill="none" stroke-linejoin="round" stroke-width="1.5">
@@ -51,11 +78,24 @@
         </g>
       </svg>
       <h2>从一个项目目标开始</h2>
-      <p>把目标拆成工单，派给本地模拟主机，再根据交付证据验收。</p>
+      <p>把目标拆成工单，派给执行主机，再根据交付证据验收。</p>
       <button class="primary" id="first-goal"><span class="plus"></span>新建目标</button>
     </section>
     <div id="board"></div>
+    </div>
   </main>
+
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form>
+      <header><h2 id="editor-title"></h2><button class="icon close" type="button" aria-label="关闭">×</button></header>
+      <div id="editor-fields"></div>
+      <p class="error" role="alert" hidden></p>
+      <footer>
+        <button type="button" class="secondary close">取消</button>
+        <button type="submit" class="primary"></button>
+      </footer>
+    </form>
+  </dialog>
 
   <dialog id="create" aria-labelledby="create-title">
     <form>
@@ -81,6 +121,7 @@
     </header>
     <div id="content"></div>
     <form>
+      <div id="dispatch-note" aria-live="polite" hidden></div>
       <label id="feedback">验收意见（退回返工时必填）<textarea name="note" maxlength="2000" rows="3" placeholder="核对本轮交付，说明通过或退回的原因"></textarea></label>
       <p class="error" role="alert" hidden></p>
       <footer id="actions"></footer>

@@ -15,7 +15,7 @@ test('review two attempts, reject a stale tab and verify history after a mobile 
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
-    dispatcher.stop();
+    await dispatcher.stop();
     await new Promise(resolve => server.close(resolve));
     host.close();
     store.close();

@@ -16,7 +16,7 @@ async function app(t) {
   await once(server, 'listening');
   t.after(async () => {
     await new Promise(resolve => server.close(resolve));
-    dispatcher.stop();
+    await dispatcher.stop();
     host.close();
     store.close();
   });
@@ -49,7 +49,7 @@ async function app(t) {
 
 test('the board dispatches one immutable request per attempt and reviews the right delivery', async t => {
   const { board, post, delivery } = await app(t);
-  assert.deepEqual(await board(), { tickets: [], goals: [], events: [], assignments: [] });
+  assert.deepEqual(await board(), { host: { id: 'demo' }, tickets: [], goals: [], events: [], assignments: [] });
   const goal = await post('/api/goals', { operationId: 'g', title: '帮助中心' });
   const ticket = await post('/api/tickets', {
     operationId: 't', title: '发布示例', goalId: goal.id, acceptance: '逐步验证',

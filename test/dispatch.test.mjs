@@ -38,11 +38,11 @@ function fixture(t) {
   };
 }
 
-test('lost receipt survives two restarts, the original execution is reviewed once', t => {
+test('lost receipt survives two restarts, the original execution is reviewed once', async t => {
   const f = fixture(t);
   let original;
   const errors = [];
-  reconcile(f.store, {
+  await reconcile(f.store, {
     submit(request) {
       original = f.host.submit(request);
       throw new Error('reply lost');
@@ -54,20 +54,20 @@ test('lost receipt survives two restarts, the original execution is reviewed onc
   f.advance();
   let { store, host } = f.restart();
   // Replaying a submit can return an execution that has already finished.
-  reconcile(store, host, assert.fail);
+  await reconcile(store, host, assert.fail);
   assert.equal(store.board().assignments[0].executionId, original.executionId);
   assert.equal(store.board().tickets[0].status, 'review');
   ({ store, host } = f.restart());
-  assert.equal(reconcile(store, host, assert.fail), false);
+  assert.equal(await reconcile(store, host, assert.fail), false);
   const board = store.board();
   assert.equal(board.assignments.length, 1);
   assert.equal(board.events.filter(e => e.type === 'assignment.submitted').length, 1);
   assert.equal(board.tickets[0].status, 'review');
 });
 
-test('unknown or mismatched executions cannot advance or cause a new submit', t => {
+test('unknown or mismatched executions cannot advance or cause a new submit', async t => {
   const { store, host, advance } = fixture(t);
-  reconcile(store, host, assert.fail);
+  await reconcile(store, host, assert.fail);
   advance();
   const [assignment] = store.pending();
   const completed = host.inspect({ principal: 'local', assignmentId: assignment.id });
@@ -77,7 +77,7 @@ test('unknown or mismatched executions cannot advance or cause a new submit', t 
     { ...completed, result: { ...completed.result, terminated: false } },
   ]) {
     const errors = [];
-    reconcile(store, {
+    await reconcile(store, {
       submit: assert.fail,
       inspect: () => snapshot,
     }, error => errors.push(error));
@@ -85,11 +85,11 @@ test('unknown or mismatched executions cannot advance or cause a new submit', t 
     assert.equal(store.board().tickets[0].status, 'running');
     assert.equal(store.pending()[0].executionId, assignment.executionId);
   }
-  reconcile(store, host, assert.fail);
+  await reconcile(store, host, assert.fail);
   assert.equal(store.board().tickets[0].status, 'review');
 });
 
-test('one unavailable assignment cannot block delivery of a second ticket', t => {
+test('one unavailable assignment cannot block delivery of a second ticket', async t => {
   const { store, host, ticket, a, advance } = fixture(t);
   const second = store.createTicket({
     operationId: randomUUID(), goalId: ticket.goalId, title: '另一张', description: '',
@@ -104,9 +104,9 @@ test('one unavailable assignment cannot block delivery of a second ticket', t =>
     inspect: key => host.inspect(key),
   };
   const errors = [];
-  reconcile(store, partial, error => errors.push(error.message));
+  await reconcile(store, partial, error => errors.push(error.message));
   advance();
-  reconcile(store, partial, error => errors.push(error.message));
+  await reconcile(store, partial, error => errors.push(error.message));
   assert.deepEqual(errors, ['unavailable', 'unavailable']);
   assert.deepEqual(store.board().tickets.map(t => t.status), ['queued', 'review']);
 });

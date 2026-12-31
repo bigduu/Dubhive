@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/platform.js', ['platform.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
 ]);
 const maxBody = 64 * 1024;
@@ -84,6 +85,8 @@ export function createHttpServer(store, dispatcher) {
       if (req.method === 'GET') {
         if (path === '/api/board') {
           const board = store.board();
+          const { id, workspace } = store.host;
+          board.host = { id, workspace };
           for (const assignment of board.assignments) {
             const warning = dispatcher.warnings.get(assignment.id);
             if (warning) assignment.warning = warning;

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { bindHost } from './journal.mjs'
 
 function fail(status, message) {
   throw Object.assign(new Error(message), { status })
@@ -27,7 +28,7 @@ function resultOf(result) {
   if (!Array.isArray(result.checks) || result.checks.length > 100) fail(400, '检查记录必须是最多 100 项的列表')
   return {
     revision: text(result.revision, '交付版本'),
-    summary: text(result.summary, '交付摘要', 4000),
+    summary: text(result.summary, '交付正文', 262144),
     checks: Array.from(result.checks, check => text(check, '检查记录', 1000)),
     terminated: true,
   }
@@ -35,11 +36,12 @@ function resultOf(result) {
 
 function assignmentFrom(row) {
   if (!row) fail(404, '未找到派工记录')
-  const { request, ...assignment } = row
+  const { request, binding, ...assignment } = row
+  if (binding) assignment.binding = JSON.parse(binding)
   return { ...assignment, result: JSON.parse(row.result), review: JSON.parse(row.review) }
 }
 
-export function openStore(path) {
+export function openStore(path, host = { id: 'demo' }) {
   const db = new DatabaseSync(path)
   db.exec(`
     PRAGMA busy_timeout = 3000;
@@ -70,6 +72,7 @@ export function openStore(path) {
       id TEXT PRIMARY KEY, request TEXT NOT NULL, response TEXT NOT NULL
     ) STRICT;
   `)
+  const journal = bindHost(db, host)
   const pendingRows = db.prepare(`SELECT * FROM assignments
     WHERE status IN ('queued', 'running') ORDER BY createdAt, rowid`)
 
@@ -162,10 +165,11 @@ export function openStore(path) {
     const version = versionOf(input)
     const hostId = text(input.hostId, '主机标识')
     return command('dispatch', input, { ticketId, version, hostId }, now => {
-      if (hostId !== 'demo') fail(400, '当前仅支持演示主机 demo')
+      if (hostId !== host.id) fail(400, '所选主机与看板配置不符')
       const ticket = ticketFor(ticketId, version, 'backlog')
+      if (hostId === 'bamboo' && pendingRows.get()) fail(409, '工作区已有派工，请等待当前执行完成')
       const id = randomUUID()
-      const previous = db.prepare(`SELECT generation, review FROM assignments
+      const previous = db.prepare(`SELECT generation, review, result FROM assignments
         WHERE ticketId = ? ORDER BY generation DESC LIMIT 1`).get(ticketId)
       const generation = (previous?.generation ?? 0) + 1
       const request = {
@@ -174,8 +178,10 @@ export function openStore(path) {
         title: ticket.title, description: ticket.description, acceptance: ticket.acceptance,
         inputRevision: String(version), feedback: previous ? JSON.parse(previous.review).note : '',
       }
+      if (hostId === 'bamboo' && previous) request.previousDelivery = JSON.parse(previous.result).summary
       db.prepare(`INSERT INTO assignments (id, ticketId, hostId, generation, status, createdAt, request)
         VALUES (?, ?, ?, ?, 'queued', ?, ?)`).run(id, ticketId, hostId, generation, now, JSON.stringify(request))
+      if (hostId === 'bamboo') journal.init(id)
       advance(ticket, 'queued', 'assignment.queued', id, now)
       return assignmentFrom(db.prepare('SELECT * FROM assignments WHERE id = ?').get(id))
     })
@@ -189,6 +195,9 @@ export function openStore(path) {
     return transaction('BEGIN IMMEDIATE', () => {
       const assignment = assignmentFrom(db.prepare('SELECT * FROM assignments WHERE id = ?').get(id))
       if (assignment.status === 'rework') fail(409, '该次派工已退回，不能再更新')
+      if (assignment.hostId === 'bamboo' && journal.read(id).binding?.runId !== executionId) {
+        fail(409, '执行编号与 Bamboo 回执不一致')
+      }
       return once(action + ':' + id, { executionId, result }, now => {
         const ticket = db.prepare('SELECT * FROM tickets WHERE id = ?').get(assignment.ticketId)
         const required = starting ? 'queued' : 'running'
@@ -226,13 +235,15 @@ export function openStore(path) {
     return transaction('BEGIN', () => ({
       goals: db.prepare('SELECT * FROM goals ORDER BY rowid').all().map(row => ({ ...row })),
       tickets: db.prepare('SELECT * FROM tickets ORDER BY rowid').all().map(row => ({ ...row })),
-      assignments: db.prepare('SELECT * FROM assignments ORDER BY rowid').all().map(assignmentFrom),
+      assignments: db.prepare(`SELECT a.*, c.binding FROM assignments a
+        LEFT JOIN dispatch_checkpoints c ON c.assignmentId = a.id ORDER BY a.rowid`).all().map(assignmentFrom),
       events: db.prepare('SELECT * FROM events ORDER BY id').all().map(row => ({ ...row })),
     }))
   }
 
   return {
     close: () => db.close(), board, pending, createGoal, createTicket, dispatch, review,
+    host, journal,
     start: input => hostUpdate('start', input),
     submit: input => hostUpdate('submit', input),
   }
