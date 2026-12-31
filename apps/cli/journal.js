@@ -55,6 +55,12 @@ export function openJournal(home, readonly = false) {
         const row = db.query('SELECT profile FROM device').get();
         return row ? JSON.parse(row.profile) : null;
       },
+      updateEndpoint({ server, certificate, pin }) {
+        const current = this.profile();
+        check(current && server && certificate && pin, '缺少设备或证书信息。');
+        db.query('UPDATE device SET profile=?, seen=NULL WHERE singleton=1')
+          .run(JSON.stringify({ ...current, server, certificate, pin }));
+      },
       heartbeat() {
         db.query('UPDATE device SET seen=?').run(new Date().toISOString());
       },

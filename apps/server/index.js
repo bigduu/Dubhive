@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite'
 import { homedir } from 'node:os'
 import { mkdirSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { clientEndpoint, pairingCommands } from './client-endpoint.js'
 import { createAccess } from './access.js'
 import { records, check } from './data.js'
 import { createCatalog } from './catalog.js'
@@ -13,7 +14,7 @@ import { createWork } from './work.js'
 
 const root = resolve(import.meta.dir, '../..')
 const maxJson = 2 * 1024 * 1024
-const clientPath = /^\/api\/client\/(register|poll|start|progress|report)$/
+const clientPath = /^\/api\/client\/(register|poll|start|progress|report|identity)$/
 
 function protectedResponse(response) {
   const h = response.headers
@@ -28,12 +29,15 @@ export function createServer({
   home = process.env.DUBHIVE_HOME ?? join(homedir(), '.dubhive', 'server'),
   port = Number(process.env.DUBHIVE_PORT ?? '4317'),
   clientPort = process.env.DUBHIVE_CLIENT_PORT === undefined ? null : Number(process.env.DUBHIVE_CLIENT_PORT),
+  clientUrl = process.env.DUBHIVE_CLIENT_URL,
+  clientBind = process.env.DUBHIVE_CLIENT_BIND ?? '0.0.0.0',
   web = join(root, 'apps/web'),
   cli = join(root, 'dist/dubhive'),
 } = {}) {
   check(clientPort === null || (Number.isInteger(clientPort) && clientPort >= 0 && clientPort <= 65535 &&
     (clientPort === 0 || clientPort !== port)), 'Client 端口无效或与 Web 端口重复。')
   mkdirSync(home, { recursive: true, mode: 0o700 })
+  const endpoint = clientEndpoint(home, clientUrl, clientBind)
   const db = new Database(join(home, 'space.sqlite'), { create: true })
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
   // Capture loss of the last access path in the same transaction as the
@@ -69,6 +73,7 @@ export function createServer({
       if (client[1] === 'register') return catalog.register(b)
       const auth = catalog.authenticate(req.headers.get('authorization'), client[1])
       if (client[1] !== 'poll') Object.assign(event, { project: auth.project, action: client[1] })
+      if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
       return work.client(client[1], auth, b)
     }
     const project = /^\/api\/projects\/([^/]+)\/(.+)$/.exec(path)
@@ -89,7 +94,10 @@ export function createServer({
       return work.command({ ...scope, ...layout.snapshot(p) }, route, b)
     }
     const result = catalog.manage(scope, route, b, origin)
-    if (route === 'pair' && devices) result.clientPort = devices.port
+    if (route === 'pair') {
+      if (devices) result.clientPort = devices.port
+      pairingCommands(result, origin, remote)
+    }
     if (route === 'bots' || route.endsWith('/revoke')) work.recheck(p)
     return result
   })
@@ -97,13 +105,15 @@ export function createServer({
   async function route(req, server, clientsOnly) {
     const actualPort = server.port
     const host = req.headers.get('host')
-    const origin = 'http://' + host
-    check((host === '127.0.0.1:' + actualPort || host === 'localhost:' + actualPort)
-      && (!req.headers.has('origin') || req.headers.get('origin') === origin)
-      && req.headers.get('sec-fetch-site') !== 'cross-site', '只接受本机同源访问。', 403)
+    const secure = server === direct
+    const origin = (secure ? 'https://' : 'http://') + host
+    const validHost = secure ? origin === remote.url :
+      host === '127.0.0.1:' + actualPort || host === 'localhost:' + actualPort
+    check(validHost && (!req.headers.has('origin') || req.headers.get('origin') === origin)
+      && req.headers.get('sec-fetch-site') !== 'cross-site', '服务地址与当前端口不匹配。', 403)
     const url = new URL(req.url)
     const path = url.pathname
-    // The tunnel endpoint shares the same device authentication, queue and
+    // Device listeners share the same authentication, queue and
     // transaction boundary, but has no account, project UI or file routes.
     if (clientsOnly) check(req.method === 'POST' && clientPath.test(path), '操作不存在。', 404)
     if (req.method === 'GET') {
@@ -140,8 +150,8 @@ export function createServer({
     return Response.json(result)
   }
 
-  const listen = (port, clientsOnly) => Bun.serve({
-    hostname: '127.0.0.1', port, development: false, maxRequestBodySize: maxJson,
+  const listen = (port, clientsOnly, secure) => Bun.serve({
+    hostname: secure?.hostname ?? '127.0.0.1', tls: secure?.tls, port, development: false, maxRequestBodySize: maxJson,
     async fetch(req, server) {
       try { return protectedResponse(await route(req, server, clientsOnly)) }
       catch (error) {
@@ -151,20 +161,26 @@ export function createServer({
       }
     },
   })
-  let server, devices
+  let server, devices, direct, remote
   try {
     server = listen(port, false)
     if (clientPort != null) devices = listen(clientPort, true)
+    if (endpoint) {
+      direct = listen(endpoint.port, true, endpoint)
+      remote = { url: endpoint.origin(direct.port), pin: endpoint.pin }
+    }
   } catch (error) {
+    direct?.stop(true)
+    devices?.stop(true)
     server?.stop(true)
     db.close()
     throw error
   }
   return {
     url: 'http://127.0.0.1:' + server.port,
-    clientUrl: devices ? 'http://127.0.0.1:' + devices.port : null,
+    clientUrl: remote?.url ?? (devices ? 'http://127.0.0.1:' + devices.port : null),
     async stop() {
-      await Promise.all([server.stop(true), devices?.stop(true)])
+      await Promise.all([server.stop(true), devices?.stop(true), direct?.stop(true)])
       db.close()
     },
   }

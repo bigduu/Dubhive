@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { endpoint, transport } from './endpoint.js';
 import { runAcp } from '../../packages/acp/index.js';
 import { check, configure, label, metadata, preflight } from './local.js';
 import { checkoutGit } from './git.js';
@@ -6,22 +7,13 @@ import { runCheck } from './check.js';
 import { sourceFiles } from './files.js';
 import { progressReporter } from './progress.js';
 
-function serverOrigin(server) {
-  if (URL.canParse(server)) {
-    const url = new URL(server);
-    const local = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
-    if (!url.username && !url.password && url.pathname === '/' && !url.search && !url.hash &&
-        (url.protocol === 'https:' || (local && url.protocol === 'http:'))) return url.origin;
-  }
-  check(false, '请指定 HTTPS 服务地址或回环地址，例如 http://127.0.0.1:3000。');
-}
-
-async function post({ server, token }, action, body, signal) {
+async function post(profile, action, body, signal) {
+  const { server, token } = profile;
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
   const timeout = AbortSignal.timeout(action === 'progress' ? 1500 : 10000);
   const response = await fetch(server + '/api/client/' + action, {
-    method: 'POST', headers, body: JSON.stringify(body), redirect: 'error',
+    method: 'POST', headers, body: JSON.stringify(body), redirect: 'error', ...transport(profile),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!response.ok) {
@@ -37,14 +29,26 @@ async function post({ server, token }, action, body, signal) {
 }
 
 export async function setup(journal, options) {
-  const server = serverOrigin(options.server);
+  const target = await endpoint(options.server, options.pin);
   check(label(options.code, 100), '请提供项目的一次性配对码。');
   const local = await configure(options);
-  const registration = await post({ server }, 'register', { code: options.code, ...metadata(local) });
+  const registration = await post(target, 'register', { code: options.code, ...metadata(local) });
   const { token, deviceId, projectId, projectName } = registration;
   check(label(token, 512) && label(deviceId) && label(projectId) && label(projectName),
     '服务端未返回完整的注册信息。');
-  journal.register({ ...local, server, token, deviceId, projectId, projectName });
+  journal.register({ ...local, ...target, token, deviceId, projectId, projectName });
+}
+
+// Move an existing device to the HTTPS listener of the same installation.
+// The operator supplies the trusted destination, never a redirect or a job.
+export async function moveDevice(journal, { server, pin }) {
+  const current = journal.profile();
+  check(current && server && pin, '请提供已注册设备以及项目中心给出的 HTTPS 地址和指纹。');
+  const target = await endpoint(server, pin);
+  const identity = await post({ ...target, token: current.token }, 'identity', {});
+  check(identity.projectId === current.projectId && identity.deviceId === current.deviceId,
+    '该服务未确认原设备与项目，已保留原配置。');
+  journal.updateEndpoint(target);
 }
 
 async function deliver(journal, profile, receipt, signal) {
