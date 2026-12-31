@@ -1,0 +1,107 @@
+import { Database } from 'bun:sqlite';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { check } from './local.js';
+
+// The process lock has its own database. Never hold a transaction on the job
+// database across network or ACP I/O. SQLite releases this lock after a crash.
+function exclusive(path, message) {
+  const lock = new Database(path);
+  try {
+    lock.exec('PRAGMA busy_timeout=0; BEGIN IMMEDIATE');
+    return lock;
+  } catch {
+    lock.close();
+    check(false, message);
+  }
+}
+
+// Share the lock across profiles of the same OS user, even when one profile
+// points to a symlink. No lock files or credentials are put in the project.
+export function lockWorkspace({ identity }) {
+  check(/^\d+:\d+$/.test(identity), '本机工作区标识无效。');
+  const locks = join(homedir(), '.dubhive', 'workspace-locks');
+  mkdirSync(locks, { recursive: true, mode: 0o700 });
+  return exclusive(join(locks, identity.replace(':', '-') + '.sqlite'), '该工作区已被本机另一个 Client 占用。');
+}
+
+export function openJournal(home, readonly = false) {
+  const path = join(home, 'client.sqlite');
+  if (readonly) check(existsSync(path), '本机尚未注册，请先运行 dubhive setup。');
+  else mkdirSync(home, { recursive: true, mode: 0o700 });
+  let lock, db;
+  function close() {
+    db?.close();
+    lock?.close();
+  }
+  try {
+    if (!readonly) lock = exclusive(join(home, 'lock.sqlite'), '本机 Client 已在运行或注册中。');
+    db = readonly ? new Database(path, { readonly: true }) : new Database(path);
+    if (!readonly) db.exec(
+      'PRAGMA synchronous=FULL;' +
+      'CREATE TABLE IF NOT EXISTS device (singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile TEXT NOT NULL, seen TEXT);' +
+      'CREATE TABLE IF NOT EXISTS assignments (' +
+      'id TEXT PRIMARY KEY, generation INTEGER NOT NULL, claimId TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, ' +
+      'sessionId TEXT, receipt TEXT, acknowledged INTEGER NOT NULL DEFAULT 0);'
+    );
+    return {
+      close,
+      register(profile) {
+        db.query('INSERT INTO device (singleton,profile) VALUES (1,?)').run(JSON.stringify(profile));
+      },
+      profile() {
+        const row = db.query('SELECT profile FROM device').get();
+        return row ? JSON.parse(row.profile) : null;
+      },
+      heartbeat() {
+        db.query('UPDATE device SET seen=?').run(new Date().toISOString());
+      },
+      status() {
+        const { seen } = db.query('SELECT seen FROM device').get();
+        const last = db.query('SELECT id,sessionId,receipt,acknowledged FROM assignments ORDER BY rowid DESC LIMIT 1').get();
+        const receipt = last?.receipt && JSON.parse(last.receipt);
+        return { seen, last, receipt };
+      },
+      claim(job) {
+        const { id, generation, projectId, prompt, skills, mcp } = job;
+        const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp])).digest('hex');
+        const row = db.query('SELECT * FROM assignments WHERE id=?').get(id);
+        if (row) {
+          check(row.generation === generation, '派工轮次与本机记录不匹配，已停止本次执行。');
+          if (!row.sessionId && !row.receipt && !job.revoked) {
+            check(fingerprint === row.fingerprint, '同一派工内容已变更，拒绝重复投递。');
+          }
+          return row;
+        }
+        check(!job.started && !job.revoked, '服务端任务已经开始或撤权，本机没有原领取记录，拒绝重新执行。');
+        const claimId = randomUUID();
+        db.query('INSERT INTO assignments (id,generation,claimId,fingerprint) VALUES (?,?,?,?)')
+          .run(id, generation, claimId, fingerprint);
+        return { id, generation, claimId };
+      },
+      bind(id, sessionId) {
+        const update = db.query('UPDATE assignments SET sessionId=? WHERE id=? AND sessionId IS NULL AND receipt IS NULL');
+        check(update.run(sessionId, id).changes === 1, '本机会话记录冲突，已停止执行。');
+      },
+      finish(receipt) {
+        const update = db.query('UPDATE assignments SET receipt=? WHERE id=? AND receipt IS NULL');
+        check(update.run(JSON.stringify(receipt), receipt.id).changes === 1, '交付记录冲突，需要核对原会话。');
+      },
+      interrupted() {
+        return db.query('SELECT id,generation,claimId,sessionId FROM assignments WHERE sessionId IS NOT NULL AND receipt IS NULL').all();
+      },
+      pending() {
+        return db.query('SELECT receipt FROM assignments WHERE receipt IS NOT NULL AND acknowledged=0 ORDER BY rowid')
+          .all().map(row => JSON.parse(row.receipt));
+      },
+      acknowledge(id) {
+        db.query('UPDATE assignments SET acknowledged=1 WHERE id=?').run(id);
+      },
+    };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}

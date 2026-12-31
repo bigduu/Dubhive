@@ -1,0 +1,257 @@
+import { afterEach, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openJournal } from '../apps/cli/journal.js';
+import { daemon, execute, setup } from '../apps/cli/service.js';
+import { runAcp } from '../packages/acp/index.js';
+
+const peer = join(import.meta.dir, 'client-peer.js');
+const cleanup = [];
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose();
+});
+
+async function until(predicate) {
+  const deadline = Date.now() + 8000;
+  while (!predicate()) {
+    assert(Date.now() < deadline, 'Timed out waiting for the scripted peer or CLI');
+    await Bun.sleep(15);
+  }
+}
+
+function fixture() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'dubhive client-')));
+  const home = join(root, 'private'), workspace = join(root, '项目');
+  const config = join(root, 'local.json');
+  mkdirSync(workspace);
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const job = { id: 'assignment', projectId: 'project', generation: 1, prompt: '任务正文', skills: [], mcp: [], started: false };
+  const calls = method => {
+    const path = join(workspace, 'calls');
+    const lines = existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : [];
+    return lines.filter(Boolean).map(line => JSON.parse(line)).filter(row => !method || row.method === method);
+  };
+  const state = { requests: [], job, nextFailure: null };
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port: 0,
+    async fetch(request) {
+      const action = new URL(request.url).pathname.slice('/api/client/'.length);
+      const body = await request.json();
+      state.requests.push({ action, body, authorization: request.headers.get('authorization') });
+      if (action === 'register') return Response.json({
+        deviceId: 'device', token: 'private-token', projectId: 'project', projectName: '项目名称',
+      });
+      if (action === 'poll') return Response.json({ job: state.job });
+      if (action === 'start') job.started = true;
+      if (state.nextFailure === (body.status ?? action) || (state.holdReceipts && body.status === 'completed')) {
+        state.nextFailure = null;
+        return Response.json({ error: 'private diagnostic' }, { status: state.failureStatus ?? 503 });
+      }
+      return Response.json({ ok: true });
+    },
+  });
+  cleanup.push(() => server.stop(true));
+  const options = { server: server.url.origin, workspace, name: 'Mac', code: 'single-use', config };
+  const mode = value => writeFileSync(join(workspace, 'mode'), value);
+  const byAction = action => state.requests.filter(r => r.action === action).map(r => r.body);
+  const reports = () => byAction('report');
+  let journal;
+  function reopen() {
+    journal?.close();
+    journal = openJournal(home);
+    return journal;
+  }
+  cleanup.push(() => journal?.close());
+  return { root, home, workspace, config, options, job, state, calls, mode, byAction, reports, reopen };
+}
+
+function localConfig() {
+  return {
+    harness: { name: 'Local ACP', command: process.execPath, args: [peer, 'scripted'] },
+    skills: [{ id: 'text', name: '格式', version: 'v1', text: '本机指引' }],
+    mcp: [{ id: 'docs', name: '文档', tools: ['read', 'list'], command: process.execPath, args: ['--fixed'] }],
+  };
+}
+
+test('compiled CLI registers Bamboo, enforces one daemon, and replays only the undelivered receipt', async () => {
+  const { root, home, config, workspace, options, calls, state, byAction, reports } = fixture();
+  const cli = join(root, 'dubhive'), bamboo = join(root, 'bamboo.js');
+  const build = Bun.spawnSync([process.execPath, 'build', join(import.meta.dir, '../apps/cli/index.js'), '--compile', '--outfile', cli]);
+  assert.equal(build.exitCode, 0, build.stderr.toString());
+  writeFileSync(bamboo, '#!' + process.execPath + '\n' + readFileSync(peer, 'utf8'), { mode: 0o700 });
+  writeFileSync(config, JSON.stringify({ skills: localConfig().skills }));
+  let clientHome = home;
+  function launch(...args) {
+    const child = Bun.spawn([cli, ...args], {
+      cwd: root, stdout: 'pipe', stderr: 'pipe',
+      env: { HOME: root, PATH: '/no/executables', DUBHIVE_CLIENT_HOME: clientHome, DUBHIVE_TEST: 'private' },
+    });
+    cleanup.push(async () => {
+      if (child.exitCode === null) child.kill('SIGKILL');
+      await child.exited;
+    });
+    return child;
+  }
+  async function invoke(...args) {
+    const child = launch(...args);
+    const output = await new Response(child.stdout).text() + await new Response(child.stderr).text();
+    assert.equal(await child.exited, 0, output);
+    assert(!output.includes(root) && !output.includes('private-token') && !output.includes('single-use'));
+    return output;
+  }
+  await invoke('setup', '--server', options.server, '--code', options.code, '--name', 'Mac', '--workspace', workspace,
+    '--bamboo', bamboo, '--config', config);
+  assert.equal(statSync(join(home, 'client.sqlite')).mode & 0o077, 0);
+  assert.deepEqual(byAction('register'), [{
+    name: 'Mac', code: options.code, workspace: '项目', harness: 'Bamboo ACP', supportsMcp: false, mcp: [],
+    skills: [{ id: 'text', name: '格式', version: 'v1' }],
+  }]);
+  const alias = join(root, 'alias');
+  symlinkSync(workspace, alias, 'dir');
+  clientHome = join(root, 'other-profile');
+  await invoke('setup', '--server', options.server, '--code=-other', '--workspace', alias, '--bamboo', bamboo);
+  clientHome = home;
+  state.holdReceipts = true;
+  let child = launch('daemon', 'start');
+  await until(() => reports().length >= 2);
+  assert.match(await invoke('status'), /回执待确认/);
+  const competing = launch('daemon', 'start');
+  assert.equal(await competing.exited, 1);
+  clientHome = join(root, 'other-profile');
+  const other = launch('daemon', 'start');
+  assert.equal(await other.exited, 1);
+  assert.match(await new Response(other.stderr).text(), /工作区已被/);
+  clientHome = home;
+  state.job = null;
+  child.kill('SIGTERM');
+  await child.exited;
+  const attempts = reports().length;
+  const polls = byAction('poll').length;
+  state.holdReceipts = false;
+  child = launch('daemon', 'start');
+  await until(() => reports().length > attempts && byAction('poll').length > polls);
+  child.kill('SIGTERM');
+  assert.equal(await child.exited, 0);
+  for (const repeated of reports().slice(2)) assert.deepEqual(reports()[1], repeated);
+  const [{ claimId }] = byAction('start');
+  const [{ sessionId }] = calls('session/prompt');
+  assert.equal(reports()[0].sessionId, sessionId);
+  assert.equal(reports()[0].status, 'running');
+  assert.equal(reports()[1].summary, '第一行\n第二行 ' + sessionId);
+  assert(reports().every(row => row.claimId === claimId));
+  assert(calls().every(row => row.inherited.length === 0 && row.argv.join() === 'acp'));
+  assert.equal(calls('session/prompt').length, 1);
+  assert(state.requests.every(r => r.authorization === (r.action === 'register' ? null : 'Bearer private-token')));
+  assert.doesNotMatch(await invoke('status'), /回执待确认/);
+}, 25000);
+
+test('a lost start receipt reuses the claim, sends local Skill text and only selected MCP argv', async () => {
+  const { config, options, workspace, job, calls, state, byAction, reports, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  let journal = reopen();
+  await setup(journal, options);
+  const profile = journal.profile();
+  assert(!JSON.stringify(byAction('register')).includes('本机指引'));
+  assert(!JSON.stringify(byAction('register')).includes(process.execPath));
+  job.skills = [{ id: 'text', version: 'v1' }];
+  job.mcp = [{ id: 'docs', tools: ['list', 'read'], command: '/remote', args: ['remote'] }];
+  job.command = '/remote';
+  state.nextFailure = 'start';
+  await assert.rejects(execute(journal, profile, job), { status: 503 });
+  assert.equal(calls('session/new').length, 0);
+  journal = reopen();
+  await execute(journal, profile, job);
+  await execute(journal, profile, job);
+  assert.deepEqual(byAction('start')[0], byAction('start')[1]);
+  assert.equal(byAction('start').length, 2);
+  assert.deepEqual(calls('session/new')[0].params, {
+    cwd: workspace, mcpServers: [{ name: 'docs', command: realpathSync(process.execPath), args: ['--fixed'], env: [] }],
+  });
+  assert.equal(calls('session/prompt').length, 1);
+  assert.match(calls('session/prompt')[0].params.prompt[0].text, /本机指引\n\n任务正文/);
+  assert.deepEqual(reports().map(r => r.status), ['running', 'completed']);
+});
+
+test('preflight refuses changed bindings, skills, partial MCP, unsupported Bamboo and absent claims', async () => {
+  const { config, workspace, options, job, calls, byAction, reports, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  const journal = reopen();
+  await setup(journal, options);
+  const profile = journal.profile();
+  await assert.rejects(execute(journal, profile, { ...job, projectId: 'other' }), /不匹配/);
+  await assert.rejects(execute(journal, profile, { ...job, started: true }), /原领取记录/);
+  await execute(journal, profile, { ...job, id: 'skill', skills: [{ id: 'text', version: 'v2' }] });
+  await execute(journal, profile, { ...job, id: 'partial', mcp: [{ id: 'docs', tools: ['list'] }] });
+  await execute(journal, { ...profile, supportsMcp: false },
+    { ...job, id: 'bamboo', mcp: [{ id: 'docs', tools: ['read', 'list'] }] });
+  renameSync(workspace, workspace + '-old');
+  mkdirSync(workspace);
+  await execute(journal, profile, { ...job, id: 'moved' });
+  assert.equal(reports().length, 4);
+  assert(reports().every(r => r.claimId && r.status === 'not_started' && r.notice));
+  assert.equal(byAction('start').length, 0);
+  assert.equal(calls().length, 0);
+});
+
+test('login failure and explicit refusal release unstarted jobs, a lost running receipt stays unknown', async () => {
+  const { config, options, job, mode, calls, state, reports, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  const journal = reopen();
+  await setup(journal, options);
+  const profile = journal.profile();
+  mode('login');
+  await execute(journal, profile, job);
+  mode('ok');
+  state.nextFailure = 'running';
+  await execute(journal, profile, { ...job, id: 'second', started: false });
+  state.nextFailure = 'running';
+  state.failureStatus = 409;
+  await execute(journal, profile, { ...job, id: 'third', started: false });
+  assert.deepEqual(reports().map(r => r.status), ['not_started', 'running', 'unknown', 'running', 'not_started']);
+  assert.equal(calls('session/prompt').length, 0);
+  assert(!JSON.stringify(reports()).includes('private diagnostic'));
+});
+
+test('restart after a bound session reports unknown before polling even if access was revoked', async () => {
+  const { config, options, job, state, calls, byAction, reports, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  let journal = reopen();
+  await setup(journal, options);
+  const { claimId } = journal.claim(job);
+  journal.bind(job.id, 'original-session');
+  journal = reopen();
+  state.job = { ...job, prompt: '', revoked: true, started: true };
+  const controller = new AbortController();
+  const loop = daemon(journal, journal.profile(), controller.signal);
+  try {
+    await until(() => byAction('poll').length > 0);
+  } finally {
+    controller.abort();
+    await loop;
+  }
+  assert.equal(reports()[0].status, 'unknown');
+  assert.equal(reports()[0].sessionId, 'original-session');
+  assert.equal(reports()[0].claimId, claimId);
+  assert.equal(calls('session/new').length, 0);
+});
+
+test('ACP cancels approvals, discards incomplete turns and releases a cancelled peer', async () => {
+  const { workspace, mode, calls } = fixture();
+  const run = options => runAcp(localConfig().harness, workspace, 'task', options);
+  mode('approve');
+  await assert.rejects(run(), { code: 'ACP_PERMISSION' });
+  assert.deepEqual(calls().find(c => c.id === 'approval').result, { outcome: { outcome: 'cancelled' } });
+  mode('partial');
+  await assert.rejects(run(), { code: 'ACP_INCOMPLETE' });
+  mode('lost');
+  await assert.rejects(run(), { code: 'ACP_DISCONNECTED' });
+  mode('wait');
+  await assert.rejects(run({ timeoutMs: 600 }), { code: 'ACP_TIMEOUT' });
+  const last = calls().at(-1);
+  assert.equal(last.method, 'session/cancel');
+  assert.throws(() => process.kill(last.pid, 0), { code: 'ESRCH' });
+});
