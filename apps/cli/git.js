@@ -1,11 +1,9 @@
-import { execFile } from 'node:child_process';
 import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, sep } from 'node:path';
+import { isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
+import { GitError, git, probe, publish, transfer, validSshAddress } from './git-transport.js';
 
-const execute = promisify(execFile);
 const alias = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 const sha = /^[0-9a-f]{40}$/;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -13,13 +11,6 @@ const zero = '0'.repeat(40);
 const invalid = 'Git 仓库、任务或提交与本机授权不符。';
 const changed = 'Git 工作区或远端已变更，请在本机重新确认绑定。';
 const dirty = '临时工作区已变更，无法确认交付。';
-
-class GitError extends Error {
-  constructor(message) {
-    super(message);
-    this.notice = message;
-  }
-}
 
 function check(ok, message = invalid) {
   if (!ok) throw new GitError(message);
@@ -34,23 +25,6 @@ async function safe(action) {
   }
 }
 
-async function git(cwd, ...args) {
-  const binary = Bun.which('git');
-  check(binary, '本机未找到 Git。');
-  const { stdout } = await execute(binary, [
-    '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
-    '-c', 'user.name=Dubhive', '-c', 'user.email=dubhive@localhost', ...args,
-  ], {
-    cwd, timeout: 30000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024,
-    env: {
-      PATH: dirname(binary) + ':/usr/bin:/bin', HOME: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_ALLOW_PROTOCOL: 'file',
-      GIT_NO_REPLACE_OBJECTS: '1', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1',
-    },
-  });
-  return stdout.replace(/\n$/, '');
-}
-
 function matches(pattern, value) {
   return typeof value === 'string' && pattern.test(value);
 }
@@ -59,8 +33,8 @@ function only(object, keys) {
   return object && Object.keys(object).every(key => keys.includes(key));
 }
 
-async function binding(workspace, remote) {
-  check(isAbsolute(workspace) && matches(alias, remote));
+async function binding(workspace, remote, transport = 'local') {
+  check(isAbsolute(workspace) && matches(alias, remote) && ['ssh', 'local'].includes(transport));
   const root = await realpath(workspace);
   const [top, url, push] = await Promise.all([
     git(root, 'rev-parse', '--show-toplevel'),
@@ -68,6 +42,11 @@ async function binding(workspace, remote) {
     git(root, 'remote', 'get-url', '--push', '--all', remote),
   ]);
   check(top === root && url === push && !/[\x00-\x1f\x7f]/.test(url), changed);
+  if (transport === 'ssh') {
+    check(validSshAddress(url), '请指定受支持的 SSH Git 远端。');
+    check(await git(root, 'config', '--local', '--get-all', 'remote.' + remote + '.url') === url, changed);
+    return { root, url, origin: url };
+  }
   const path = url.startsWith('file:///') ? fileURLToPath(url) : url;
   check(isAbsolute(path), '请为 Git 远端指定本机裸仓库的绝对路径。');
   const origin = await realpath(path);
@@ -76,14 +55,34 @@ async function binding(workspace, remote) {
   return { root, url, origin, identity: info.dev + ':' + info.ino };
 }
 
+async function temporary({ root, origin }) {
+  const temp = await realpath(tmpdir());
+  check([root, origin].every(path => temp !== path && !temp.startsWith(path + sep)));
+  const cwd = await mkdtemp(join(temp, 'dubhive-git-'));
+  const close = () => safe(() => rm(cwd, { recursive: true, force: true }));
+  try {
+    await git(cwd, 'init', '--quiet', '--template=');
+    return { cwd, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
 export async function configureGit(config, workspace) {
   return safe(async () => {
-    check(only(config, ['repository', 'remote', 'base']));
-    const { repository, remote, base } = config;
+    check(only(config, ['repository', 'remote', 'base', 'transport']));
+    const { repository, remote, base, transport = 'local' } = config;
     check(matches(alias, repository) && matches(sha, base) && base !== zero);
-    const local = await binding(workspace, remote);
+    const local = await binding(workspace, remote, transport);
     check(await git(local.root, 'cat-file', '-t', base) === 'commit');
-    return { repository, remote, base, ...local };
+    if (transport === 'ssh') {
+      // Never run a network command in a user's configured repository.
+      const { cwd, close } = await temporary(local);
+      try { await probe(cwd, local.url); }
+      finally { await close(); }
+    }
+    return { repository, remote, base, transport, ...local };
   });
 }
 
@@ -97,12 +96,6 @@ function plan(profile, job) {
   check(sourceId === null ? input === base : matches(uuid, sourceId) && sourceId !== job.id);
   const prefix = 'refs/heads/dubhive/' + runId + '/';
   return { input, base, source: sourceId && prefix + sourceId, ref: mode === 'write' ? prefix + job.id : null };
-}
-
-// No remote, tracking branch, credentials, hardlinks or FETCH_HEAD in the copy.
-function transfer(to, from, spec) {
-  return git(to, 'fetch', '--quiet', '--no-tags', '--no-recurse-submodules',
-    '--no-auto-maintenance', '--no-write-fetch-head', '--', from, spec);
 }
 
 async function regularFiles(cwd, tree) {
@@ -120,18 +113,15 @@ export async function checkoutGit(profile, workspace, job) {
   return safe(async () => {
     const { input, base, source, ref } = plan(profile, job);
     async function revalidate() {
-      const current = await binding(workspace, profile.remote);
+      const current = await binding(workspace, profile.remote, profile.transport);
       check(Object.keys(current).every(key => current[key] === profile[key]), changed);
       return current;
     }
     const { root, origin } = await revalidate();
-    const temp = await realpath(tmpdir());
-    check([root, origin].every(path => temp !== path && !temp.startsWith(path + sep)));
-    const cwd = await mkdtemp(join(temp, 'dubhive-git-'));
-    const close = () => safe(() => rm(cwd, { recursive: true, force: true }));
+    const { cwd, close } = await temporary({ root, origin });
     try {
-      await git(cwd, 'init', '--quiet', '--template=');
-      await transfer(cwd, source ? origin : root, (source || base) + ':refs/dubhive/input');
+      await transfer(cwd, source ? origin : root, (source || base) + ':refs/dubhive/input',
+        source ? profile.transport : 'local');
       check(await git(cwd, 'rev-parse', 'refs/dubhive/input') === input);
       await git(cwd, 'merge-base', '--is-ancestor', base, input);
       await regularFiles(cwd, input);
@@ -166,10 +156,7 @@ export async function checkoutGit(profile, workspace, job) {
         await verifyClean();
         if (ref) {
           await revalidate();
-          // Local bare transport. Import objects without updating any refs, then
-          // atomically create the delivery ref. Even a fast-forward must fail.
-          await transfer(origin, cwd, head);
-          await git(origin, 'update-ref', '--no-deref', ref, head, zero);
+          await publish(cwd, origin, ref, head, profile.transport);
         }
         return { head, ref };
       }
