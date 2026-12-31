@@ -133,10 +133,18 @@ function explicit(harness) {
 }
 
 export async function scan(profile, options) {
-  const { rows, searchPath } = await scanLocations(profile.workspace.real, { ...options, previousPath: profile.searchPath });
+  const { rows, searchPath } = await scanLocations(profile.workspace.real, {
+    ...options, previousPath: profile.searchPath, gitRoot: profile.git?.root,
+  });
   const harnesses = rows.map(row => {
     if (row.id === profile.defaultHarnessId) row.name = profile.harness.name;
     if (row.status !== 'ready') return row;
+    const previous = profile.harnesses?.find(entry => entry.id === row.id);
+    // initialize alone cannot clear a session-level authentication failure.
+    // Only a requested rescan or verification of this provider may do that.
+    if (previous?.status === 'login_required' && options?.verifyId !== '' && options?.verifyId !== row.id) {
+      return previous;
+    }
     try {
       return { ...row, ...program(row), supportsMcp: profile.mcp.length > 0 && row.supportsMcp,
         ...(row.claudeExecutable && { cli: file(row.claudeExecutable) }) };

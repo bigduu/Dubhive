@@ -132,6 +132,9 @@ test('relative paths, repository executables and links into the workspace are ig
   assert.deepEqual(rows.filter(row => row.status === 'ready').map(row => row.id), ['qoder']);
   assert.equal(rows[3].searchPath, bin);
   assert.equal(calls().length, 1);
+  const restarted = await discover({ path, gitRoot: workspace });
+  assert.deepEqual(restarted, rows);
+  assert.equal(calls().length, 2);
 });
 
 test('only an explicit local verification opens a session, without prompting the model', async () => {

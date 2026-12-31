@@ -45,11 +45,15 @@ function within(dir, path) {
 
 function locations(workspace, options) {
   const home = real(options.home ?? homedir());
-  const ignored = [real(process.cwd()), real(workspace)].filter(Boolean);
+  // Registration has already canonicalized the Git root. Discovery must
+  // not open a removable checkout on login. Execution revalidates it.
+  const registered = typeof workspace === 'string' && options.gitRoot === workspace && isAbsolute(workspace);
+  const ignored = [real(process.cwd()), registered ? workspace : real(workspace)].filter(Boolean);
   // A daemon often starts in / or the user's home. Exclude the directory
   // itself in those cases, not every installed program underneath it.
   const projects = ignored.filter(dir => dir !== home && dirname(dir) !== dir);
   for (const root of [...projects]) {
+    if (registered && root === workspace) continue;
     for (let dir = root; dir !== home && dirname(dir) !== dir; dir = dirname(dir)) {
       if (existsSync(join(dir, '.git'))) {
         projects.push(dir);

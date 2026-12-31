@@ -324,7 +324,9 @@ test('one client pins a distinct harness per assignment and rejects unavailable 
   rmSync(join(bin, 'bamboo'));
   await assert.rejects(enableDiscovery(legacy, paths), /原登记已保留/);
   // The service manager does not necessarily inherit the login shell's PATH.
-  const rescanned = await scan(profile, { ...paths, path: '' });
+  const restarted = await scan(profile, { ...paths, path: '' });
+  assert.equal(restarted.harnesses[1].status, 'login_required');
+  const rescanned = await scan(profile, { ...paths, path: '', verifyId: '' });
   assert.equal(rescanned.defaultHarnessId, 'bamboo');
   assert.equal(rescanned.harness.status, 'missing');
   assert.equal(rescanned.harnesses[1].status, 'ready');
