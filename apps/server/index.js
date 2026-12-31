@@ -5,6 +5,9 @@ import { join, resolve } from 'node:path'
 import { createAccess } from './access.js'
 import { records, check } from './data.js'
 import { createCatalog } from './catalog.js'
+import { createColumns } from './columns.js'
+import { createOrder } from './order.js'
+import { projectEvents } from './events.js'
 import { createWork } from './work.js'
 
 const root = resolve(import.meta.dir, '../..')
@@ -38,28 +41,40 @@ export function createServer({
   const catalog = createCatalog(db, store, access)
   const work = createWork(db, store, access)
 
+  const layout = createColumns(store)
+  const order = createOrder(store, work)
+  const events = projectEvents(access, work)
+
   const board = db.transaction((req, selected) => {
     const state = access.snapshot(req, selected)
     if (!state.user) return state
+    const stateWork = work.snapshot(state.projectId)
+    const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return { ...state, ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
-      ...work.snapshot(state.projectId), ...work.portfolio(state),
+      ...stateWork, ...work.portfolio(state), ...columns,
+      ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
       cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch }
   })
 
-  const mutate = db.transaction((req, path, b, origin) => {
+  const mutate = db.transaction((req, path, b, origin, event) => {
     const client = /^\/api\/client\/(register|poll|start|progress|report)$/.exec(path)
     if (client) {
       if (client[1] === 'register') return catalog.register(b)
-      return work.client(client[1], catalog.authenticate(req.headers.get('authorization'), client[1]), b)
+      const auth = catalog.authenticate(req.headers.get('authorization'), client[1])
+      if (client[1] !== 'poll') Object.assign(event, { project: auth.project, action: client[1] })
+      return work.client(client[1], auth, b)
     }
     const project = /^\/api\/projects\/([^/]+)\/(.+)$/.exec(path)
     check(project, '操作不存在。', 404)
     const [, p, route] = project
     const scope = access.snapshot(req, p)
     check(scope.user, '请先登录。', 401)
+    if (route === 'columns') return layout.save(scope, b)
+    const move = /^tickets\/([^/]+)\/order$/.exec(route)
+    if (move) return order.move(scope, move[1], b, layout.snapshot(p).boardColumns)
     if (route === 'goals' || route === 'tickets' || route.startsWith('tickets/')) {
-      return work.command(scope, route, b)
+      return work.command({ ...scope, ...layout.snapshot(p) }, route, b)
     }
     return catalog.manage(scope, route, b, origin)
   })
@@ -73,6 +88,7 @@ export function createServer({
     const url = new URL(req.url)
     const path = url.pathname
     if (req.method === 'GET') {
+      if (path === '/api/events') return events.subscribe(req, url.searchParams.get('project'))
       if (path === '/api/board') return Response.json(board.immediate(req, url.searchParams.get('project')))
       if (path === '/api/download/cli') {
         check(access.snapshot(req).user, '请先登录。', 401)
@@ -91,7 +107,14 @@ export function createServer({
     const body = await req.json().catch(() => null)
     check(body && typeof body === 'object' && !Array.isArray(body), '无效的 JSON 请求。')
     const handled = await access.auth(req, path, body)
-    return handled ?? Response.json(mutate.immediate(req, path, body, origin))
+    if (handled) {
+      if (path === '/api/logout' || path === '/api/teams' || path.endsWith('/grants')) events.recheck()
+      return handled
+    }
+    const event = {}
+    const result = mutate.immediate(req, path, body, origin, event)
+    if (event.project) events.notify(event.project, event.action)
+    return Response.json(result)
   }
 
   const server = Bun.serve({

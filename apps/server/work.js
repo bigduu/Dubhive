@@ -1,4 +1,5 @@
 import { check, current, distinct, field, id, list, now, requireRole } from './data.js'
+import { manualColumn } from './columns.js'
 import { progressSnapshot } from './progress.js'
 
 const pending = ['scheduled', 'queued']
@@ -10,7 +11,7 @@ export function createWork(db, store, access) {
     AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')
     AND (?2 IS NULL OR json_extract(body,'$.deviceId')=?2) ORDER BY rowid`)
 
-  function update(p, a, status, ticketStatus = status) {
+  function update(p, a, status, ticketStatus = status, columnId = 'backlog') {
     const t = store.get(p, 'ticket', a.ticketId)
     check(t.assignmentId === a.id, '工单已切换至其他派工。', 409)
     const time = now()
@@ -19,7 +20,7 @@ export function createWork(db, store, access) {
     a.updatedAt = time
     store.put(p, 'assignment', a)
     return store.put(p, 'ticket', { ...t, version: t.version + 1, updatedAt: time,
-      status: ticketStatus, runAt: ticketStatus === 'scheduled' ? a.runAt : null })
+      ...(ticketStatus === 'backlog' ? { columnId } : {}), status: ticketStatus, runAt: ticketStatus === 'scheduled' ? a.runAt : null })
   }
 
   // Time-based state is materialized at read and claim boundaries. No timer
@@ -107,12 +108,12 @@ export function createWork(db, store, access) {
     return { stats, reviews, workIndex, projectActions }
   }
 
-  function createTicket(p, b) {
+  function createTicket(p, b, columnId) {
     const goal = b.goalId ? store.get(p, 'goal', b.goalId) : null
     const createdAt = now()
     return store.put(p, 'ticket', {
       id: id(), number: db.query("SELECT COUNT(*) AS n FROM entities WHERE project=? AND kind='ticket'").get(p).n + 1,
-      goalId: goal?.id ?? null, title: field(b.title, '工单标题', 160),
+      goalId: goal?.id ?? null, columnId, title: field(b.title, '工单标题', 160),
       description: field(b.description, '任务描述', 4000, true), acceptance: field(b.acceptance, '验收标准', 2000),
       version: 1, status: 'backlog', createdAt, updatedAt: createdAt,
     })
@@ -169,21 +170,21 @@ export function createWork(db, store, access) {
     requireRole(permissions, match?.[2] === 'review' ? 'review' : 'dispatch')
     if (path === 'goals') return store.put(p, 'goal', { id: id(), title: field(input.title, '目标', 160) })
     return store.once(p, user.id, path, input, () => {
-      if (path === 'tickets') return createTicket(p, input)
+      if (path === 'tickets') return createTicket(p, input, manualColumn(board.boardColumns, input.columnId))
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
       if (match[2] === 'dispatch') return dispatch(p, t, input, user.id, board)
       const a = store.get(p, 'assignment', t.assignmentId)
       if (match[2] === 'cancel') {
         check(pending.includes(a.status), '已开始或已结束，不能取消预约。', 409)
-        return update(p, a, 'cancelled', 'backlog')
+        return update(p, a, 'cancelled', 'backlog', manualColumn(board.boardColumns, input.columnId))
       }
       check(a.status === 'review' && t.status === 'review' && a.summary, '没有可供验收的交付。', 409)
       const accept = input.decision === 'accept'
       check(accept || input.decision === 'rework', '验收决定无效。')
       Object.assign(a, { decision: input.decision, reviewer: user.name, reviewerId: user.id, reviewedAt: now(),
         note: field(input.note, '验收意见', 2000, accept) })
-      return accept ? update(p, a, 'accepted') : update(p, a, 'rework', 'backlog')
+      return accept ? update(p, a, 'accepted') : update(p, a, 'rework', 'backlog', manualColumn(board.boardColumns, input.columnId))
     })
   }
 

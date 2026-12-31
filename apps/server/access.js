@@ -287,5 +287,5 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     }).immediate();
   }
 
-  return { auth, snapshot, allowed };
+  return { auth, snapshot, allowed, current };
 }
