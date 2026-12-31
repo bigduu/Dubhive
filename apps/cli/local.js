@@ -61,7 +61,7 @@ function configFile(path) {
     if (stat && stat.isFile() && stat.size <= 1048576) {
       const config = JSON.parse(readFileSync(path, 'utf8'));
       if (config && typeof config === 'object' && !Array.isArray(config) &&
-          Object.keys(config).every(k => ['harness', 'skills', 'mcp', 'git'].includes(k))) return config;
+          Object.keys(config).every(k => ['harness', 'skills', 'mcp', 'git', 'machine'].includes(k))) return config;
     }
   } catch {}
   check(false, '请用 --config 指定有效的本机 JSON 配置文件绝对路径，最大 1 MiB。');
@@ -71,6 +71,8 @@ export async function configure(options) {
   const config = configFile(options.config);
   const workspace = file(options.workspace, true);
   const name = options.name ?? hostname();
+  const { machine } = config;
+  check(machine === undefined || (label(machine, 64) && !/[\p{Cc}/\\]/u.test(machine)), '请填写有效的公开机器名称（最多 64 个字符）。');
   check(label(name) && label(basename(workspace.real), 255), '请检查设备名与工作区名称。');
   check(config.harness === undefined || !options.bamboo, '--bamboo 与 config.harness 只能指定一个。');
   const local = config.harness === undefined
@@ -106,7 +108,7 @@ export async function configure(options) {
   }
   const agent = await probeAcp(harness, workspace.real);
   const supportsMcp = mcp.length > 0 && config.harness !== undefined && agent.name.toLowerCase() !== 'bamboo';
-  return { name, workspace, harness, agent, supportsMcp, skills, mcp, ...(git && { git }) };
+  return { name, ...(machine && { machine }), workspace, harness, agent, supportsMcp, skills, mcp, ...(git && { git }) };
 }
 
 // Only registration metadata crosses the network. Keep command lines, paths and
@@ -114,7 +116,9 @@ export async function configure(options) {
 export function metadata(profile) {
   return {
     name: profile.name, workspace: basename(profile.workspace.real),
-    ...(profile.git && { git: { repository: profile.git.repository, base: profile.git.base, check: profile.git.check?.name ?? null } }),
+    ...(profile.machine && { machine: profile.machine }),
+    ...(profile.git && { git: { repository: profile.git.repository, base: profile.git.base,
+      ...(profile.git.transport && { transport: profile.git.transport }), check: profile.git.check?.name ?? null } }),
     harness: profile.harness.name, supportsMcp: profile.supportsMcp,
     skills: profile.skills.map(({ id, name, version }) => ({ id, name, version })),
     mcp: profile.mcp.map(({ id, name, tools }) => ({ id, name, tools })),

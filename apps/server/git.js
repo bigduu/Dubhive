@@ -13,12 +13,14 @@ function commit(value) {
 // No remote URL, argv, filesystem paths or agent-provided commands cross this boundary.
 export function registration(git) {
   if (git === undefined) return {}
-  fields(git, ['repository', 'base', 'check'])
+  fields(git, ['repository', 'base', 'check', 'transport'])
   const repository = field(git.repository, '仓库标识', 100)
   check(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(repository), '仓库标识无效。')
   const name = git.check == null ? null : field(git.check, '测试名称')
   check(!name || !/\p{Cc}/u.test(name), '测试名称无效。')
-  return { git: { repository, base: commit(git.base), check: name } }
+  const { transport } = git
+  check(transport === undefined || transport === 'local' || transport === 'ssh', '不支持这种 Git 传输方式。')
+  return { git: { repository, base: commit(git.base), check: name, ...(transport && { transport }) } }
 }
 
 export function compatible(device, step, repo) {

@@ -19,7 +19,8 @@ function status(journal, profile) {
   console.log('项目', profile.projectName, profile.projectId, profile.server);
   console.log('执行端', profile.harness.name, label(profile.agent.version) ? profile.agent.version : '');
   console.log('Skill', profile.skills.length, '  MCP', profile.supportsMcp ? profile.mcp.length : '未启用按会话附加');
-  if (profile.git) console.log('Git', profile.git.repository, profile.git.base, profile.git.check?.name ?? '');
+  if (profile.machine) console.log('机器', profile.machine);
+  if (profile.git) console.log('Git', profile.git.repository, profile.git.base, profile.git.transport === 'ssh' ? 'SSH' : '本机', profile.git.check?.name ?? '');
   console.log('最近心跳', seen ?? '尚无');
   if (last) console.log('最近派工', last.id, receipt?.status ?? (last.sessionId ? '会话已绑定' : '已登记'),
     receipt && !last.acknowledged ? '回执待确认' : '', receipt?.notice ?? '');

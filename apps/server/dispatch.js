@@ -20,7 +20,9 @@ export function createDispatch(db, store, access, workflows) {
     check(!device.revoked, '所选执行设备已停用。', 409)
     compatible(device, step, repo)
     return { botId: bot.id, botRevision: bot.revision, botName: bot.name,
-      deviceId: device.id, deviceName: device.name, harness: device.harness }
+      deviceId: device.id, deviceName: device.name, harness: device.harness,
+      ...(device.machine && { machine: device.machine }),
+      ...(device.git && { gitTransport: device.git.transport ?? 'local' }) }
   }
 
   function enqueue(p, ticket, metadata, target, brief, prior, workflow, runAt, previous) {

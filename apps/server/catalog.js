@@ -63,7 +63,12 @@ export function createCatalog(db, store, access) {
     const mcp = list(data.mcp ?? [], 'MCP').map(m => ({
       id: key(m?.id), name: field(m.name, 'MCP 名称'), tools: tools(m.tools)
     }))
+    // This optional operator label is for display only. Device credentials
+    // remain the source of identity and authority, including across hosts.
+    const machine = data.machine === undefined ? null : field(data.machine, '机器名称', 64)
+    check(!machine || (machine === data.machine && !/[\p{Cc}/\\]/u.test(machine)), '机器名称无效。')
     const device = store.put(pair.project, 'device', {
+      ...(machine && { machine }),
       id: id(), pairingId: pair.pairingId, name: field(data.name, '设备名称'), workspace: field(data.workspace, '工作区别名', 255),
       harness: field(data.harness, '执行端'), createdAt: now(), revoked: false,
       skills: distinct(skills, 'Skill', s => s.id), mcp: distinct(mcp, 'MCP', m => m.id),
