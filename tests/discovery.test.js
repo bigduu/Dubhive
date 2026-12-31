@@ -34,7 +34,7 @@ function fixture() {
       '  const privateText = "private secret token in diagnostics";',
       '  console.error(privateText);',
       '  const agentInfo = { name: "fixture", version: mode === "malformed" ? privateText : "1.2.3" };',
-      '  const reply = mode === "auth" ? { error: { code: -32000, message: privateText } } :',
+      '  const reply = mode === "auth" || (mode === "deferred" && method === "session/new") ? { error: { code: -32000, message: privateText } } :',
       '    { result: { protocolVersion: mode === "invalid" ? 42 : 1, agentInfo } };',
       '  console.log(JSON.stringify({ jsonrpc: "2.0", id, ...reply }));',
       '}',
@@ -52,7 +52,7 @@ test('discovery only initializes six fixed ACP commands in disposable directorie
   const { peer, calls, discover, home, adapters, workspace } = fixture();
   peer('codex-acp', undefined, 'invalid');
   const commands = [
-    [peer('bamboo'), 'acp'], [peer('codex-acp', adapters)], [peer('claude-agent-acp', adapters)],
+    [peer('bamboo'), 'acp', '--isolated'], [peer('codex-acp', adapters)], [peer('claude-agent-acp', adapters)],
     [peer('qodercli'), '--acp'], [peer('zcode-acp')], [peer('kimi', join(home, '.kimi-code/bin')), 'acp'],
   ];
   const result = await discover();
@@ -132,4 +132,15 @@ test('relative paths, repository executables and links into the workspace are ig
   assert.deepEqual(rows.filter(row => row.status === 'ready').map(row => row.id), ['qoder']);
   assert.equal(rows[3].searchPath, bin);
   assert.equal(calls().length, 1);
+});
+
+test('only an explicit local verification opens a session, without prompting the model', async () => {
+  const { peer, discover, calls } = fixture();
+  peer('kimi', undefined, 'deferred');
+  peer('bamboo');
+  const getKimi = rows => rows.find(row => row.id === 'kimi');
+  assert.equal(getKimi(await discover()).status, 'ready');
+  assert(calls().every(call => call.method === 'initialize'));
+  assert.equal(getKimi(await discover({ verifyId: 'kimi' })).status, 'login_required');
+  assert.deepEqual(calls().filter(call => call.method !== 'initialize').map(call => call.method), ['session/new']);
 });

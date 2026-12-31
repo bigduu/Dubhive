@@ -2,7 +2,7 @@
 
 [产品设计](README.md)　·　[系统架构](architecture.md)　·　[复用边界](reuse.md)
 
-**建议将 `dubhive` 做成单独下载的 CLI。一个用 Bun 构建的 JavaScript 可执行文件包含注册命令和常驻 Client。用户在网页上给 Bot 派工，本机 Client 通过 ACP 把本轮任务交给 Agent。** 以下命令和下载体验属于产品设计，尚未发布。
+**建议将 `dubhive` 做成单独下载的 CLI。一个用 Bun 构建的 JavaScript 可执行文件包含注册命令和常驻 Client。用户在网页上给 Bot 派工，本机 Client 通过 ACP 把本轮任务交给 Agent。** 当前版本使用项目页生成的 `connect` 命令。可在同一设备上选择不同的执行端，每次派工有独立会话目录。实际命令、支持的适配器与限制见[接入说明](../../README.zh-CN.md#自动发现与会话隔离)。下文保留后续产品设计。
 
 ## 1　从用户的角度看
 

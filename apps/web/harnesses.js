@@ -7,7 +7,9 @@ const status = {
   unavailable: ["不可用", "请检查安装和执行权限"],
   missing: ["未安装", "请在设备上安装命令行工具"],
 }
-export const harnessState = item => status[item?.status] ?? status.unavailable
+export const harnessState = item => item?.id === "bamboo" && item.status === "unavailable"
+  ? ["不可用", "请检查 Bamboo 版本是否支持 acp --isolated"]
+  : status[item?.status] ?? status.unavailable
 export const authHint = "“可选”表示通过本机检测。账号授权与额度请在设备上确认。"
 
 // Devices registered before discovery exposed just one fixed execution target.
@@ -45,7 +47,8 @@ export function inventory(device) {
         h("div", "harness-status", help && h("span", "", help),
           h("span", "harness-signal", label)))
     })),
-    hint(count ? authHint : "暂时没有可选执行端。请先在设备上完成安装或登录。"))
+    hint(count ? authHint : "暂时没有可选执行端。请先在设备上完成安装或登录。"),
+    hint("安装或登录后，在设备上运行 dubhive harnesses --refresh，空闲时会重新检测。"))
 }
 
 export function harnessPicker(device, prior) {

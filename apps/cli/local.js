@@ -1,6 +1,7 @@
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
+import { identifyLauncher, scanLocations } from './discovery.js';
 import { configureGit } from './git.js';
 import { probeAcp } from '../../packages/acp/index.js';
 
@@ -75,11 +76,6 @@ export async function configure(options) {
   check(machine === undefined || (label(machine, 64) && !/[\p{Cc}/\\]/u.test(machine)), '请填写有效的公开机器名称（最多 64 个字符）。');
   check(label(name) && label(basename(workspace.real), 255), '请检查设备名与工作区名称。');
   check(config.harness === undefined || !options.bamboo, '--bamboo 与 config.harness 只能指定一个。');
-  const local = config.harness === undefined
-    ? { name: 'Bamboo ACP', command: options.bamboo ?? Bun.which('bamboo'), args: ['acp'] }
-    : config.harness;
-  check(label(local?.name), '请为本机 ACP 入口指定名称。');
-  const harness = { name: local.name, ...program(local) };
   const skills = entries(config.skills).map(({ id, name, version, text }) => {
     check(label(version, 80) && typeof text === 'string' && text.trim() && text.isWellFormed() &&
       !text.includes('\0') && text.length <= 65536, '请为本机 Skill 指定版本和有效的文本指引。');
@@ -106,9 +102,71 @@ export async function configure(options) {
         '请指定最多 16 个仓库内的相对文件路径。');
     }
   }
+  const profile = { name, ...(machine && { machine }), workspace, skills, mcp, ...(git && { git }) };
+  // An explicit launcher is a narrow authorization. Do not add other
+  // programs to these profiles when the daemon restarts.
+  if (config.harness === undefined && options.bamboo === undefined) {
+    return { ...profile, ...await scan(profile) };
+  }
+  const local = config.harness === undefined
+    ? { name: 'Bamboo ACP', command: options.bamboo, args: ['acp', '--isolated'] }
+    : config.harness;
+  check(label(local?.name), '请为本机 ACP 入口指定名称。');
+  check(local.id === undefined || ['bamboo', 'claude', 'codex', 'qoder', 'zcode', 'kimi', 'custom'].includes(local.id),
+    '不支持此本地执行端类型。');
+  const harness = explicit({ name: local.name, id: local.id, ...program(local) });
   const agent = await probeAcp(harness, workspace.real);
   const supportsMcp = mcp.length > 0 && config.harness !== undefined && agent.name.toLowerCase() !== 'bamboo';
-  return { name, ...(machine && { machine }), workspace, harness, agent, supportsMcp, skills, mcp, ...(git && { git }) };
+  return { ...profile, harness, agent, supportsMcp };
+}
+
+// Upgrade earlier single-Bamboo registrations in place. Older binaries
+// reject the option before starting an ACP session. Never retry without it.
+function explicit(harness) {
+  const id = harness.id ?? identifyLauncher(harness);
+  if (id === 'bamboo') {
+    check(harness.args?.[0] === 'acp', 'Bamboo 执行端需要使用 acp 子命令。');
+    const args = harness.args.includes('--isolated') ? harness.args : [...harness.args, '--isolated'];
+    return { ...harness, id, args };
+  }
+  return { ...harness, id };
+}
+
+export async function scan(profile, options) {
+  const { rows, searchPath } = await scanLocations(profile.workspace.real, { ...options, previousPath: profile.searchPath });
+  const harnesses = rows.map(row => {
+    if (row.id === profile.defaultHarnessId) row.name = profile.harness.name;
+    if (row.status !== 'ready') return row;
+    try {
+      return { ...row, ...program(row), supportsMcp: profile.mcp.length > 0 && row.supportsMcp,
+        ...(row.claudeExecutable && { cli: file(row.claudeExecutable) }) };
+    } catch {
+      return { id: row.id, name: row.name, status: 'unavailable', supportsMcp: false };
+    }
+  });
+  const harness = profile.defaultHarnessId ? harnesses.find(item => item.id === profile.defaultHarnessId)
+    : harnesses.find(item => item.status === 'ready') ?? harnesses[0];
+  check(harness, '找不到设备的默认执行端。');
+  return { searchPath, defaultHarnessId: harness.id, harnesses, harness, agent: harness.agent ?? {}, supportsMcp: harness.supportsMcp };
+}
+
+// Opt-in only. Existing Bamboo jobs retain the primary launcher's name
+// and default id, even on a machine where other providers are installed.
+export async function enableDiscovery(profile, options) {
+  check(profile && !profile.harnesses && explicit(profile.harness).id === 'bamboo',
+    '仅限单一 Bamboo 设备首次启用自动发现。');
+  const changes = await scan({ ...profile, defaultHarnessId: 'bamboo' }, options);
+  check(changes.harness.status === 'ready', '请先安装支持 acp --isolated 的 Bamboo，原登记已保留。');
+  return changes;
+}
+
+export function inventory(profile) {
+  if (!profile.harnesses) return {};
+  return {
+    defaultHarnessId: profile.defaultHarnessId,
+    harnesses: profile.harnesses.map(({ id, name, version, status, supportsMcp }) =>
+      ({ id, name, status, supportsMcp, ...(version && { version }) })),
+  };
 }
 
 // Only registration metadata crosses the network. Keep command lines, paths and
@@ -119,7 +177,7 @@ export function metadata(profile) {
     ...(profile.machine && { machine: profile.machine }),
     ...(profile.git && { git: { repository: profile.git.repository, base: profile.git.base,
       ...(profile.git.transport && { transport: profile.git.transport }), check: profile.git.check?.name ?? null } }),
-    harness: profile.harness.name, supportsMcp: profile.supportsMcp,
+    harness: profile.harness.name, supportsMcp: profile.supportsMcp, ...inventory(profile),
     skills: profile.skills.map(({ id, name, version }) => ({ id, name, version })),
     mcp: profile.mcp.map(({ id, name, tools }) => ({ id, name, tools })),
   };
@@ -134,14 +192,19 @@ export function preflight(profile, job) {
     verify(profile.git.check.executable, false);
   }
   verify(profile.workspace, true);
-  verify(profile.harness.executable, false);
+  const target = profile.harnesses?.find(item => item.id === (job.harnessId ?? profile.defaultHarnessId));
+  check(profile.harnesses ? target?.status === 'ready' : job.harnessId === undefined,
+    '本机未授权或无法启动指定的执行端。');
+  const harness = target ?? explicit(profile.harness);
+  verify(harness.executable, false);
+  if (harness.cli) verify(harness.cli, false);
   const skills = unique(job.skills, item => item?.id, 'Skill 选择无效。').map(item => {
     const skill = profile.skills.find(s => s.id === item?.id && s.version === item.version);
     check(skill, '设备未授权本次所选 Skill 版本。');
     return '## 本机 Skill · ' + skill.name + ' (' + skill.id + '@' + skill.version + ')\n' + skill.text;
   });
   const mcpServers = unique(job.mcp, item => item?.id, 'MCP 选择无效。').map(item => {
-    check(profile.supportsMcp, 'Bamboo ACP 不接受本次任务指定的 MCP 连接。');
+    check(target ? target.supportsMcp : profile.supportsMcp, '所选执行端不接受本次任务指定的 MCP 连接。');
     const entry = profile.mcp.find(s => s.id === item?.id);
     check(entry && Array.isArray(item.tools) && item.tools.length === entry.tools.length &&
       entry.tools.every(tool => item.tools.includes(tool)), 'MCP 连接必须匹配已授权的完整工具集。');
@@ -149,5 +212,5 @@ export function preflight(profile, job) {
     // ACP passes a whole local server. Tool restrictions belong to that server.
     return { name: entry.id, command: entry.command, args: entry.args, env: [] };
   });
-  return { prompt: [...skills, job.prompt].join('\n\n'), mcpServers };
+  return { harness, prompt: [...skills, job.prompt].join('\n\n'), mcpServers };
 }

@@ -1,18 +1,28 @@
 import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { probeAcp } from '../../packages/acp/index.js';
 
 // Only these fixed ACP entrypoints may run. The original Codex, Claude and
 // ZCode CLIs use other protocols and are presence hints only.
 const harnesses = [
-  { id: 'bamboo', name: 'Bamboo', commands: ['bamboo'], args: ['acp'] },
+  { id: 'bamboo', name: 'Bamboo', commands: ['bamboo'], args: ['acp', '--isolated'] },
   { id: 'codex', name: 'Codex', commands: ['codex-acp'], raw: 'codex' },
   { id: 'claude', name: 'Claude Code', commands: ['claude-agent-acp', 'claude-code-acp'], raw: 'claude' },
   { id: 'qoder', name: 'Qoder', commands: ['qodercli', 'qoder'], args: ['--acp'] },
   { id: 'zcode', name: 'ZCode', commands: ['zcode-acp'], raw: 'zcode' },
   { id: 'kimi', name: 'Kimi Code', commands: ['kimi'], args: ['acp'] },
 ];
+
+// Keep explicit and legacy single-harness profiles narrow. Recognize the
+// user-selected launcher (including npm's .bin link) before resolving it.
+export function identifyLauncher(harness) {
+  const name = basename(harness.executable?.path ?? harness.command).replace(/\.(exe|cmd)$/i, '');
+  const match = harnesses.find(item => item.commands.includes(name));
+  if (match && (!match.args || match.args[0] === harness.args?.[0])) return match.id;
+  if (harness.name === 'Bamboo ACP' && harness.args?.[0] === 'acp') return 'bamboo';
+  return 'custom';
+}
 
 const windows = process.platform === 'win32';
 const systemDirs = windows ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/home/linuxbrew/.linuxbrew/bin'];
@@ -51,7 +61,8 @@ function locations(workspace, options) {
   const privateBin = home && join(home, '.local/share/dubhive/adapters/node_modules/.bin');
   const paths = new Set();
   const candidates = [
-    privateBin, ...(options.path ?? process.env.PATH ?? '').split(delimiter),
+    home && join(home, '.local/share/dubhive/bin'), privateBin,
+    ...(options.previousPath ?? '').split(delimiter), ...(options.path ?? process.env.PATH ?? '').split(delimiter),
     ...(home ? homeDirs.map(dir => join(home, dir)) : []),
     ...(options.systemDirs ?? systemDirs),
   ];
@@ -110,8 +121,16 @@ async function initialize(temp, client, options) {
   finally { rmSync(cwd, { recursive: true, force: true }); }
 }
 
-export async function discoverHarnesses(workspace, options = {}) {
-  const { find, desktop, temp, searchPath } = locations(workspace, options);
+export function discoverHarnesses(workspace, options = {}) {
+  return discover(locations(workspace, options), options);
+}
+
+export async function scanLocations(workspace, options = {}) {
+  const paths = locations(workspace, options);
+  return { searchPath: paths.searchPath, rows: await discover(paths, options) };
+}
+
+async function discover({ find, desktop, temp, searchPath }, options) {
   const skip = new Set(options.skipIds ?? []);
   const timeoutMs = Number.isSafeInteger(options.timeoutMs) ? Math.min(10000, Math.max(100, options.timeoutMs)) : 5000;
   return Promise.all(harnesses.filter(item => !skip.has(item.id)).map(async ({ id, name, commands, args = [], raw }) => {
@@ -120,12 +139,14 @@ export async function discoverHarnesses(workspace, options = {}) {
     if (!command) return inactive(raw && (find([raw]) || desktop(id)) ? 'missing_adapter' : 'missing');
     if (!temp) return inactive('unavailable');
     try {
-      const agent = await initialize(temp, { command, args, id }, { timeoutMs, searchPath });
+      const cli = id === 'claude' && find(['claude']);
+      const adapter = cli ? { claudeExecutable: cli } : {};
+      const agent = await initialize(temp, { command, args, id, ...adapter }, { timeoutMs, searchPath, verifySession: options.verifyId === id });
       if (!/^[\p{L}\p{N}_. -]{1,100}$/u.test(agent.name)) agent.name = name;
       if (!/^v?\d+(?:\.\d+){0,5}(?:[-+][\w.-]+){0,2}$/.test(agent.version)) agent.version = '';
       return {
         id, name, status: 'ready', supportsMcp: id !== 'bamboo' && agent.name.toLowerCase() !== 'bamboo',
-        ...(agent.version && { version: agent.version }), command, args: [...args], agent, searchPath,
+        ...(agent.version && { version: agent.version }), command, args: [...args], agent, searchPath, ...adapter,
       };
     } catch (error) {
       return inactive(error?.code === 'ACP_AUTH' ? 'login_required' : 'unavailable');

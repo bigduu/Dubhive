@@ -4,8 +4,9 @@ import {
   chmodSync, constants, copyFileSync, createReadStream, lstatSync, mkdirSync, readFileSync, realpathSync,
   renameSync, rmSync, statSync, writeFileSync,
 } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -114,10 +115,19 @@ async function stageBinary(source, binary, managed) {
   atomic(binary, 0o700, temp => copyFileSync(source, temp, constants.COPYFILE_EXCL));
 }
 
+// Explicit local opt-in for providers configured in a login shell. No
+// variable values, paths or task content are interpolated into shell code.
+function loginArgs(shell, args) {
+  const name = basename(path(shell));
+  if (name === 'fish') return [shell, '-l', '-c', 'exec $argv', ...args];
+  check(['bash', 'sh', 'zsh', 'dash', 'ksh'].includes(name), '登录 Shell 不受支持，可用 --foreground 启动。');
+  return [shell, '-l', '-c', 'exec "$@"', 'dubhive', ...args];
+}
+
 // Inject the manager for tests. Production never accepts service commands,
 // arguments, identifiers, or environment variables from a registration.
 export function createAutostart({
-  platform = process.platform, userHome = homedir(), executable = process.execPath,
+  platform = process.platform, userHome = homedir(), shell = () => userInfo().shell, executable = process.execPath,
   configHome = isAbsolute(process.env.XDG_CONFIG_HOME ?? '') ? process.env.XDG_CONFIG_HOME : join(userHome, '.config'),
   entry = compiled ? null : join(import.meta.dir, 'index.js'), run = runManager,
 } = {}) {
@@ -149,7 +159,7 @@ export function createAutostart({
       running: code === 0 && /^ActiveState=active$/m.test(stdout) && /^SubState=running$/m.test(stdout) };
   }
 
-  async function service(home, action) {
+  async function service(home, action, { loginShell = false } = {}) {
     path(home);
     const root = info(home) ? path(realpathSync(home)) : resolve(home);
     const label = 'io.dubhive.client.' + createHash('sha256').update(root).digest('hex').slice(0, 20);
@@ -192,7 +202,8 @@ export function createAutostart({
     };
     const args = entry ? [path(executable), '--no-env-file', path(entry)] : [binary];
     const log = join(dir, 'service.log');
-    const config = { label, env, log, args: [...args, 'daemon', 'start'] };
+    const daemon = [...args, 'daemon', 'start'];
+    const config = { label, env, log, args: loginShell ? loginArgs(shell(), daemon) : daemon };
     const text = marker + (entry ? 'source' : 'standalone') + (mac ? ' -->\n' : '\n') +
       (mac ? launchAgent(config, state.domain) : systemdUnit(config));
     if (!runtime && (mac || !entry)) mkdirSync(dir, { mode: 0o700 });
@@ -211,17 +222,26 @@ export function createAutostart({
     if (mac) {
       if (state.loaded && text !== old) await requireSuccess('bootout', target);
       await requireSuccess('enable', target);
-      if (!state.loaded || text !== old) await requireSuccess('bootstrap', state.domain, unit);
+      if (state.loaded && text !== old) {
+        // bootout can return before launchd releases the previous service.
+        // Give a replaced definition a bounded window to become loadable.
+        for (const wait of [0, 250, 750, 1500]) {
+          if (wait) await delay(wait);
+          if ((await call('bootstrap', state.domain, unit)).code === 0) break;
+          check(wait !== 1500, '无法重新载入用户服务，请重新运行 service install。');
+        }
+      } else if (!state.loaded) await requireSuccess('bootstrap', state.domain, unit);
       if (!state.running || text !== old) await requireSuccess('kickstart', target);
     } else {
       await requireSuccess('daemon-reload');
       if (!state.enabled || !state.running) await requireSuccess('enable', '--now', target);
+      if (state.running && old && text !== old) await requireSuccess('restart', target);
     }
     return result(true, await inspect(label));
   }
 
-  const operation = action => async home => {
-    try { return await service(home, action); }
+  const operation = action => async (home, options) => {
+    try { return await service(home, action, options); }
     catch (error) {
       if (error instanceof ServiceError) throw error;
       throw new ServiceError('无法管理自启动服务，请核对本机目录和当前用户权限。');

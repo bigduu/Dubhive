@@ -5,6 +5,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { configure, enableDiscovery, metadata, scan } from '../apps/cli/local.js';
 import { openJournal } from '../apps/cli/journal.js';
 import { daemon, execute, setup } from '../apps/cli/service.js';
 import { runAcp } from '../packages/acp/index.js';
@@ -148,7 +149,7 @@ test('compiled CLI registers Bamboo, enforces one daemon, and replays only the u
   assert.equal(reports()[0].status, 'running');
   assert.equal(reports()[1].summary, '第一行\n第二行 ' + sessionId);
   assert(reports().every(row => row.claimId === claimId));
-  assert(calls().every(row => row.inherited.length === 0 && row.argv.join() === 'acp'));
+  assert(calls().every(row => row.inherited.length === 0 && row.argv.join() === 'acp,--isolated'));
   assert.equal(calls('session/prompt').length, 1);
   assert(state.requests.every(r => r.authorization === (r.action === 'register' ? null : 'Bearer private-token')));
   assert.doesNotMatch(await invoke('status'), /回执待确认/);
@@ -277,4 +278,54 @@ test('ACP cancels approvals, discards incomplete turns and releases a cancelled 
   const last = calls().at(-1);
   assert.equal(last.method, 'session/cancel');
   assert.throws(() => process.kill(last.pid, 0), { code: 'ESRCH' });
+});
+
+test('one client pins a distinct harness per assignment and rejects unavailable or substituted targets', async () => {
+  const { root, workspace, options, calls, mode, job, reports, reopen, config } = fixture();
+  const journal = reopen();
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  for (const name of ['bamboo', 'codex-acp']) {
+    writeFileSync(join(bin, name), '#!' + process.execPath + '\n' + readFileSync(peer, 'utf8'), { mode: 0o700 });
+  }
+  writeFileSync(config, JSON.stringify(localConfig()));
+  const profile = { ...await configure(options), projectId: job.projectId, server: options.server };
+  const paths = { home: root, path: bin, systemDirs: [] };
+  await assert.rejects(enableDiscovery(profile, paths), /单一 Bamboo/);
+  const legacy = { ...profile, harness: { name: 'Bamboo ACP', command: join(root, 'older'), args: ['acp'] } };
+  const enabled = await enableDiscovery(legacy, paths);
+  assert.equal(enabled.harness.name, 'Bamboo ACP');
+  assert.deepEqual(enabled.harness.args, ['acp', '--isolated']);
+  Object.assign(profile, await scan(profile, paths));
+  journal.register(profile);
+  assert.equal(profile.defaultHarnessId, 'bamboo');
+  const published = metadata(profile);
+  assert.equal(published.harnesses.length, 6);
+  assert.deepEqual(published.harnesses.slice(0, 2).map(r => r.supportsMcp), [false, true]);
+  assert(!JSON.stringify(published).includes(root));
+  const dispatch = (id, harnessId, mcp = []) => execute(journal, profile, { ...job, id, harnessId, started: false, mcp });
+  const mcp = [{ id: 'docs', tools: ['list', 'read'] }];
+  await dispatch('first', 'codex', mcp);
+  await dispatch('second', 'bamboo');
+  await dispatch('third', 'bamboo', mcp);
+  await dispatch('fourth', 'kimi');
+  await dispatch('fifth', '/tmp/unregistered');
+  assert.deepEqual(reports().map(row => row.status),
+    ['running', 'completed', 'running', 'completed', 'not_started', 'not_started', 'not_started']);
+  assert.deepEqual(calls('session/new').map(row => row.argv), [[], ['acp', '--isolated']]);
+  const replay = { ...job, started: false, id: 'pinned', harnessId: 'codex' };
+  journal.claim(replay);
+  assert.throws(() => journal.claim({ ...replay, harnessId: 'bamboo' }), /已变更/);
+  mode('login');
+  await dispatch('login', 'codex');
+  assert.equal(journal.profile().harnesses.find(item => item.id === 'codex').status, 'login_required');
+  await dispatch('blocked', 'codex');
+  assert.equal(calls('session/new').length, 3);
+  rmSync(join(bin, 'bamboo'));
+  await assert.rejects(enableDiscovery(legacy, paths), /原登记已保留/);
+  // The service manager does not necessarily inherit the login shell's PATH.
+  const rescanned = await scan(profile, { ...paths, path: '' });
+  assert.equal(rescanned.defaultHarnessId, 'bamboo');
+  assert.equal(rescanned.harness.status, 'missing');
+  assert.equal(rescanned.harnesses[1].status, 'ready');
 });

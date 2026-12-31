@@ -1,7 +1,9 @@
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { endpoint, transport } from './endpoint.js';
 import { runAcp } from '../../packages/acp/index.js';
-import { check, configure, label, metadata, preflight } from './local.js';
+import { check, configure, inventory, label, metadata, preflight, scan } from './local.js';
 import { checkoutGit } from './git.js';
 import { runCheck } from './check.js';
 import { sourceFiles } from './files.js';
@@ -86,7 +88,7 @@ export async function execute(journal, profile, job, signal) {
   }
   // Retry a lost start acknowledgement with the same durable claim. An HTTP
   // failure here must not be treated as an ACP failure or release the job.
-  await post(profile, 'start', key, signal);
+  await post(profile, 'start', { ...key, ...(job.harnessId && { harnessId: job.harnessId }) }, signal);
   let sessionId, checkout, proof, refused = false;
   const progress = progressReporter(batch => post(profile, 'progress', { ...key, sessionId, ...batch }, signal));
   try {
@@ -94,7 +96,7 @@ export async function execute(journal, profile, job, signal) {
     if (job.git) checkout = await checkoutGit(profile.git, profile.workspace.real, job, journal.home);
     const files = profile.git?.files && await sourceFiles(checkout, profile.git.files, job.git.mode === 'write');
     const prompt = [selected.prompt, files?.prompt].filter(Boolean).join('\n\n');
-    const { text } = await runAcp(profile.harness, checkout?.cwd ?? profile.workspace.real, prompt, {
+    const { text } = await runAcp(selected.harness, checkout?.cwd ?? profile.workspace.real, prompt, {
       signal, mcpServers: selected.mcpServers, onProgress: progress.add,
       beforePrompt: job.git?.mode !== 'test' ? undefined : async () => {
         await checkout.verifyClean();
@@ -121,6 +123,12 @@ export async function execute(journal, profile, job, signal) {
     const git = checkout && { ...await checkout.finish(), ...(proof && { check: proof }) };
     return finish({ sessionId, status: 'completed', summary, ...(git && { git }) });
   } catch (error) {
+    if (error.code === 'ACP_AUTH' && profile.harnesses) {
+      const harnesses = profile.harnesses.map(item => item.id === selected.harness.id
+        ? { id: item.id, name: item.name, status: 'login_required', supportsMcp: false } : item);
+      const harness = harnesses.find(item => item.id === profile.defaultHarnessId);
+      journal.updateHarnesses(profile, { harnesses, harness, agent: harness.agent ?? {}, supportsMcp: harness.supportsMcp });
+    }
     if (refused) return finish({ status: 'not_started', notice: '服务端拒绝绑定执行会话，任务尚未发送。' });
     const notice = error.notice ?? '本机或服务端回执不完整，请核对执行状态。';
     return finish(sessionId ? { sessionId, status: 'unknown', notice } : { status: 'not_started', notice });
@@ -177,7 +185,7 @@ export async function daemon(journal, profile, signal, { log = console.error, wa
     failures = 0;
   }
   async function poll(stop) {
-    const { job } = await post(profile, 'poll', {}, stop);
+    const { job } = await post(profile, 'poll', inventory(profile), stop);
     check(job === null || (job && typeof job === 'object' && !Array.isArray(job)), '轮询回执无效。');
     journal.heartbeat();
     return job;
@@ -210,6 +218,12 @@ export async function daemon(journal, profile, signal, { log = console.error, wa
       const pending = journal.pending();
       phase = 'report';
       for (const receipt of pending) await deliver(journal, profile, receipt, signal);
+      // Never replace a launcher while a session is in progress.
+      if (profile.harnesses && existsSync(join(journal.home, 'rescan'))) {
+        const verifyId = readFileSync(join(journal.home, 'rescan'), 'utf8');
+        rmSync(join(journal.home, 'rescan'), { force: true });
+        journal.updateHarnesses(profile, await scan(profile, { verifyId }));
+      }
       phase = 'poll';
       const job = await poll(signal);
       // A successful poll alone cannot clear repeated refusals to start a job.

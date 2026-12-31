@@ -13,7 +13,7 @@ afterEach(() => {
   for (const root of cleanup.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function fixture(platform, entry = null) {
+function fixture(platform, entry = null, shell) {
   const userHome = realpathSync(mkdtempSync(join(tmpdir(), 'dubhive-agent-')));
   cleanup.push(userHome);
   const home = join(userHome, '设备 & "a" 10% $HOME');
@@ -37,6 +37,7 @@ function fixture(platform, entry = null) {
         return { code: 0, stdout: 'state = ' + (state.running ? 'running' : 'waiting') + '\n' };
       }
       if (op === 'bootstrap') {
+        if (state.releasing) { state.releasing = false; return { code: 5 }; }
         assert(!state.domain);
         state.domain = domain;
         state.running = true;
@@ -58,11 +59,11 @@ function fixture(platform, entry = null) {
       if (op === 'enable' || op === 'disable') {
         assert(args.includes('--now'));
         state.running = state.loaded = op === 'enable';
-      } else assert.equal(op, 'daemon-reload');
+      } else assert(['restart', 'daemon-reload'].includes(op));
     }
     return { code: 0 };
   }
-  const api = createAutostart({ platform, userHome, configHome, executable, entry, run });
+  const api = createAutostart({ platform, userHome, configHome, executable, entry, run, shell });
   const unit = label => platform === 'darwin' ? join(userHome, 'Library', 'LaunchAgents', label + '.plist') :
     join(configHome, 'systemd', 'user', label + '.service');
   return { ...api, userHome, home, state, executable, binary, unit, calls, run };
@@ -203,3 +204,31 @@ test('a compiled CLI launches from its private copy after the download is remove
   assert(!text.includes('private-test-token') && !text.includes(download) && !text.includes(main));
   assert.equal(execFileSync(binary, ['daemon', 'start'], { encoding: 'utf8' }).trim(), 'daemon start');
 }, 20000);
+
+test('login shell is opt-in and never interpolates the client home or task arguments', async () => {
+  for (const shell of ['/bin/zsh', '/opt/homebrew/bin/fish']) {
+    const { installService, home, unit, binary } = fixture('darwin', null, () => shell);
+    const { label } = await installService(home, { loginShell: true });
+    const file = unit(label);
+    const text = readFileSync(file, 'utf8');
+    assert(text.includes(shell) && !text.includes('private-test-token'));
+    if (process.platform === 'darwin') {
+      const { ProgramArguments } = JSON.parse(execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', file]));
+      const command = shell.endsWith('fish') ? ['exec $argv'] : ['exec "$@"', 'dubhive'];
+      assert.deepEqual(ProgramArguments, [shell, '-l', '-c', ...command, binary, 'daemon', 'start']);
+    }
+  }
+  const f = fixture('linux', null, () => '/bin/unknown');
+  await assert.rejects(f.installService(f.home, { loginShell: true }), /Shell/);
+});
+
+test('updating an active login environment waits for bootout or reloads the running service', async () => {
+  for (const platform of ['darwin', 'linux']) {
+    const f = fixture(platform, null, () => '/bin/zsh');
+    await f.installService(f.home);
+    f.state.releasing = true;
+    assert((await f.installService(f.home, { loginShell: true })).running);
+    if (platform === 'darwin') assert.equal(f.calls.filter(args => args.includes('bootstrap')).length, 3);
+    else assert(f.calls.some(args => args.includes('restart')));
+  }
+});

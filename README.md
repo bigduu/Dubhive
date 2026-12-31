@@ -112,7 +112,7 @@ The project lead is a planning field and grants no permissions. Marking a projec
 
 Only connect trusted projects and workspaces. A job can modify files, use tools, and incur model charges under your local account. The workspace sets the working directory. It does not confine the agent's access.
 
-1. Install and authenticate Bamboo locally. The CLI's built-in Bamboo integration runs `bamboo acp`. It looks up `bamboo` on `PATH`. To specify the executable, add `--bamboo` with its absolute path to `connect`. For a different agent, see [Local configuration](#local-configuration).
+1. Install and sign in to the harnesses you want to use. Run `./dubhive harnesses` to inspect this machine. By default a trusted project can use the harnesses discovered at registration and service startup. To limit a registration to one launcher, specify `--bamboo` or a [local harness](#local-configuration).
 2. In **执行设备 → 注册设备**, download the CLI and select **生成连接命令**. Run the entire copied line in the worker's download directory. Keep the single-use code private. It expires after 10 minutes. To read the code from standard input, replace `--code=…` with `--code-stdin`.
 3. `connect` creates `$DUBHIVE_CLIENT_HOME/workspace`. For Git or an existing workspace, append `--workspace` with its authorized absolute path. Override the default hostname with `--name`. The CLI installs a stable copy in the device directory and confirms two successive heartbeats before reporting readiness.
 4. A macOS LaunchAgent or Linux systemd user service normally starts at login after reboot. The OS restarts a crashed service. macOS may ask for local network access. Keep the client directory under the user's home so it is available at login. To run temporarily without installing a service, append `--foreground`.
@@ -129,17 +129,38 @@ If service installation fails, the registration remains available. Check `$DUBHI
 
 As project administrator, choose **智能体 → 新建智能体**. Enter the agent name and instructions, choose a device, and select its registered Skills and MCP connections. You can also create an agent with the plus button beside **项目资源** or directly in the ticket's dispatch form. Save a draft without a device and use **绑定设备** later. Each device runs one assignment at a time.
 
+When a provider depends on your login shell and fails to authenticate in the background, append `--login-shell` to `connect`, or run `./dubhive service install --login-shell` for an existing device. Use this only if you trust your shell startup scripts. The service definition stores fixed startup arguments without embedding shell credentials. Repeat the option on reinstall.
+
+### Harness discovery and session isolation
+
+Open **执行设备** to see the inventory. In the agent editor, select a device and then its harness. Several agents can share a client. The client runs one assignment at a time. Confirm MCP connections when switching harnesses. Queued work stays bound to its original selection. An unavailable target never falls back to another account.
+
+| Harness | Local entry point |
+| --- | --- |
+| Bamboo | `bamboo acp --isolated`. Older builds without this option are unavailable. |
+| Codex | `codex-acp` from `@agentclientprotocol/codex-acp` |
+| Claude Code | `claude-agent-acp` from `@agentclientprotocol/claude-agent-acp`, or `claude-code-acp` |
+| Qoder CLI | `qodercli --acp` or `qoder --acp` |
+| ZCode | `zcode-acp`. A desktop installation alone does not supply this adapter. |
+| Kimi Code | `kimi acp` |
+
+Discovery checks the local installation directories, eligible `PATH` entries, `~/.local/share/dubhive/bin` and `~/.local/share/dubhive/adapters/node_modules/.bin`. A probe performs an ACP handshake without opening a session or sending a prompt. Jobs still require authorization and quota. After installing an adapter or logging in, run `./dubhive harnesses --refresh` using the same client home. The daemon rescans when idle and updates the project. Check `./dubhive status` for the registered inventory. If an adapter defers authentication to session creation, `./dubhive harnesses --verify kimi` requests one temporary Kimi session without a prompt. Substitute any listed ID.
+
+To expand a single Bamboo registration, wait for all work to finish. Run `./dubhive service uninstall`, then `./dubhive harnesses --enable` and `./dubhive service install` with the new CLI and the original client home. This retains the device, project and receipts. Only enable discovery if you trust this project with the additional local harnesses.
+
+Every probe and job gets a temporary home and cache. This separates Codex rollouts and indexes, Claude project history and Kimi state. Bamboo uses native temporary session storage with local provider settings. The client removes the directories on ordinary completion, cancellation and failure. A hard kill can leave temporary files. Tickets retain activity, results and session IDs. Some adapters reuse local login or settings files via links and may update them during credential refresh. History isolation does not restrict file access, enforce third-party storage behavior or control provider retention.
+
 ### Local configuration
 
 To configure local resources, add `--config` with the absolute path of a JSON file to the initial `connect` command. The file can be up to 1 MiB. The resource fields below and the separate Git configuration are optional.
 
 | Field | Value |
 | --- | --- |
-| `harness` | An ACP v1 program using standard input and output. Specify `name`, an absolute executable path in `command`, and optional `args` as an array of strings. Use either `harness` or `--bamboo`. |
+| `harness` | An ACP v1 program using standard input and output. Specify `name`, an absolute executable path in `command`, and optional `args` as an array of strings. Use either `harness` or `--bamboo`. For a trusted custom launcher, set `id` to `codex`, `claude`, `kimi`, `qoder`, `zcode`, `bamboo` or `custom` to select the local settings it can reuse. |
 | `skills` | An array of objects with `id`, `name`, `version`, and `text`. The CLI adds selected Skill text to the prompt locally. |
 | `mcp` | An array of objects with `id`, `name`, `tools`, `command`, and optional `args`. Use an absolute executable path. Set `tools` to an array of all tool names authorized for this connection. |
 
-Select registered resources when editing a agent. Bamboo ACP does not accept per-session MCP connections. A compatible custom agent receives each selected MCP server in full. Enforce tool restrictions on that server. The CLI cancels interactive ACP permission requests.
+Select registered resources when editing an agent. Bamboo ACP does not accept per-session MCP connections. A compatible custom agent receives each selected MCP server in full. Enforce tool restrictions on that server. The CLI cancels interactive ACP permission requests.
 
 Registration sends device and agent labels, the workspace folder name, and resource metadata to Dubhive. Executable paths, arguments, and Skill text stay in the local configuration. The agent can include sensitive content in its response. Project members can read live previews and delivery text.
 
@@ -165,7 +186,7 @@ The browser UI is loopback only. The device-only HTTPS listener is opt-in.
 
 Protect both data directories. Each client directory holds one registration. Use a separate absolute directory for another project or configuration. Set the same directory for `connect`, `service`, `status`, and `daemon start`. Only one daemon per OS user can hold a given workspace at a time.
 
-After a disconnect, the client retries with jitter and up to 30 seconds between attempts. Authorization failures slow retries to 45–60 seconds. The client resends unacknowledged receipts before polling for new work. If you see **待核对**, check the original agent session. Dubhive does not automatically repeat a bound run. Revoking access can prevent pending work from starting, but cannot guarantee that a running agent stops.
+After a disconnect, the client retries with jitter and up to 30 seconds between attempts. Authorization failures slow retries to 45–60 seconds. The client resends unacknowledged receipts before polling for new work. If you see **待核对**, inspect the ticket receipts, checkout and delivered changes. The temporary session may already be gone. Dubhive does not automatically repeat a bound run. Revoking access can prevent pending work from starting, but cannot guarantee that a running agent stops.
 
 ## Run tests
 

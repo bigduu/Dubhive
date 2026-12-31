@@ -174,9 +174,11 @@ export function createWork(db, store, access, workflows) {
 
   function poll(p, device, advertised = true) {
     const items = reconcile(p, device.id)
-    const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued')
-    // A previous Client understands only the original default, even after an upgrade.
-    if (!a || (!advertised && a.harnessId && a.harnessId !== device.defaultHarnessId)) return { job: null }
+    // Keep an active claim exclusive, including across a client downgrade.
+    // Legacy clients can take the oldest queued default job only.
+    const eligible = a => advertised || !a.harnessId || a.harnessId === device.defaultHarnessId
+    const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued' && eligible(x))
+    if (!a || !eligible(a)) return { job: null }
     const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || (!a.sessionId && harnessChanged(device, a))
     return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
       ...(!revoked && a.harnessId && { harnessId: a.harnessId }),
@@ -209,7 +211,10 @@ export function createWork(db, store, access, workflows) {
       check(a.sessionId || !harnessChanged(device, a), '执行端已变化，请重新确认。', 409)
       if (a.status === 'running' && a.claimId === claimId) return { ok: true }
       check(a.status === 'queued' && Date.parse(a.expiresAt) > Date.now() && !a.claimId &&
-        poll(p, device).job?.id === a.id, '该工作未轮到或已取消。', 409)
+        (poll(p, device).job?.id === a.id ||
+          (a.harnessId === device.defaultHarnessId && !b.harnessId && poll(p, device, false).job?.id === a.id)),
+      '该工作未轮到或已取消。', 409)
+      if (b.harnessId !== undefined) current(b.harnessId, a.harnessId)
       Object.assign(a, { claimId, startedAt: now() })
       update(p, a, 'running')
       return { ok: true }

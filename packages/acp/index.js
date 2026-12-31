@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { basename, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { sessionHome } from './session-home.js';
 import { toolActivity } from './progress.js';
 
 const maxFrame = 2 * 1024 * 1024;
@@ -63,7 +64,7 @@ async function release(child, closed) {
 
 // Only the local client supplies the trusted executable and fixed argv. A workspace
 // is a working directory, not a sandbox for the agent's own local permissions.
-async function exchange({ command, args = [] }, workspace, prompt, { onSession, onProgress, beforePrompt, signal, timeoutMs, mcpServers = [] } = {}) {
+async function exchange({ command, args = [], id: kind }, workspace, prompt, env, { onSession, onProgress, beforePrompt, signal, timeoutMs, mcpServers = [], verifySession = false } = {}) {
   const probe = prompt === undefined;
   if (typeof workspace !== 'string' || !isAbsolute(workspace) || workspace.includes('\0') ||
       !command || typeof command !== 'string' || command.includes('\0') ||
@@ -72,7 +73,6 @@ async function exchange({ command, args = [] }, workspace, prompt, { onSession, 
     throw failure('CONFIG', '请检查本机 ACP 的启动命令、参数和工作区。');
   }
   if (signal?.aborted) throw cancelled();
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^DUBHIVE_/i.test(name)));
   let child;
   try {
     child = spawn(command, args, {
@@ -178,19 +178,21 @@ async function exchange({ command, args = [] }, workspace, prompt, { onSession, 
       protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'dubhive', version: '0.2.0' },
     });
     if (init.protocolVersion !== 1) throw invalid();
-    if (probe) {
-      const { name, version } = init.agentInfo ?? {};
-      return {
-        name: typeof name === 'string' && name.trim() ? name.slice(0, 128) : basename(command),
-        version: typeof version === 'string' ? version.slice(0, 128) : '',
-      };
-    }
+    const { name, version } = init.agentInfo ?? {};
+    const info = {
+      name: typeof name === 'string' && name.trim() ? name.slice(0, 128) : basename(command),
+      version: typeof version === 'string' ? version.slice(0, 128) : '',
+    };
+    if (probe && !verifySession) return info;
     if (mcpServers.length && init.agentInfo?.name?.toLowerCase() === 'bamboo') {
       throw failure('MCP', 'Bamboo ACP 不接受本次任务指定的 MCP 连接。');
     }
-    ({ sessionId } = await request('session/new', { cwd: workspace, mcpServers }));
+    ({ sessionId } = await request('session/new', { cwd: workspace, mcpServers,
+      ...(kind === 'claude' && { _meta: { claudeCode: { options: { persistSession: false } } } }),
+    }));
     if (typeof sessionId !== 'string' || !sessionId || sessionId.trim() !== sessionId || [...sessionId].length > 160 ||
         !sessionId.isWellFormed() || /[\x00-\x1f\x7f]/.test(sessionId)) throw invalid();
+    if (probe) return info; // Explicit local login check. Never prompt or bind a job.
     clearTimeout(setup);
     await onSession?.(sessionId);
     // Local checks run only after the client has durably bound this session.
@@ -221,8 +223,17 @@ async function exchange({ command, args = [] }, workspace, prompt, { onSession, 
   }
 }
 
+async function isolated(client, workspace, prompt, options = {}) {
+  const profile = await sessionHome(client, options.searchPath ?? client.searchPath)
+    .catch(() => { throw failure('ISOLATION', '无法创建隔离的 ACP 会话目录，未启动执行端。'); });
+  try { return await exchange(client, workspace, prompt, profile.env, options); }
+  finally {
+    await profile.close().catch(() => { throw failure('ISOLATION', '未能清理临时 ACP 会话目录，请在本机核对。'); });
+  }
+}
+
 export async function probeAcp(client, workspace, options = {}) {
-  return exchange(client, workspace, undefined, options);
+  return isolated(client, workspace, undefined, options);
 }
 
 export async function runAcp(client, workspace, prompt, options = {}) {
@@ -230,5 +241,5 @@ export async function runAcp(client, workspace, prompt, options = {}) {
     throw failure('CONFIG', '请提供有效的 ACP 任务内容。');
   }
   if (Buffer.byteLength(prompt) > maxFrame) throw tooLarge();
-  return exchange(client, workspace, prompt, options);
+  return isolated(client, workspace, prompt, options);
 }

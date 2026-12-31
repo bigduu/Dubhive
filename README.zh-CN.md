@@ -112,7 +112,7 @@ DUBHIVE_CLIENT_URL=https://build.example.net:43923 DUBHIVE_CLIENT_BIND=10.0.0.8 
 
 只接入可信的项目和工作区。任务会使用本机账号的权限，可能修改文件、调用工具并产生模型费用。工作区指定程序的工作目录，无法限制智能体对其他目录的访问。
 
-1. 在本机安装 Bamboo 并完成登录。CLI 内置的 Bamboo 接入方式会在 `PATH` 中查找 `bamboo`，运行 `bamboo acp`。也可以在 `connect` 命令中用 `--bamboo` 指定可执行文件的绝对路径。其他智能体的接入方式见[本机配置](#本机配置)。
+1. 在设备上安装并登录要使用的执行端。运行 `./dubhive harnesses` 可先检查本机安装。默认在注册和后台服务启动时自动发现，项目可使用通过检测的执行端。限定单一入口请用 `--bamboo` 或[本机配置](#本机配置)中的 `harness`。
 2. 项目管理员在**执行设备 → 注册设备**下载 CLI，点击**生成连接命令**。在执行机的下载目录粘贴并运行整行命令。配对码 10 分钟内单次有效，请勿分享。也可以用 `--code-stdin` 替换 `--code=…`，从标准输入提供配对码。
 3. `connect` 自动创建 `$DUBHIVE_CLIENT_HOME/workspace`。需要使用 Git 或已有目录时追加 `--workspace` 和已授权的绝对路径。默认设备名为主机名，可用 `--name` 更改。CLI 将程序副本放在设备数据目录，连续确认两次心跳后报告上线。
 4. macOS 使用 LaunchAgent，Linux 使用 systemd 用户服务，通常在重启后登录时自动接单。服务异常退出会由系统重新拉起。在 macOS 上，局域网访问可能需要单独允许本地网络权限。优先将客户端数据保存在用户主目录内，确保登录时可用。临时运行可追加 `--foreground`，不会安装自启服务。
@@ -129,13 +129,34 @@ DUBHIVE_CLIENT_URL=https://build.example.net:43923 DUBHIVE_CLIENT_BIND=10.0.0.8 
 
 项目管理员打开 **智能体 → 新建智能体**，填写名称和职责，选择执行设备及其登记的 Skill 和 MCP 连接。也可以从项目概览的「项目资源」旁边的加号，或从工单的派工设置中创建。暂不绑定设备会保存为草稿。设备注册完成后，选择**绑定设备**即可继续配置。每台设备一次执行一项派工。
 
+如果终端可以使用执行端，但后台服务缺少登录环境，可在 `connect` 命令后追加 `--login-shell`，已有设备运行 `./dubhive service install --login-shell`。这个选项会在启动后台服务前加载本机用户的登录 Shell 配置，请先确认信任启动脚本。服务配置只保存固定的启动参数，不保存 Shell 中的认证信息。重新安装服务时请继续携带这个选项。
+
+### 自动发现与会话隔离
+
+在**执行设备**查看检测结果。创建或编辑智能体时，先选设备，再选执行端。同一台设备可以分别绑定开发、审查、QA 等多个角色，按顺序接单。切换执行端后重新确认 MCP，已派工的步骤保持原绑定。执行端下线或不可用时，Client 拒绝任务，不会改派到默认账号。
+
+| 执行端 | 本机入口 |
+| --- | --- |
+| Bamboo | `bamboo acp --isolated`，旧版不支持隔离时不可选 |
+| Codex | `codex-acp`，可安装 `@agentclientprotocol/codex-acp` |
+| Claude Code | `claude-agent-acp` 或 `claude-code-acp`，可安装 `@agentclientprotocol/claude-agent-acp` |
+| Qoder CLI | `qodercli --acp` 或 `qoder --acp` |
+| ZCode | `zcode-acp`，仅安装桌面应用不提供这个入口 |
+| Kimi Code | `kimi acp` |
+
+Client 在本机安装目录与可用的 `PATH` 中查找程序，也会检查 `~/.local/share/dubhive/bin` 和 `~/.local/share/dubhive/adapters/node_modules/.bin`。自动检测只做 ACP 握手，不创建对话或发送测试任务。可选表示协议可用，实际执行仍需账号授权和额度。安装适配器或重新登录后，在相同的 Client 数据目录运行 `./dubhive harnesses --refresh`，服务在空闲时重新检测并上报。用 `./dubhive status` 查看登记结果。有些适配器到创建会话时才检查登录。可运行 `./dubhive harnesses --verify kimi` 单独试建一次临时会话，不发送提示词，`kimi` 可替换为其他执行端 ID。
+
+已有的单一 Bamboo 设备可保留设备编号、项目和回执。确认没有运行中的任务后，在同一 Client 目录使用新版 CLI，依次运行 `./dubhive service uninstall`、`./dubhive harnesses --enable` 和 `./dubhive service install`。启用前请确认信任项目使用机器上发现的其他执行端。
+
+每次握手和派工使用独立的临时主目录与缓存。Codex 的会话和索引、Claude Code 的项目记录以及 Kimi 的状态目录都分开存放。Bamboo 的原生隔离模式复用本机模型配置，把会话写到临时存储。正常结束、取消或执行失败后，Client 清理临时目录，工单仍保留交付、活动及会话编号。进程被强制终止时可能留下临时文件。支持的适配器可通过本机文件链接复用登录或设置，账号刷新可能写回这些文件。此机制只隔离本地对话记录，不限制工具的文件权限，无法保证第三方程序遵守目录设置或关闭云端留存。
+
 ### 本机配置
 
 首次运行 `connect` 时，可追加 `--config` 和本机 JSON 配置文件的绝对路径。文件最大为 1 MiB。以下配置项均可省略，还可以单独配置 Git。
 
 | 字段 | 内容 |
 | --- | --- |
-| `harness` | 通过标准输入输出通信的 ACP v1 程序。填写 `name` 和可执行文件绝对路径 `command`，可选参数 `args` 为字符串数组。`harness` 与 `--bamboo` 二选一。 |
+| `harness` | 通过标准输入输出通信的 ACP v1 程序。填写 `name` 和可执行文件绝对路径 `command`，可选参数 `args` 为字符串数组。`harness` 与 `--bamboo` 二选一。非标准启动器可用 `id` 指明 `codex`、`claude`、`kimi`、`qoder`、`zcode`、`bamboo` 或 `custom`，请仅授权可信程序复用相应的本机设置。 |
 | `skills` | 对象数组，每项包含 `id`、`name`、`version` 和 `text`。CLI 在本机将选中的 Skill 正文加入提示词。 |
 | `mcp` | 对象数组，每项包含 `id`、`name`、`tools`、`command` 和可选的 `args`。用 `command` 指定可执行文件绝对路径。`tools` 是该连接获准使用的全部工具名组成的数组。 |
 
@@ -165,7 +186,7 @@ DUBHIVE_CLIENT_URL=https://build.example.net:43923 DUBHIVE_CLIENT_BIND=10.0.0.8 
 
 妥善保护两个数据目录。每个客户端目录只能登记一次。接入其他项目或更换配置时，另选一个绝对路径作为客户端目录。对同一份登记，运行 `connect`、`service`、`status` 和 `daemon start` 时使用相同目录。同一系统用户的一个工作区同时只能由一个接单进程占用。
 
-断线后自动重连，间隔逐步增加并加入随机延迟，最长 30 秒。认证失败会降频至 45 至 60 秒。恢复后先补发未确认回执，再接新任务。遇到**待核对**时，请在原执行端检查会话。枢巢不会自动重复执行已绑定会话的任务。撤销授权可以阻止待执行的任务启动，但无法保证正在运行的智能体停止。
+断线后自动重连，间隔逐步增加并加入随机延迟，最长 30 秒。认证失败会降频至 45 至 60 秒。恢复后先补发未确认回执，再接新任务。遇到**待核对**时，请核对工单回执、Git 工作区和实际交付，临时会话可能已经清理。枢巢不会自动重复执行已绑定会话的任务。撤销授权可以阻止待执行的任务启动，但无法保证正在运行的智能体停止。
 
 ## 运行测试
 

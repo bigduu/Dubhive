@@ -58,6 +58,11 @@ export function openJournal(home, readonly = false) {
         const row = db.query('SELECT profile FROM device').get();
         return row ? JSON.parse(row.profile) : null;
       },
+      updateHarnesses(profile, changes) {
+        const merged = { ...profile, ...changes };
+        db.query('UPDATE device SET profile=? WHERE singleton=1').run(JSON.stringify(merged));
+        Object.assign(profile, changes);
+      },
       updateEndpoint({ server, certificate, pin }) {
         const current = this.profile();
         check(current && server && certificate && pin, '缺少设备或证书信息。');
@@ -75,7 +80,7 @@ export function openJournal(home, readonly = false) {
       },
       claim(job) {
         const { id, generation, projectId, prompt, skills, mcp } = job;
-        const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : [])])).digest('hex');
+        const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : []), ...(job.harnessId !== undefined ? [job.harnessId] : [])])).digest('hex');
         const row = db.query('SELECT * FROM assignments WHERE id=?').get(id);
         if (row) {
           check(row.generation === generation, '派工轮次与本机记录不匹配，已停止本次执行。');
