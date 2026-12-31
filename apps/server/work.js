@@ -1,7 +1,7 @@
 import { evidence } from './git.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 import { createDispatch } from './dispatch.js'
-import { manualColumn } from './columns.js'
+import { createColumns, manualColumn } from './columns.js'
 import { progressSnapshot } from './progress.js'
 
 const pending = ['scheduled', 'queued']
@@ -11,13 +11,17 @@ const publicAssignment = ({ prompt, claimId, actor, ...visible }) => visible
 
 export function createWork(db, store, access, workflows) {
   const dispatch = createDispatch(db, store, access, workflows)
+  const columns = createColumns(store)
   const openWork = db.query(`SELECT body FROM entities WHERE project=?1 AND kind='assignment'
     AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')
     AND (?2 IS NULL OR json_extract(body,'$.deviceId')=?2) ORDER BY rowid`)
 
-  function update(p, a, status, ticketStatus = status, columnId = 'backlog') {
+  function update(p, a, status, ticketStatus = status, columnId) {
     const t = store.get(p, 'ticket', a.ticketId)
     check(t.assignmentId === a.id, '工单已切换至其他派工。', 409)
+    if (ticketStatus === 'backlog' && columnId === undefined) {
+      columnId = manualColumn(columns.snapshot(p).boardColumns)
+    }
     const time = now()
     a.status = status
     if (a.progress && !active.includes(status)) delete a.progress.preview
