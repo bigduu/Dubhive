@@ -79,3 +79,24 @@
 .wf-route > span { max-width: 100%; }
 .wf-route .icon { height: 11px; width: 11px; opacity: .7; }
 .wf-preview[open] .wf-route { display: none; }
+.wf-rule, .wf-device, .wf-failure { display: block; color: var(--muted); font-size: 12px; line-height: 1.55; font-weight: 420; }
+.wf-rule { margin-top: 3px; }
+.wf-failure { display: flex; align-items: center; gap: 5px; margin-top: 3px; color: var(--copy); }
+.wf-failure .icon { width: 13px; height: 13px; color: var(--accent); }
+.wf-options, .wf-conditions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.wf-options .field { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 9px; }
+.wf-options + .hint { margin-top: -7px; }
+.wf-heading { padding-top: 13px; border-top: 1px solid var(--line); }
+.wf-steps .wf-conditions { grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); }
+.wf-conditions .field[hidden] + .field { grid-column: 1 / -1; }
+.wf-steps .wf-device { overflow-wrap: anywhere; margin-top: -4px; }
+.wf-steps :is(.field, .wf-conditions) { min-width: 0; }
+.wf-editor :is(input,textarea,select) { scroll-margin-block: 100px; }
+.wf-steps .field select:user-invalid { border-color: var(--amber); }
+@media (max-width: 540px) {
+  .wf-options .field { display: flex; gap: 5px; align-items: stretch; font-size: 12px; }
+  .wf-steps .wf-conditions { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .wf-steps .field { grid-template-columns: 62px minmax(0, 1fr); }
+  .wf-steps .row .tool { width: 27px; }
+  .wf-steps li { gap: 6px; }
+}

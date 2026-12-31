@@ -9,8 +9,21 @@ const bindings = b => {
     ...bot, device: devices.get(bot.deviceId),
   }]))
 }
-const versions = b => [...bindings(b).values()].map(bot => [bot.id, bot.revision, bot.deviceId])
+const versions = b => [...bindings(b).values()].map(bot => [bot.id, bot.revision, bot.deviceId, bot.device.git])
 const invalid = (bots, step) => bots.get(step.botId)?.revision !== step.botRevision
+const modes = { text: "文本", write: "Git 写入", read: "只读审查", test: "自动测试" }
+const isGit = flow => flow?.steps[0]?.mode === "write"
+const rule = flow => (isGit(flow) ? "Git" : "文本") + " · " + (flow.steps.some(s => s.onFailure != null)
+  ? "整轮最多返工 " + (flow.maxReworks ?? 2) + " 次" : "失败交人工")
+function capability(mode, bot, first) {
+  if (!bot) return ""
+  const git = bot.device.git
+  if (!mode || mode === "text") return git ? "此设备仅支持 Git 交付，请更换智能体或切换执行方式。" : ""
+  if (!git) return "此设备未登记 Git 仓库，请更换智能体。"
+  if (first && (first.repository !== git.repository || first.base !== git.base)) return "请使用与第一步相同的仓库和基线。"
+  if (mode === "test" && !git.check) return "此设备未登记自动测试，请更换智能体或调整步骤。"
+  return ""
+}
 const action = (element, name) => {
   element.dataset.action = name
   return element
@@ -28,16 +41,23 @@ function writer() {
 }
 
 function preview(flow, bots) {
+  const first = bots?.get(flow.steps[0].botId)?.device.git
   return h("details", "wf-preview",
     h("summary", "", icon("right"), h("span", "grow", h("strong", "", flow.name),
+      h("span", "wf-rule", rule(flow)),
       h("span", { className: "wf-route", "aria-hidden": "true" },
         ...flow.steps.map(step => h("span", "", step.name, icon("right"))), "人工验收")),
     h("small", "", flow.steps.length + " 步")),
     h("ol", "", flow.steps.map(step => {
       const bot = bots?.get(step.botId)
+      const warning = capability(step.mode, bot, first)
       const who = bot ? bot.name + " v" + step.botRevision : "原智能体不可用"
+      const target = flow.steps[step.onFailure]
       return h("li", "", h("strong", "", step.name),
-        bots && h("span", "", who + (bot && invalid(bots, step) ? " · 已更新至 v" + bot.revision : "")),
+        h("span", "", modes[step.mode ?? "text"], bots && " · " + who,
+          bot && invalid(bots, step) && " · 已更新至 v" + bot.revision),
+        h("div", "wf-failure", icon("back"), target ? "失败回到第 " + (step.onFailure + 1) + " 步 · " + target.name : "失败交人工"),
+        warning && h("p", "wf-alert", warning),
         step.instructions && h("p", "prose", step.instructions))
     })))
 }
@@ -63,7 +83,8 @@ export function workflowLibrary(ctx) {
   single.id = "workflow-single"
   const rows = b.workflows.map(flow => {
     const inactive = flow.disabled
-    const stale = flow.steps.some(step => invalid(bots, step))
+    const first = bots.get(flow.steps[0].botId)?.device.git
+    const stale = flow.steps.some(step => invalid(bots, step) || capability(step.mode, bots.get(step.botId), first))
     return h("article", { className: "wf-item", "data-workflow": flow.id },
       preview(flow, bots),
       h("div", "wf-tools",
@@ -96,7 +117,8 @@ export function workflowLibrary(ctx) {
     drawer: true, className: "wf-library", eyebrow: projectName(b), title: "工作流库",
     fields: [
       h("div", "wf-default", icon("workflow"), h("div", "grow",
-        h("small", "", "默认派工方式"), h("strong", "", current?.name ?? "单人派工")), manage && current && single),
+        h("small", "", "默认派工方式"), h("strong", "", current?.name ?? "单人派工"),
+        current && h("span", "wf-rule", rule(current))), manage && current && single),
       hint("派工前由你确认。每步成功后自动交给下一步，最终交付由人工验收。"),
       manage && !bots.size && h("div", "wf-empty row", h("span", "grow", "先为项目绑定可执行的智能体。"),
         button("配置智能体", "bot", () => ctx.navigate("bots"), "light")),
@@ -127,11 +149,19 @@ function editor(ctx, existing, source, shared) {
   const write = writer()
   const bots = bindings(b)
   const options = [...bots.values()].map(bot => [bot.id,
-    bot.name + " v" + bot.revision + " · " + bot.device.name + (bot.device.online ? "" : "（离线）")])
+    bot.name + " v" + bot.revision + " · " + bot.device.name + (bot.device.online ? "" : "（离线）") +
+      (bot.device.git?.check ? " · Git + 测试" : bot.device.git ? " · Git" : "")])
+  const original = existing ?? source
   const name = field(shared ? "模板名称" : "工作流名称", "name", {
-    value: (existing ?? source)?.name, maxLength: 40, placeholder: "例如：需求评估与交付",
+    value: original?.name, maxLength: 40, placeholder: "例如：需求评估与交付",
   })
+  const kind = select("执行方式", "workflowMode", [["text", "文本交接"], ["git", "Git 交付"]], isGit(original) ? "git" : "text")
+  const limit = select("整轮返工上限", "maxReworks", [1, 2, 3, 4, 5].map(n => [String(n), n + " 次"]), String(original?.maxReworks ?? 2))
+  const git = () => kind.lastChild.value === "git"
+  const help = h("p", "hint")
   const list = h("ol", "wf-steps")
+  // Keep a reference to the target row. A numeric index is meaningful only at the API boundary.
+  const rules = new Map()
   const count = h("small", { role: "status" })
   const approve = shared && h("input", { type: "checkbox", required: true, name: "reviewTemplate" })
   const resetReview = () => { if (approve) approve.checked = false }
@@ -141,17 +171,68 @@ function editor(ctx, existing, source, shared) {
   save.id = "save-workflow"
   save.disabled = !shared && !bots.size
 
+  function routes(rows) {
+    rows.forEach((row, i) => {
+      const { failure, target, notice } = rules.get(row)
+      const earlier = rows.slice(0, i).filter(prev => !git() || rules.get(prev).mode.value === "write")
+      const lost = !!target && !earlier.includes(target)
+      const options = earlier.map(prev => {
+        const j = rows.indexOf(prev)
+        const title = rules.get(prev).title.value.trim() || "未命名"
+        return new Option("回到 " + (j + 1) + " · " + title, String(j), false, prev === target)
+      })
+      failure.replaceChildren(new Option("交人工处理", "manual", false, !target), ...options)
+      if (lost) {
+        const invalid = new Option("请重新选择", "", false, true)
+        invalid.disabled = true
+        failure.append(invalid)
+      }
+      notice.hidden = !lost
+      failure.setCustomValidity(lost ? notice.textContent : "")
+    })
+  }
+
+  function updateStep(row, index) {
+    const { mode, agent, device, problem } = rules.get(row)
+    mode.parentNode.hidden = mode.disabled = !git()
+    if (git() && !mode.value) mode.value = index ? "read" : "write"
+    const method = git() ? mode.value : "text"
+    const first = git() && !index && method !== "write"
+    for (const option of mode.options) option.disabled = !index && option.value !== "write"
+    const bot = bots.get(agent?.value)
+    const repo = bot?.device.git
+    const firstRepo = bots.get(rules.get(list.firstChild).agent?.value)?.device.git
+    const warning = capability(method, bot, firstRepo)
+    problem.textContent = first ? "Git 工作流第一步必须写入。请调整顺序或确认写入权限。" : warning
+    problem.hidden = !problem.textContent
+    mode.setCustomValidity(first ? problem.textContent : "")
+    agent?.setCustomValidity(warning)
+    if (device) {
+      device.hidden = !bot
+      device.title = repo ? repo.repository + " · " + repo.base : ""
+      device.textContent = repo
+        ? "Git · " + repo.repository + " @ " + repo.base.slice(0, 10) + " · " + (repo.check ? "测试 " + repo.check : "未登记测试")
+        : "未登记 Git 仓库"
+    }
+  }
+
   function refresh(focus) {
     resetReview()
-    const length = list.children.length
+    const rows = [...list.children]
+    const length = rows.length
     count.textContent = length + " / 8"
     add.disabled = length >= 8
-    Array.from(list.children).forEach((row, i) => {
+    help.textContent = git()
+      ? "各步使用相同仓库和基线。首步必须写入，失败时只能回到更早的写入步骤或交人工。"
+      : "使用未登记 Git 的设备交接文字结果。失败时可回到更早的步骤或交人工。"
+    rows.forEach((row, i) => {
       row.dataset.workflowStep = i + 1
       row.querySelector("[data-action=up]").disabled = !i
       row.querySelector("[data-action=down]").disabled = i === length - 1
       row.querySelector("[data-action=remove]").disabled = length === 1
+      updateStep(row, i)
     })
+    routes(rows)
     focus?.querySelector("input")?.focus()
   }
 
@@ -159,6 +240,20 @@ function editor(ctx, existing, source, shared) {
     const title = h("input", { name: "stepName", value: step.name, required: true, maxLength: 40,
       "aria-label": "步骤名称", placeholder: "步骤名称" })
     const row = h("li")
+    const mode = select("操作", "mode", Object.entries(modes).slice(1), step.mode)
+    mode.lastChild.value = step.mode ?? ""
+    const failure = select("失败时", "onFailure", [])
+    const notice = h("p", "wf-alert", "原返工目标已不符合条件，请重新选择。")
+    const problem = h("p", "wf-alert")
+    const rule = { title, mode: mode.lastChild, failure: failure.lastChild, notice, problem,
+      target: step.onFailure == null ? null : list.children[step.onFailure] }
+    rules.set(row, rule)
+    title.oninput = () => routes([...list.children])
+    rule.mode.onchange = () => refresh()
+    rule.failure.onchange = () => {
+      rule.target = list.children[rule.failure.value] ?? null
+      routes([...list.children])
+    }
     const move = up => {
       const other = up ? row.previousElementSibling : row.nextElementSibling
       if (other) {
@@ -171,16 +266,21 @@ function editor(ctx, existing, source, shared) {
       const next = row.nextElementSibling ?? row.previousElementSibling
       if (!next) return
       row.remove()
+      rules.delete(row)
       refresh(next)
     }
     row.append(h("div", "row", title,
       action(tool("上移步骤", "chevron", () => move(true)), "up"),
       action(tool("下移步骤", "chevron", () => move(false)), "down"),
       action(tool("移除步骤", "cross", remove), "remove")))
+    row.append(h("div", "wf-conditions", mode, failure), notice)
     if (!shared) {
       const stale = step.botId && invalid(bots, step)
       const agent = select("执行智能体", "botId", [["", "选择项目智能体"], ...options], stale ? "" : step.botId)
-      row.append(agent)
+      rule.agent = agent.lastChild
+      rule.device = h("p", "wf-device")
+      row.append(agent, rule.device)
+      agent.onchange = () => refresh()
       if (stale) {
         const latest = bots.get(step.botId)
         const text = latest ? latest.name + " 已从 v" + step.botRevision + " 更新至 v" + latest.revision + "，请重新确认版本。"
@@ -190,24 +290,27 @@ function editor(ctx, existing, source, shared) {
         row.append(status)
       }
     }
-    row.append(h("textarea", { name: "stepInstructions", rows: 2, maxLength: 2000, value: step.instructions,
+    row.append(problem, h("textarea", { name: "stepInstructions", rows: 2, maxLength: 2000, value: step.instructions,
       placeholder: "填写此步的执行指引（选填）", "aria-label": "步骤指引" }))
     list.append(row)
-    refresh(initial ? null : row)
+    if (!initial) refresh(row)
   }
-  for (const step of (existing ?? source)?.steps ?? [{}]) append(step, true)
-  if (shared) name.oninput = list.oninput = resetReview
+  for (const step of original?.steps ?? [{}]) append(step, true)
+  refresh()
+  kind.onchange = () => refresh()
+  if (shared) name.oninput = list.oninput = limit.onchange = resetReview
 
   ctx.dialog({
     title: shared ? existing ? "编辑空间模板" : "发布空间模板" : existing ? "编辑工作流" : "新建工作流",
     eyebrow: shared ? "整个工作空间可见" : projectName(b), className: "wf-editor", wide: true,
     fields: [
-      shared && hint("只发布名称、步骤和指引。请删除项目专属信息，空间成员都能查看并复制模板。"),
+      shared && hint("模板共享步骤、指引和返工规则。请移除项目专属信息，空间成员都能查看并复制。"),
       !shared && source && hint("已复制「" + source.name + "」，请为每步指定本项目的智能体。"),
       !shared && !bots.size && h("p", "wf-alert", "当前没有可用的智能体。请先在智能体设置中绑定执行设备。"),
-      name, h("div", "wf-heading row", h("h3", "grow", "执行步骤"), count), list,
+      name, h("div", "wf-options", kind, limit), help,
+      h("div", "wf-heading row", h("h3", "grow", "执行步骤"), count), list,
       h("div", "row wf-end", add, h("span", "", icon("person"), "人工验收")),
-      hint("每步收到交付后自动继续。智能体可在首行单独写 DUBHIVE_REWORK，停止后续交接并交给人核对。"),
+      hint("成功后自动继续。首行单独返回 DUBHIVE_REWORK 或测试退出码非零时，按本步的失败规则处理。整轮返工达到上限后，下一次失败交人工处理。"),
       shared && h("label", "choice", approve, "已逐步复核，确认这些内容可在整个工作空间共享。"),
     ],
     actions: [button("返回工作流库", "back", () => workflowLibrary({ ...ctx, board: latest }), "quiet wf-return"), save],
@@ -220,17 +323,32 @@ function editor(ctx, existing, source, shared) {
       const title = data.get("name").trim()
       if (!title) throw new Error("请填写名称。")
       if (shared && !approve.checked) throw new Error("请先复核模板内容。")
-      const steps = Array.from(list.children, row => {
+      const rows = [...list.children]
+      const steps = rows.map((row, index) => {
         const name = row.querySelector("input").value.trim()
         if (!name) throw new Error("请填写每一步的名称。")
         const instructions = row.querySelector("textarea").value.trim()
-        if (shared) return { name, instructions }
-        const bot = bots.get(row.querySelector("select").value)
+        const rule = rules.get(row)
+        const mode = git() ? rule.mode.value : "text"
+        const onFailure = rule.target ? rows.indexOf(rule.target) : null
+        if (onFailure != null && (onFailure < 0 || onFailure >= index ||
+          git() && rules.get(rule.target).mode.value !== "write")) throw new Error(rule.notice.textContent)
+        if (git() && !index && mode !== "write") throw new Error("Git 工作流必须以写入步骤开始。")
+        const step = { name, instructions, mode, onFailure }
+        if (shared) return step
+        const bot = bots.get(rule.agent.value)
         if (!bot) throw new Error("请为每一步选择可用的智能体。")
-        return { name, instructions, botId: bot.id, botRevision: bot.revision }
+        const error = capability(mode, bot, bots.get(rules.get(rows[0]).agent?.value)?.device.git)
+        if (error) throw new Error(error)
+        return { ...step, botId: bot.id, botRevision: bot.revision }
       })
       const ref = existing ? { id: existing.id, revision: existing.revision } : {}
-      return write(shared ? "workflows/templates" : "workflows", { ...ref, name: title, steps },
+      const maxReworks = Number(limit.lastChild.value)
+      // Older servers accept only the original, unconditional handoff format.
+      const legacy = !git() && maxReworks === 2 && steps.every(s => s.onFailure == null) &&
+        !b.workflowTemplates.some(t => t.id === "git-delivery")
+      const config = legacy ? { steps: steps.map(({ mode, onFailure, ...step }) => step) } : { steps, maxReworks }
+      return write(shared ? "workflows/templates" : "workflows", { ...ref, name: title, ...config },
         shared ? "空间模板已发布" : "项目工作流已保存")
     },
   })
