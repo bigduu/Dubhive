@@ -66,7 +66,19 @@ test('download the CLI, dispatch through the registered device and accept its de
   await page.locator('#login button[type=submit]').click();
   await page.locator('#first-project').click();
   await input('name').fill('Release');
+  await input('overview').fill('Release targets the desktop app.');
+  await input('startDate').fill('2026-12-22');
+  await input('targetDate').fill('2027-01-06');
   await submit();
+  await page.locator('.overview').waitFor();
+  await page.locator('#edit-project').click();
+  await input('priority').selectOption('high');
+  await input('status').selectOption('in_progress');
+  await submit();
+  await page.locator('.properties .priority.high').waitFor();
+  await page.locator('.nav-link[data-view=projects]').click();
+  await page.locator('button[value=timeline]').click();
+  await page.locator('.time-row .time-bar').click();
   await tab('devices');
 
   const [download] = await Promise.all([
@@ -78,17 +90,15 @@ test('download the CLI, dispatch through the registered device and accept its de
   await page.locator('#pair-device').click();
   await submit();
   const code = await modal.locator('.pair-code code').innerText();
-  await modal.locator('[aria-label="关闭"]').click();
   await promisify(execFile)(cli, ['setup', '--server', url, '--code=' + code, '--name', 'Test runner',
     '--workspace', workspace, '--config', config], { env, cwd: home, timeout: 20000 });
+  await modal.locator('.connect-name').waitFor();
+  assert.equal(await modal.locator('.pair-code').count(), 0);
   daemon = spawn(cli, ['daemon', 'start'], { env, cwd: home, stdio: ['ignore', 'ignore', 'inherit'] });
-  await page.getByText('Test runner', { exact: true }).waitFor();
-
-  await tab('bots');
-  await page.locator('#new-bot').click();
+  await modal.locator('#paired-bot').click();
+  assert.ok(await input('deviceId').inputValue());
   await input('name').fill('Editor');
   await input('instructions').fill('Check the release notes.');
-  await input('deviceId').selectOption({ index: 1 });
   await input('skill').check();
   await input('mcp').check();
   await submit();
@@ -110,6 +120,7 @@ test('download the CLI, dispatch through the registered device and accept its de
   const ticket = page.locator('[data-ticket]').filter({ hasText: 'Review changes' });
   await ticket.click();
   await input('botId').selectOption({ index: 1 });
+  await input('overview').check();
   await modal.getByRole('checkbox', { name: /Published/ }).check();
   await modal.locator('#dispatch').click();
   await input('note').waitFor();
@@ -125,13 +136,16 @@ test('download the CLI, dispatch through the registered device and accept its de
   const { sessionId, prompt } = prompts[0].params;
   assert.equal(sessionId, sessions[0].sessionId);
   const text = prompt[0].text;
-  for (const item of [skill.text, 'Approved background', 'Review changes', 'Include a verification section.']) {
+  for (const item of [skill.text, 'Approved background', 'Release targets the desktop app.', 'Review changes', 'Include a verification section.']) {
     assert.ok(text.includes(item), 'Missing from ACP prompt: ' + item);
   }
   assert.doesNotMatch(text, /Excluded draft/);
 
   const summary = '第一行\n第二行 ' + sessionId;
   await modal.getByText(summary, { exact: true }).waitFor();
+  await modal.locator('[aria-label="关闭"]').click();
+  await page.locator('.nav-link[data-view=inbox]').click();
+  await page.locator('.inbox-row').click();
   await input('note').fill('Checked the delivery.');
   await modal.locator('button[value=accept]').click();
   const decision = modal.getByText('Checked the delivery.', { exact: true });
@@ -152,8 +166,15 @@ test('download the CLI, dispatch through the registered device and accept its de
   assert.equal(delivery.summary, summary);
   assert.equal(delivery.decision, 'accept');
   assert.equal(delivery.reviewer, 'Owner');
+  assert.equal(delivery.overviewRevision, 2);
+  assert.equal(board.reviews.length, 0);
   assert.deepEqual(delivery.skills, [{ id: skill.id, version: skill.version }]);
   assert.deepEqual(delivery.mcp, [{ id: mcp.id, tools: mcp.tools }]);
   assert.deepEqual(delivery.knowledge.map(k => [k.title, k.revision]), [['Published', 1]]);
+  await modal.locator('[aria-label="关闭"]').click();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await tab('overview');
+  await page.locator('.overview').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   assert.deepEqual(errors, []);
 });

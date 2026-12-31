@@ -1,7 +1,7 @@
 /* Registration follows one pairing, independently of the device list. */
 .connect-intro { display: flex; align-items: center; gap: 14px; }
 .connect-intro .hint { margin-top: 5px; }
-.connect-flow { --tint: color-mix(in srgb, var(--green) 8%, white); }
+.connect-flow { --tint: color-mix(in srgb, var(--accent) 8%, white); }
 .connect-step { display: flex; align-items: start; gap: 13px; position: relative; }
 .connect-step + .connect-step { margin-top: 22px; }
 .connect-step:first-child::before {
@@ -9,9 +9,9 @@
 }
 .step-count {
   flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%;
-  background: var(--tint); color: var(--green); font-size: 12px; font-weight: 620;
+  background: var(--tint); color: var(--accent); font-size: 12px; font-weight: 620;
 }
-.connect-step.done .step-count { background: var(--green); color: white; }
+.connect-step.done .step-count { background: var(--accent); color: white; }
 .step-count .icon { width: 14px; height: 14px; stroke-width: 2.5; }
 .connect-step h3 { margin: 2px 0 6px; }
 .connect-step .command {
@@ -19,8 +19,8 @@
 }
 .connect-step .command code { white-space: pre-wrap; font-size: 12px; line-height: 1.7; }
 .connect-step .command .tool { color: var(--muted); }
-.connect-step .command .tool:hover { background: var(--tint); color: var(--green); }
-.connect-step .command [role=status] { display: block; color: var(--green); font-size: 12px; }
+.connect-step .command .tool:hover { background: var(--tint); color: var(--accent); }
+.connect-step .command [role=status] { display: block; color: var(--accent); font-size: 12px; }
 .connect-step details { margin-top: 9px; }
 .connect-step summary { font-size: 12px; }
 .connect-flow .pair-code {
@@ -31,7 +31,7 @@
 .connect-name { font-size: 13px; overflow-wrap: anywhere; }
 .connect-state { margin-right: auto; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 8px; }
 .connect-state::before { content: ""; width: 7px; height: 7px; background: #d79936; border-radius: 50%; }
-.connect-state.online::before { background: #2e966e; }
+.connect-state.online::before { background: #526be3; }
 @media (max-width: 520px) {
   .connect-step { gap: 9px; }
   .connect-state { flex-basis: 100%; }

@@ -12,6 +12,16 @@ export function h(tag, props = {}, ...children) {
 }
 
 const paths = {
+  timeline: "M3 4h10v3H3zm5 6h10v3H8zm5 6h8v3h-8z",
+  folder: "M3 7V5a1 1 0 011-1h5l2.5 3H20a1 1 0 011 1v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7Zm0 2h18",
+  inbox: "M8 14H3l3-10h12l3 10h-5l-2 3h-4Zm-5 0v5a1 1 0 001 1h16a1 1 0 001-1v-5",
+  pulse: "M2 12h5l3-9 4 18 3-9h5",
+  calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M8 3v4m8-4v4M3 10h18",
+  cube: "m12 2 9 5v10l-9 5-9-5V7Zm0 10L3 7m9 5 9-5m-9 5v10M7.5 4.5l9 5",
+  panel: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2m4 0v16",
+  filter: "M3 6h18M6 12h12M9 18h6",
+  chevron: "m6 9 6 6 6-6",
+  dashboard: "M3 4h10v7H3zm14 0h4v7h-4zM3 15h5v5H3zm9 0h9v5h-9z",
   plus: "M12 5v14M5 12h14",
   cross: "m6 6 12 12M18 6 6 18",
   arrow: "M4 12h16m-6-6 6 6-6 6",

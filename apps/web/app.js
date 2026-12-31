@@ -1,5 +1,6 @@
 import { avatar, button, field, h, hint, icon, submit, tool } from "./ui.js"
-import { renderWork } from "./work.js"
+import { directory, inbox, overview, projectForm, mark } from "./projects.js"
+import { renderWork, detail } from "./work.js"
 import { renderSettings } from "./settings.js"
 
 const $ = selector => document.querySelector(selector)
@@ -8,12 +9,15 @@ const session = $("#session")
 const shell = $("#shell")
 const page = $("#page")
 const tabs = {
-  board: ["看板", "board"], goals: ["目标", "target"], bots: ["Bot", "bot"],
+  overview: ["概览", "dashboard"], board: ["工单", "board"], goals: ["目标", "target"], bots: ["Bot", "bot"],
   knowledge: ["知识库", "book"], devices: ["执行设备", "device"], access: ["项目权限", "lock"],
 }
 let board, edit, timer, toastTimer
 let projectId = new URL(location.href).searchParams.get("project")
-let tab = "board", filters = {}
+const workspace = { projects: ["全部项目", "projects"], inbox: ["待我验收", "inbox"], teams: ["成员与团队", "group"] }
+const requested = new URL(location.href).searchParams.get("view")
+let tab = Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
+let filters = {}
 let serial = 0, saving = false
 
 function message(target, text = "") {
@@ -91,15 +95,17 @@ function watchDialog() {
 function chooseProject(id) {
   projectId = id
   const url = new URL(location.href)
-  if (id) url.searchParams.set("project", id)
+  if (id && Object.hasOwn(tabs, tab)) url.searchParams.set("project", id)
   else url.searchParams.delete("project")
-  history.replaceState(null, "", url)
+  if (tab === "projects") url.searchParams.delete("view")
+  else url.searchParams.set("view", tab)
+  if (url.href !== location.href) history.replaceState(null, "", url)
 }
 function reset() {
   closeModal()
   menu(false)
   board = null
-  tab = "board"
+  tab = "projects"
   filters = {}
   shell.hidden = true
   for (const element of [session, $("#rail"), $("#topbar"), page]) element.replaceChildren()
@@ -137,7 +143,8 @@ async function mutate(command, error, fields) {
   closeModal()
   if (auth || path === "/projects") {
     reset()
-    chooseProject(path === "/projects" ? result.id : null)
+    if (!auth) tab = "overview"
+    chooseProject(auth ? null : result.id)
   }
   if (success) toast(success)
   const project = projectId
@@ -171,8 +178,8 @@ function login(setup) {
   }
   session.replaceChildren(h("div", "login-layout",
     h("div", "login-cover", brand(), h("div", "cover-art", icon("hive")),
-      h("div", "cover-copy", h("h2", "", "团队协作，逐项交付。"),
-        h("p", "", "集中管理项目、Bot 与执行设备，按每轮交付记录验收。"))),
+      h("div", "cover-copy", h("h2", "", "管理项目，协同智能体。"),
+        h("p", "", "为项目确定目标，调度本地 Agent，逐轮验收交付。"))),
     h("div", "login-side", form)))
 }
 
@@ -187,29 +194,28 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !modal.open) menu(false)
 })
 
-function projectForm(renaming = false) {
-  const item = board.projects.find(p => p.id === projectId)
-  dialog({
-    title: renaming ? "重命名项目" : "新建项目",
-    fields: [field("项目名称", "name", { value: renaming ? item.name : "", placeholder: "例如，桌面客户端发布" }),
-      !renaming && hint("新项目仅你可见。创建后可在项目权限里授权给成员和团队。")],
-    actions: [submit(renaming ? "保存名称" : "创建项目")],
-    watch: renaming ? b => b.projects.find(p => p.id === projectId)?.name : null,
-    onSubmit: values => ({ path: renaming ? "rename" : "/projects", data: { name: values.get("name") } }),
-  })
-}
-const newProject = () => projectForm()
-function activate(id) {
+const newProject = () => projectForm(context(), true)
+async function activate(id, view = "overview") {
   if (saving) return
-  if (id === projectId) return navigate("board")
+  if (id === projectId) return navigate(view)
   reset()
+  tab = view
   chooseProject(id)
-  refresh()
+  await refresh()
 }
+
+async function openReview(row) {
+  await activate(row.projectId, "inbox")
+  if (tab !== "inbox" || board?.projectId !== row.projectId) return
+  if (!board.reviews.some(item => item.id === row.id)) return toast("这份交付已处理或验收权限已变更。")
+  detail(context(), row.id)
+}
+
 function navigate(name) {
   menu(false)
   closeModal()
   tab = name
+  chooseProject(projectId)
   display()
   window.scrollTo(0, 0)
 }
@@ -223,7 +229,9 @@ function sidebar(project) {
   const links = projects.map(item => {
     const link = navigation(h("span", "truncate", item.name), null, () => activate(item.id),
       item.id === projectId && !!project)
-    link.prepend(avatar(item))
+    link.prepend(mark(item))
+    const { total, accepted } = board.stats[item.id]
+    if (total > accepted) link.append(h("span", "counter", total - accepted))
     link.title = item.name
     link.dataset.project = item.id
     return link
@@ -235,8 +243,12 @@ function sidebar(project) {
   return [
     h("div", "rail-head", brand(), tool("关闭导航", "cross", () => menu(false))),
     h("nav", { "aria-label": "空间导航" },
-      navigation("我的项目", "projects", () => navigate("projects"), tab === "projects"),
-      user.admin && navigation("成员与团队", "group", () => navigate("teams"), tab === "teams")),
+      Object.entries(workspace).filter(([key]) => key !== "teams" || user.admin).map(([key, [label, glyph]]) => {
+        const link = navigation(label, glyph, () => navigate(key), tab === key)
+        link.dataset.view = key
+        if (key === "inbox" && board.reviews.length) link.append(h("span", "counter focus", board.reviews.length))
+        return link
+      })),
     h("div", "rail-label", h("span", "", "项目"), tool("新建项目", "plus", newProject, "new-project")),
     h("nav", { id: "projects", "aria-label": "切换项目" }, ...links),
     h("div", "account", avatar(user), h("div", "grow", h("strong", "truncate", user.name),
@@ -244,21 +256,9 @@ function sidebar(project) {
   ]
 }
 
-function projectList() {
-  if (!board.projects.length) {
-    return [h("section", "welcome", icon("hive"), h("h1", "", "从第一个项目开始"),
-      hint("写下目标和工单，再邀请团队协作。设备可以随时接入。"),
-      button("新建项目", "plus", newProject, "primary", "first-project"))]
-  }
-  return [h("div", "page-heading", h("h1", "", "我的项目"), button("新建项目", "plus", newProject, "primary")),
-    h("div", "cards", board.projects.map(item =>
-      h("button", { type: "button", className: "project-card panel", onclick: () => activate(item.id) },
-        avatar(item), h("strong", "grow", item.name), icon("right"))))]
-}
-
 function context() {
   return { board, tab, can: name => board.permissions.includes(name),
-    dialog, closeModal, navigate, filters, redraw: display, toast }
+    dialog, closeModal, navigate, filters, activate, openReview, redraw: display, toast }
 }
 
 function display() {
@@ -266,11 +266,11 @@ function display() {
   const { projects, permissions } = board
   const manage = permissions.includes("manage")
   if (tab === "teams" && !board.user.admin) tab = "projects"
-  if (tab === "access" && !manage) tab = "board"
+  if (tab === "access" && !manage) tab = "overview"
   const item = projects.find(p => p.id === projectId)
-  if (!item && tab !== "teams") tab = "projects"
+  if (!item && !Object.hasOwn(workspace, tab)) tab = "projects"
   const project = tabs[tab] && item
-  const title = project?.name ?? (tab === "teams" ? "成员与团队" : "我的项目")
+  const title = project?.name ?? workspace[tab][0]
   document.title = title + " · Dubhive"
   const focus = document.activeElement
   const lastSearch = page.querySelector("input[type=search]")
@@ -278,11 +278,16 @@ function display() {
   const previous = $("#projects")?.scrollTop
   $("#rail").replaceChildren(...sidebar(project))
   $("#projects").scrollTop = previous || 0
-  $("#topbar").replaceChildren(
+  $("#topbar").replaceChildren(...[
     tool("展开导航", "menu", () => { menu(true); $("#rail button").focus() }, "hamburger"),
-    button("工作空间", null, () => navigate("projects"), "crumb"),
-    icon("right"), h("strong", "truncate", project ? project.name : title),
-    h("span", "grow"), tool("刷新", "refresh", refresh, "refresh"))
+    ...(project ? [button("项目", "folder", () => navigate("projects"), "crumb"), icon("right")] : [icon(workspace[tab][1])]),
+    h("strong", "truncate", title),
+    tab === "projects" && h("span", "count", projects.length),
+    h("span", "grow"),
+    project && !manage && h("span", "role", [permissions.includes("dispatch") && "可派工",
+      permissions.includes("review") && "可验收"].filter(Boolean).join(" · ") || "只读"),
+    project && manage && tab !== "overview" && tool("修改项目属性", "edit", () => projectForm(context()), "rename-project"),
+    tool("刷新", "refresh", refresh, "refresh")].filter(Boolean))
   const children = []
   if (project) {
     const visible = Object.entries(tabs).filter(([key]) => key !== "access" || manage)
@@ -291,17 +296,11 @@ function display() {
       el.dataset.tab = key
       return el
     })
-    const actions = permissions.includes("dispatch") || permissions.includes("review")
-    children.push(h("div", "page-heading",
-      h("div", "project-title", avatar(project), h("h1", "", project.name),
-        manage && tool("重命名项目", "edit", () => projectForm(true), "rename-project")),
-      !manage && h("span", "role", actions ? [
-        permissions.includes("dispatch") && "派工", permissions.includes("review") && "验收",
-      ].filter(Boolean).join(" · ") : "只读")),
-    h("nav", { id: "tabs", "aria-label": "项目导航" }, ...links))
+    children.push(h("nav", { id: "tabs", "aria-label": "项目导航" }, ...links))
   }
-  const content = tab === "projects" ? projectList()
+  const content = tab === "projects" ? directory(context()) : tab === "overview" ? overview(context()) : tab === "inbox" ? inbox(context())
     : ["board", "goals"].includes(tab) ? renderWork(context()) : renderSettings(context())
+  page.dataset.view = tab
   page.replaceChildren(...children, ...content)
   const lanes = page.querySelector(".lanes")
   if (scroll && lanes) lanes.scrollLeft = scroll

@@ -26,7 +26,7 @@ function receipt() {
   }
 }
 
-function createGoal({ dialog, filters }) {
+export function createGoal({ dialog, filters }) {
   dialog({
     title: "新建目标",
     fields: [field("目标名称", "title", { maxLength: 160, placeholder: "这次希望达成什么结果？" })],
@@ -36,7 +36,7 @@ function createGoal({ dialog, filters }) {
   })
 }
 
-function createTicket({ board, dialog, filters }, goalId) {
+export function createTicket({ board, dialog, filters }, goalId) {
   const command = receipt()
   dialog({
     title: "新建工单", wide: true,
@@ -89,9 +89,18 @@ function resources(data) {
     ["Skill 指引", data.skills?.map(s => s.id + " v" + s.version)],
     ["MCP 连接", data.mcp?.map(m => m.id + "（" + m.tools.join("、") + "）")],
     ["附加知识", data.knowledge?.map(k => k.title + " v" + k.revision)],
+    ["项目概述", data.overviewRevision ? ["v" + data.overviewRevision] : []],
   ]
   return lines.filter(([, items]) => items?.length)
     .map(([name, items]) => h("p", "hint", name + "　" + items.join("、")))
+}
+
+function bodyText(text) {
+  const parts = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g)
+  return parts.map((part, index) => {
+    if (index % 2 === 0) return part
+    return part.startsWith("`") ? h("code", "", part.slice(1, -1)) : h("strong", "", part.slice(2, -2))
+  })
 }
 
 function evidence(item) {
@@ -105,7 +114,7 @@ function evidence(item) {
     h("div", "row", h("h3", "grow", "第 " + item.generation + " 轮"), status(item.status)),
     h("p", "byline", source(item)), resources(item),
     item.notice && warning(item.notice),
-    item.summary && h("div", "delivery prose", item.summary),
+    item.summary && h("div", "delivery prose", bodyText(item.summary)),
     item.decision && h("div", "decision",
       h("strong", "", item.decision === "accept" ? "验收通过" : "退回返工"),
       h("span", "hint", " · " + item.reviewer + " · " + stamp(item.reviewedAt)),
@@ -158,7 +167,11 @@ function prepare(ctx, previous) {
   scheduled.onchange = target.onchange = update
   update()
   return {
-    fields: [h("h3", "", "派工设置"), target, info, notes, scheduled, date,
+    fields: [h("h3", "", "派工设置"), target, info,
+      b.overview && h("div", "note-choice",
+        choice("overview", "yes", false, "附加项目概述"),
+        h("details", "", h("summary", "", "查看"), h("p", "prose", b.overview))),
+      notes, scheduled, date,
       hint("从派工或预约时间起，1 小时内未开始的工单将退回待安排。")],
     actions: [send],
     payload: values => {
@@ -167,6 +180,7 @@ function prepare(ctx, previous) {
       const knowledgeIds = values.getAll("knowledgeIds")
       const knowledgeRevisions = Object.fromEntries(knowledgeIds.map(id => [id, find(b.knowledge, id).revision]))
       const data = { botId: bot.id, botRevision: bot.revision, knowledgeIds, knowledgeRevisions }
+      if (values.has("overview")) data.overviewRevision = b.profiles[b.projectId].revision
       if (values.has("scheduled")) {
         const at = new Date(values.get("runAt"))
         if (!(at.getTime() > Date.now())) throw new Error("请选择未来的时间。")
@@ -177,7 +191,7 @@ function prepare(ctx, previous) {
   }
 }
 
-function detail(ctx, id) {
+export function detail(ctx, id) {
   const { board: b, dialog, can } = ctx
   const ticket = find(b.tickets, id)
   if (!ticket) return
@@ -209,9 +223,9 @@ function detail(ctx, id) {
     prior.map(evidence)))
   const command = receipt()
   dialog({
-    title: ticket.title, eyebrow: number(ticket) + "　/　工单详情", drawer: true, fields, actions,
+    title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
     watch: next => [find(next.tickets, id)?.version, latest(next, ticket),
-      prepareWork && [next.bots, next.knowledge, next.devices.map(item => [item.id, item.revoked])],
+      prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.devices.map(item => [item.id, item.revoked])],
       waiting && find(next.devices, last.deviceId)?.online],
     live: (waiting || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
     onSubmit: (data, action) => {
@@ -253,6 +267,7 @@ function boardView(ctx) {
   const goal = select("筛选目标", "goal", [["", "全部目标"], ["none", "未归类"], ...b.goals.map(g => [g.id, g.title])],
     filters.goalId, false).lastChild
   const phase = select("筛选状态", "status", [["", "所有状态"],
+    ["lane:queued", "待执行（含预约）"], ["lane:running", "进行中（含待核对）"],
     ...lanes.flatMap(([, ...states]) => states.map(key => [key, phases[key]]))], filters.status, false).lastChild
   goal.setAttribute("aria-label", "筛选目标")
   phase.setAttribute("aria-label", "筛选状态")
@@ -262,8 +277,9 @@ function boardView(ctx) {
   function draw() {
     const term = input.value.toLocaleLowerCase().trim()
     Object.assign(filters, { query: input.value, goalId: goal.value, status: phase.value })
+    const lane = lanes.find(([, key]) => phase.value === "lane:" + key)
     const items = [...b.tickets].reverse().filter(t =>
-      (!goal.value || (t.goalId || "none") === goal.value) && (!phase.value || phase.value === t.status) &&
+      (!goal.value || (t.goalId || "none") === goal.value) && (!phase.value || phase.value === t.status || lane?.includes(t.status)) &&
       (!term || (number(t) + " " + t.title + " " + t.description).toLocaleLowerCase().includes(term)))
     for (const btn of layout.children) btn.setAttribute("aria-pressed", String(btn.value === (filters.mode || "board")))
     if (!items.length) {
@@ -275,7 +291,8 @@ function boardView(ctx) {
       wrap.replaceChildren(h("div", "ticket-list panel", items.map(item => ticketCard(ctx, item))))
       return
     }
-    wrap.replaceChildren(h("div", "lanes", lanes.map(([title, ...states]) => {
+    const visible = lanes.filter(group => !phase.value || group === lane || group.includes(phase.value))
+    wrap.replaceChildren(h("div", visible.length === 1 ? "lanes single" : "lanes", visible.map(([title, ...states]) => {
       const cards = items.filter(t => states.includes(t.status))
       return h("section", "lane " + states[0],
         h("div", "lane-head", h("span", "dot"), h("h3", "", title), h("span", "count", String(cards.length)),
@@ -303,8 +320,9 @@ function boardView(ctx) {
   }
   draw()
   const accepted = b.tickets.filter(t => t.status === "accepted").length
-  return [h("div", "board-head", h("h2", "", "工单"), h("span", "hint grow", accepted + " / " + b.tickets.length + " 已验收"),
-    layout, add), h("div", "filters", h("label", "search", icon("search"), input), goal, phase), wrap]
+  return [h("div", "board-head",
+    h("div", "filters", h("label", "search", icon("search"), input), goal, phase),
+    h("span", "hint", accepted + " / " + b.tickets.length + " 已验收"), layout, add), wrap]
 }
 
 export function renderWork(ctx) {
