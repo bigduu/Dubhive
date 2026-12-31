@@ -46,6 +46,7 @@ export function createColumns(store) {
       const removed = new Set(boardColumns.filter(c => !ids.has(c.id)).map(c => c.id))
       let moved = 0
       if (removed.size) {
+        const columnId = manualColumn(columns)
         for (const ticket of store.all(p, 'ticket')) {
           if (!removed.has(ticket.columnId)) continue
           // A ticket might have left planning. Clearing the obsolete bucket
@@ -55,7 +56,7 @@ export function createColumns(store) {
             ticket.updatedAt = now()
             moved++
           }
-          store.put(p, 'ticket', { ...ticket, columnId: 'backlog' })
+          store.put(p, 'ticket', { ...ticket, columnId })
         }
       }
       store.put(p, 'board-layout', { id: 'layout', columns, revision: columnRevision + 1 })
