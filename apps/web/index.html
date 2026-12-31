@@ -3,55 +3,92 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#142e2b">
+  <meta name="theme-color" content="#ffffff">
   <title>Dubhive · 枢巢</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/connect.css">
+  <link rel="stylesheet" href="/auth.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <svg class="sprites" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <defs>
-      <symbol id="logo" viewBox="0 0 36 40">
-        <path fill="currentColor" d="M18 0 35 10v9l-8-5v-1l-9-5-10 6v12l10 6 9-5v-4l-9 5-6-4v-8l6 4 9-5 8 5v10L18 40 1 30V10Z"/>
-        <path fill="#ffbe51" d="m18 11 6 3.5-6 3.5-6-3.5Z"/>
+      <linearGradient id="violet" x2="1" y2="1">
+        <stop stop-color="#9d9aff"/><stop offset=".5" stop-color="#6865ff"/><stop offset="1" stop-color="#4238cf"/>
+      </linearGradient>
+      <linearGradient id="porcelain" x2=".72" y2="1">
+        <stop stop-color="#fafbff"/><stop offset=".58" stop-color="white"/><stop offset="1" stop-color="#e7ebff"/>
+      </linearGradient>
+      <linearGradient id="edge">
+        <stop stop-color="#d0d7fc"/><stop offset=".47" stop-color="#a9b3f5"/>
+        <stop offset=".51" stop-color="#e3e7ff"/><stop offset="1" stop-color="#b2bbf2"/>
+      </linearGradient>
+      <linearGradient id="core">
+        <stop stop-color="#4741da"/><stop offset=".45" stop-color="#3630be"/>
+        <stop offset=".52" stop-color="#6463f6"/><stop offset="1" stop-color="#8389ff"/>
+      </linearGradient>
+      <radialGradient id="aura">
+        <stop stop-color="#6662ec" stop-opacity=".54"/><stop offset="1" stop-color="#6f6eea" stop-opacity="0"/>
+      </radialGradient>
+      <path id="fold" d="M1.5-19 17-10V7.4L10 3.3v-9.2l-8.5-4.9Z"/>
+      <path id="hub" d="M0-7 6.1-3.5v7L0 7l-6.1-3.5v-7Z"/>
+      <symbol id="logo" viewBox="-20 -20 40 40">
+        <use href="#fold" fill="#766fff"/><use href="#fold" transform="rotate(120)" fill="#4338ca"/>
+        <use href="#fold" transform="rotate(240)" fill="#5857ec"/><use href="#hub" fill="url(#violet)"/>
       </symbol>
-      <symbol id="cell" viewBox="0 0 100 75">
-        <path fill="#102c26" opacity=".13" d="m50 14 49 28-49 29L1 42Z"/>
-        <path fill="#89b5a2" d="M1 29 50 2l49 27v11L50 68 1 40Z"/>
-        <path fill="#bad7c8" d="m1 29 49 27v12L1 40Z"/>
-        <path fill="#e8f4ec" d="M1 29 50 1l49 28-49 28Z"/>
-        <path fill="none" stroke="white" stroke-width="1.5" d="m2 29 48 28 48-28"/>
-      </symbol>
-      <symbol id="honey" viewBox="0 0 100 75">
-        <path fill="#bd692a" d="M1 29 50 2l49 27v11L50 68 1 40Z"/>
-        <path fill="#e49937" d="m1 29 49 27v12L1 40Z"/>
-        <path fill="#ffc25d" d="M1 29 50 1l49 28-49 28Z"/>
-        <path fill="#ffeab8" d="m50 8 26 15-5 3-21-12-21 12-5-3Z"/>
-        <path fill="#ffeab8" d="m50 50 26-15-5-3-21 12-21-12-5 3Z"/>
-        <path fill="#ffdc93" d="M38 29 50 22l12 7-12 7Z"/>
-      </symbol>
-      <symbol id="hive" viewBox="0 0 480 300">
-        <g fill="none" stroke="currentColor" stroke-width="1.25" opacity=".34">
-          <path d="M6 125 230 257 449 129M23 174l158 91 250-144M41 127 250 7l205 119M63 206 382 22M114 237 430 54M33 87l323 188M80 51l332 191M118 19l350 202"/>
-          <path stroke-dasharray="5 7" d="m104 44 200 116 156-90M138 273l270-155"/>
-          <ellipse cx="240" cy="153" rx="215" ry="125" stroke-dasharray="2 6"/>
+      <path id="face" d="m-120-9 102-56q18-10 36 0L120-9q16 9 0 18L18 65q-18 10-36 0L-120 9q-16-9 0-18Z"/>
+      <g id="base">
+        <path fill="url(#edge)" d="M-128 0v15q0 5 8 9l102 56q18 10 36 0l102-56q8-4 8-9V0Z"/>
+        <use href="#face" fill="url(#porcelain)" stroke="#fff" stroke-width="2"/>
+        <use href="#face" transform="scale(.94)" fill="none" stroke="#c9d2ff"/>
+      </g>
+      <g id="unit">
+        <ellipse cy="17" rx="165" ry="100" fill="url(#aura)"/>
+        <use href="#base" transform="translate(0 10)"/>
+        <use href="#base"/>
+      </g>
+      <g id="satellite">
+        <use href="#unit" transform="scale(.41)"/>
+        <path d="M-44 14l12 6.5" stroke="#6562ec" stroke-linecap="round" stroke-width="2"/>
+      </g>
+      <symbol id="hive" viewBox="0 0 640 400">
+        <g fill="none" stroke="#9ea9e8" stroke-width="1.1">
+          <g opacity=".42" stroke-dasharray="2 5">
+            <ellipse cx="320" cy="214" rx="270" ry="143"/>
+            <path d="m4 206 330-182 301 168M24 210l289 160 307-169M51 58l520 287M91 335 578 66M155 26l465 257M48 304l447-246"/>
+          </g>
+          <path d="M12 150h65l92 51h93m-152-72h43l81 45m-215 88h83l57 32h121m298 56-144-80h-66m268-127h-87l-98 54h-83m106 29 85 47h54"/>
+          <path class="pulse" d="m118 146 128 71m-88 89 121-67m135-40 107-58M391 243l120 66" stroke="#8581fa" stroke-width="2"/>
         </g>
-        <g fill="#d8953e" stroke="#ffde92" stroke-width="2">
-          <circle cx="74" cy="70" r="4"/><circle cx="392" cy="224" r="4"/><circle cx="418" cy="83" r="4"/>
+        <g fill="#7775f7" stroke="#fff" stroke-width="2">
+          <circle cx="77" cy="150" r="4"/><circle cx="102" cy="262" r="4"/><circle cx="549" cy="143" r="4"/>
+          <circle cx="569" cy="273" r="4"/><circle cx="578" cy="350" r="4"/><circle cx="378" cy="79" r="4"/>
         </g>
-        <use href="#cell" x="190" y="45" width="100" height="75"/>
-        <use href="#cell" x="135" y="77" width="100" height="75"/>
-        <use href="#cell" x="245" y="77" width="100" height="75"/>
-        <use href="#cell" x="80" y="109" width="100" height="75"/>
-        <use href="#cell" x="190" y="109" width="100" height="75"/>
-        <use href="#cell" x="300" y="109" width="100" height="75"/>
-        <use href="#cell" x="135" y="141" width="100" height="75"/>
-        <use href="#cell" x="245" y="141" width="100" height="75"/>
-        <use href="#cell" x="190" y="173" width="100" height="75"/>
-        <g fill="none" stroke="#e6a23d" stroke-dasharray="3 4">
-          <path d="M191 73v63M289 73v63M240 107v59"/>
+        <use href="#satellite" x="118" y="138"/><use href="#satellite" x="518" y="130"/>
+        <use href="#satellite" x="156" y="296"/><use href="#satellite" x="510" y="291"/>
+        <g fill="none" stroke="#6360dd" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+          <path d="m110 130-13 7 10 6m22-12 10 6-13 7m-4-16-9 18M500 130l11 6 23-12"/>
+          <path d="m137 294 19-10 19 10-19 10Zm0 6 19 10 19-10M489 291l21-11 21 11-21 11ZM510 280v22"/>
         </g>
-        <use href="#honey" x="190" y="46" width="100" height="75"/>
+        <g transform="translate(320 222)">
+          <ellipse cy="60" rx="197" ry="92" fill="url(#aura)"/>
+          <use href="#unit" transform="translate(0 14)"/>
+          <use href="#face" transform="translate(0 3)" fill="url(#violet)"/>
+          <use href="#base" y="-7"/>
+          <path d="m-107 29 36 20m142 0 36-20" stroke="#fff" stroke-width="3" stroke-dasharray="3 4"/>
+          <ellipse cy="-7" rx="105" ry="64" fill="url(#aura)"/>
+          <use href="#face" transform="translate(0 -9) scale(.81)" stroke="#8585f9" fill="none" stroke-dasharray="5 5"/>
+          <g transform="translate(0 -92) scale(.66)">
+            <path fill="url(#core)" d="M-128 0v90q0 5 8 9l102 56q18 10 36 0l102-56q8-4 8-9V0Z"/>
+            <use href="#face" fill="url(#violet)" stroke="#b4beff" stroke-width="2"/>
+            <use href="#face" fill="none" transform="scale(.93)" stroke="#d9deff" opacity=".65"/>
+            <g transform="scale(2.55 1.48)" fill="#fff">
+              <use href="#fold"/><use href="#fold" transform="rotate(120)"/><use href="#fold" transform="rotate(240)"/><use href="#hub"/>
+            </g>
+            <path d="m-110 79 70 38m80 0 70-38" stroke="#bccaff" stroke-width="5" stroke-dasharray="3 6"/>
+            <path d="m-110 44 18 10" stroke="#faffff" stroke-width="4" stroke-linecap="round"/>
+          </g>
+        </g>
       </symbol>
     </defs>
   </svg>
