@@ -252,3 +252,29 @@ test('a not_started report returns a ticket to planning when backlog is hidden',
   expect(board.ticketOrder.backlog?.ids ?? []).toEqual([])
   expect(board.ticketOrder.queued?.ids ?? []).toEqual([])
 })
+
+test('revoking a device returns its queued ticket to the first visible manual column in the updated layout', async () => {
+  await using server = workspace()
+  const { post, read, defaults } = await fixture(server)
+  const created = await post('tickets', ticket('核对版本', 'backlog'))
+  const { code } = await post('pair', {})
+  const { deviceId } = await connection(server).client('register', {
+    code, name: '测试设备', workspace: '发布', harness: 'ACP',
+  })
+  const bot = await post('bots', { name: '助手', instructions: '核对版本', deviceId })
+  await post('tickets/' + created.id + '/dispatch', {
+    operationId: 'dispatch', version: created.version, botId: bot.id, botRevision: bot.revision,
+  })
+  const queued = await read()
+  expect(queued.tickets[0]).toMatchObject({ id: created.id, status: 'queued' })
+  expect(queued.ticketOrder.queued.ids).toEqual([created.id])
+  const lane = column('待分拣')
+  const columns = [lane, ...defaults.map(c => ({ ...c, hidden: c.id === 'backlog' }))]
+  await post('columns', { operationId: 'layout', revision: 0, columns })
+  await post('devices/' + deviceId + '/revoke', {})
+  const board = await read()
+  expect(board.tickets[0]).toMatchObject({ id: created.id, status: 'backlog', columnId: lane.id })
+  expect(board.ticketOrder[lane.id].ids).toEqual([created.id])
+  expect(board.ticketOrder.backlog?.ids ?? []).toEqual([])
+  expect(board.ticketOrder.queued?.ids ?? []).toEqual([])
+})
