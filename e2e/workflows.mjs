@@ -83,6 +83,7 @@ test("configure a default workflow from a template, inspect three deliveries and
   await sheet.locator("[name=note]").waitFor()
   assert.equal(await run.locator(".run-stage.done").count(), agents.length)
   await run.locator(".run-stage:last-child[aria-current=step]").waitFor()
+  assert.equal(await run.locator(".execution-location").count(), 0) // Legacy devices carry no machine labels.
   for (const [i, summary] of results.slice(0, 2).entries()) {
     const step = run.locator('[data-step-index="' + i + '"]')
     await step.locator(".run-info > summary").click()

@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
 
-test("bind Git steps, preserve rework targets and publish a portable template on mobile", { timeout: 120000 }, async t => {
+test("bind Git steps, publish a portable template and inspect cross-machine delivery on mobile", { timeout: 120000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-git-ui-"))
   const server = spawn("bun", ["apps/server/index.js"], {
     env: { ...process.env, DUBHIVE_HOME: home, DUBHIVE_PORT: "0" }, stdio: ["ignore", "pipe", "inherit"],
@@ -26,8 +26,9 @@ test("bind Git steps, preserve rework targets and publish a portable template on
   page.setDefaultTimeout(15000)
   const errors = []
   page.on("pageerror", error => errors.push(error.message))
-  async function post(path, data) {
-    const res = await page.request.post(url + "/api/" + path, { data })
+  async function post(path, data, token) {
+    const headers = token ? { authorization: "Bearer " + token } : {}
+    const res = await page.request.post(url + "/api/" + path, { data, headers })
     assert.equal(res.status(), 200, await res.text())
     return res.json()
   }
@@ -36,15 +37,19 @@ test("bind Git steps, preserve rework targets and publish a portable template on
   const project = await post("projects", { name: "内部研发" })
   const base = "projects/" + project.id + "/"
   const agents = []
+  const clients = new Map()
   const repository = "private-repo"
   const check = "本机专用回归检查"
   for (const name of ["工程师", "审查员", "测试员"]) {
     const { code } = await post(base + "pair", {})
-    const { deviceId } = await post("client/register", {
+    const { deviceId, token } = await post("client/register", {
       code, name, workspace: "工作目录", harness: "ACP",
-      git: { repository, base: "a".repeat(40), check: name === "测试员" ? check : null },
+      machine: name === "工程师" ? "Dev-Mac" : "Build-Node",
+      git: { repository, base: "a".repeat(40), check: name === "测试员" ? check : null,
+        transport: name === "审查员" ? "ssh" : undefined },
     })
     agents.push(await post(base + "bots", { name, instructions: "项目专用职责", deviceId }))
+    clients.set(deviceId, (action, data = {}) => post("client/" + action, data, token))
   }
 
   await page.goto(url + "/?project=" + project.id + "&view=workflows")
@@ -78,6 +83,14 @@ test("bind Git steps, preserve rework targets and publish a portable template on
   await step(2).locator("[name=mode]").selectOption("read")
   assert.equal(await failure(4).evaluate(el => el.checkValidity()), false)
   await step(2).locator("[name=mode]").selectOption("write")
+  // A new device or transport on the same machine is not a machine switch.
+  async function checkRoute(container) {
+    assert.deepEqual(await container.locator(".execution-location:visible").evaluateAll(nodes =>
+      nodes.map(n => [n.dataset.machine, n.dataset.gitTransport, !!n.querySelector(".machine-switch")])), [
+      ["Dev-Mac", "local", false], ["Dev-Mac", "local", false], ["Build-Node", "ssh", true], ["Build-Node", "local", false],
+    ])
+  }
+  await checkRoute(modal)
   await fits()
   await modal.locator("#save-workflow").click()
   const saved = modal.locator("[data-workflow]").filter({ hasText: "双重开发" })
@@ -107,8 +120,43 @@ test("bind Git steps, preserve rework targets and publish a portable template on
   const copy = other.workflowTemplates.find(t => t.name === "通用 Git 交付")
   assert.equal(copy.maxReworks, 3)
   assert.deepEqual(copy.steps, flow.steps.map(({ name, instructions, mode, onFailure }) => ({ name, instructions, mode, onFailure })))
-  for (const value of [project.id, repository, check, ...agents.map(a => a.deviceId)]) {
+  for (const value of [project.id, repository, check, "Dev-Mac", "Build-Node", ...agents.map(a => a.deviceId)]) {
     assert.ok(!JSON.stringify(copy).includes(value))
   }
+
+  const projectUrl = url + "/?project=" + project.id
+  await page.goto(projectUrl + "&view=devices")
+  await page.locator('.device [data-machine="Build-Node"][data-git-transport=ssh]').filter({ hasText: "SSH" }).waitFor()
+  const ticket = await post(base + "tickets", { operationId: crypto.randomUUID(), title: "修复导出", acceptance: "回归通过" })
+  await page.goto(projectUrl + "&ticket=" + ticket.id)
+  const sheet = page.locator("#ticket-detail")
+  await sheet.locator(".dispatch-plan").waitFor()
+  await checkRoute(sheet.locator(".dispatch-plan"))
+  await sheet.locator("#dispatch").click()
+  const run = sheet.locator(".run-overview[data-run]")
+  await run.waitFor()
+  await checkRoute(run)
+  for (const [i, step] of flow.steps.entries()) {
+    const client = clients.get(agents.find(a => a.id === step.botId).deviceId)
+    const { job } = await client("poll")
+    const claim = { id: job.id, generation: job.generation, claimId: crypto.randomUUID() }
+    await client("start", claim)
+    const session = { ...claim, sessionId: crypto.randomUUID() }
+    await client("report", { ...session, status: "running" })
+    const git = step.mode === "write"
+      ? { head: (i ? "c" : "b").repeat(40), ref: "refs/heads/dubhive/" + job.git.runId + "/" + job.id }
+      : { head: job.git.input, ref: null }
+    if (step.mode === "test") git.check = { name: check, exitCode: 0, durationMs: 42, output: "回归通过" }
+    await client("report", { ...session, status: "completed", summary: step.name + "完成", git })
+  }
+  await run.locator(".run-stage:last-child[aria-current=step]").waitFor()
+  await checkRoute(run)
+  const dev = run.locator("[data-step-index='1']")
+  await dev.locator(".run-info > summary").click()
+  await dev.locator(".git-commit > summary").click()
+  for (const sha of ["b", "c"]) await dev.locator(".git-commit > code").filter({ hasText: sha.repeat(40) }).waitFor()
+  await sheet.locator(".git-check > summary").filter({ hasText: check }).click()
+  await sheet.locator(".git-check pre").filter({ hasText: "回归通过" }).waitFor()
+  assert.ok(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth))
   assert.deepEqual(errors, [])
 })

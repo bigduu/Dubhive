@@ -1,4 +1,4 @@
-import { avatar, badge, block, button, choice, empty, field, filterBox, h, hint, icon,
+import { avatar, badge, block, button, choice, empty, executionLocation, field, filterBox, gitTransportName, h, hint, icon,
   listRow, select, stamp, submit, tool, warning } from "./ui.js"
 
 const roles = {
@@ -10,8 +10,8 @@ const roles = {
 const group = (...rows) => h("div", "panel row-group", ...rows)
 const choices = (label, items) => h("fieldset", "choices", h("legend", "", label), items)
 const ref = item => item ? { id: item.id, revision: item.revision } : {}
-const gitLabel = device => device.git && "Git · " + device.git.repository + "@" + device.git.base.slice(0, 8)
-const destination = device => [device.name, device.workspace, device.harness, gitLabel(device)].filter(Boolean).join(" / ")
+const gitLabel = device => device.git && device.git.repository + "@" + device.git.base.slice(0, 8)
+const destination = d => [d.name, d.machine, d.workspace, d.harness, d.git && gitTransportName(d), gitLabel(d)].filter(Boolean).join(" / ")
 
 function teams({ board, dialog }) {
   const addUser = () => dialog({
@@ -162,8 +162,9 @@ function guide(ctx, pairingId, pending, botId) {
   const register = waiting ? step(1, "登记设备和工作区", false,
     hint("在下载目录打开终端，把 --workspace 后的示例改成已授权目录的绝对路径。"),
     command("chmod +x ./dubhive\n" + pending.command.replace(/^(?:\.\/)?dubhive /, "./dubhive ").replace("--code ", "--code=")),
-    h("details", "", h("summary", "", "可选配置 · Skill 与 MCP"),
-      hint("在 setup 命令末尾追加 --config /absolute/path/config.json，指定本机已批准的 Skill 和受限 MCP 连接。")),
+    h("details", "", h("summary", "", "可选配置 · Git、Skill 与 MCP"),
+      hint("在 setup 命令末尾追加 --config /absolute/path/config.json，指定 Git 仓库、Skill 和受限 MCP 连接。"),
+      hint("用 machine 标记机器，用 git.transport 选择 local 或 ssh。机器标签对项目成员可见，请勿填写地址或路径。")),
     h("div", "pair-code", "配对码", h("code", "", pending.code), clock))
     : step(1, "设备已注册", true, h("p", "connect-name", destination(device)))
   const start = step(2, active ? "设备已在线" : "启动执行端", active,
@@ -226,10 +227,10 @@ function devices(ctx) {
     onSubmit: () => ({ path: "devices/" + encodeURIComponent(item.id) + "/revoke", data: {}, success: "已撤销设备授权" }),
   })
   return [
-    block("执行设备", "设备通过独立的 Dubhive CLI 接收任务，工作区和凭据保留在本机。",
+    block("执行设备", "各设备通过 CLI 接单，自行配置工作区、仓库和凭据。Git 可混用本机和 SSH 传输。",
       can("manage") && button("注册设备", "plus", () => registerDevice(ctx), "primary", "pair-device")),
     board.devices.length ? group(board.devices.map(item => h("article", "device",
-      listRow("device", item.name, [item.harness, item.workspace, gitLabel(item)].filter(Boolean).join(" · "),
+      listRow("device", item.name, [[item.harness, item.workspace, gitLabel(item)].filter(Boolean).join(" · "), executionLocation(item)],
         item.revoked ? badge("已撤销") : item.online ? badge("在线", "green") : badge("离线", "amber"),
         can("manage") && !item.revoked && button("撤销", null, () => revoke(item), "quiet")),
       h("details", "", h("summary", "", "能力与连接信息"),
@@ -242,7 +243,7 @@ function devices(ctx) {
       : empty("device", "还没有执行设备", can("manage") ? "通过 CLI 登记本机工作区和 ACP 执行端，再为智能体绑定这台设备。"
         : "请联系项目管理员登记执行设备。"),
     can("manage") && h("div", "install", h("div", "grow", h("h3", "", "Dubhive CLI"),
-      hint("通过 --config 提供本机已批准的 Skill 版本和受限 MCP 连接。")), download(board)),
+      hint("通过 --config 配置机器标签、Git 仓库、本机已批准的 Skill 和受限 MCP 连接。")), download(board)),
   ]
 }
 
@@ -282,7 +283,7 @@ function agentForm({ board, can, dialog }, { bot, deviceId, after }) {
       !!prior?.mcp.some(entry => entry.id === m.id), m.name, m.tools.join("、"))) : []
     resources.replaceChildren(
       h("div", "agent-endpoint", icon("device"), h("div", "grow", h("strong", "", "ACP · " + device.harness),
-        hint("工作区 · " + device.workspace), device.git && hint(gitLabel(device))), connectionState(device)),
+        executionLocation(device), hint("工作区 · " + device.workspace), device.git && hint(gitLabel(device))), connectionState(device)),
       !device.online && hint("可提交派工，设备上线后开始接单。超过最晚开始时间的任务将退回待办。"),
       skills.length ? choices("Skill · 按所选版本附加本机指引", skills) : hint("Skill · 此设备未登记本机指引。"),
       servers.length ? choices("MCP · 每个连接会开放列出的全部工具", servers)
@@ -338,7 +339,7 @@ function agentCard(ctx, bot) {
       connectionState(device), manage && tool("编辑智能体", "edit", edit)),
     h("p", "prose", bot.instructions),
     bound ? h("dl", "agent-facts",
-      h("dt", "", "设备"), h("dd", "", device.name + " · " + device.workspace),
+      h("dt", "", "设备"), h("dd", "", device.name + " · " + device.workspace, executionLocation(device)),
       h("dt", "", "ACP"), h("dd", "", device.harness),
       h("dt", "", "Skill"), h("dd", "", skills.join("、") || "未选择"),
       h("dt", "", "MCP"), h("dd", "", device.supportsMcp ? connections.join("、") || "未选择" : "未启用"))

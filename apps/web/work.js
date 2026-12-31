@@ -1,4 +1,4 @@
-import { badge, block, button, choice, empty, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
+import { badge, block, button, choice, empty, executionLocation, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
 import { gitRecord, requiresRework, planPreview, runTimeline, stepLabel, workflowPicker } from "./runs.js"
 import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"
@@ -164,7 +164,7 @@ function evidence(item) {
     item.runAt && hint("预约时间　" + stamp(item.runAt)))
   return h("article", "evidence",
     h("div", "row", h("h3", "grow", item.workflow ? stepLabel(item.workflow) + " · 交付记录" : "第 " + item.generation + " 轮"), status(item.status)),
-    h("p", "byline", source(item)), resources(item),
+    h("p", "byline", source(item), executionLocation(item)), resources(item),
     item.notice && warning(item.notice), gitRecord(item), execution(item),
     item.summary && h("div", "delivery prose", delivery(item.summary)),
     item.decision && h("div", "decision",
@@ -198,7 +198,7 @@ function prepare(ctx, previous, ticket, move) {
   }
   const target = select("执行智能体", "botId", [["", "选择智能体和执行位置"], ...bots.filter(bot => !find(devices, bot.deviceId).git).map(bot => {
     const device = find(devices, bot.deviceId)
-    return [bot.id, bot.name + " v" + bot.revision + " · " + device.name + " · " + device.harness]
+    return [bot.id, [bot.name + " v" + bot.revision, device.machine, device.name, device.harness].filter(Boolean).join(" · ")]
   })])
   const notes = b.knowledge.length ? h("fieldset", "choices",
     h("legend", "", "附加知识（可选，最多 8 条、合计 24 KB）"),
@@ -235,7 +235,7 @@ function prepare(ctx, previous, ticket, move) {
     info.append(h("div", "preview",
       h("div", "row", h("strong", "grow", device.name + " / " + device.workspace + " / " + device.harness),
         device.online ? badge("在线", "green") : badge("离线排队", "amber")),
-      ...resources(bot),
+      executionLocation(device), ...resources(bot),
       h("details", "", h("summary", "", "查看智能体指引"), h("p", "prose", bot.instructions)),
       previous && hint("将附带第 " + previous.generation + " 轮退回意见，不含该轮交付正文。"),
       hint("工单、指引和勾选的资料将发送至该设备。真实执行可能修改文件、调用模型并产生费用。")))

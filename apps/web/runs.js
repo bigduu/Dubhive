@@ -1,4 +1,4 @@
-import { badge, button, h, hint, icon, select, stamp, warning } from "./ui.js"
+import { badge, button, executionLocation, h, hint, icon, select, stamp, warning } from "./ui.js"
 import { workflowLibrary } from "./workflows.js"
 
 const bound = (board, step) => {
@@ -26,8 +26,10 @@ function marker(index, complete) {
 }
 
 export function planPreview(board, flow, resources) {
+  const bindings = flow.steps.map(step => bound(board, step))
   const steps = flow.steps.map((step, index) => {
-    const binding = bound(board, step)
+    const binding = bindings[index]
+    const git = binding?.device.git
     return h("li", "run-stage", marker(index), h("div", "grow",
       !binding ? warning(step.name + " · 智能体版本或设备已变化，请项目管理员在工作流库重新确认绑定。") :
         h("details", "run-info",
@@ -37,32 +39,42 @@ export function planPreview(board, flow, resources) {
           step.instructions && h("p", "prose", step.instructions),
           h("p", "hint", binding.bot.name + " v" + binding.bot.revision + " · " + binding.bot.instructions),
           resources(binding.bot)),
+      executionLocation(binding?.device, bindings[index - 1]?.device.machine),
       binding && hint([binding.device.name, binding.device.workspace, binding.device.harness].join(" / ")),
-      binding?.device.git && hint([binding.device.git.repository + "@" + binding.device.git.base.slice(0, 8),
-        step.mode === "test" ? binding.device.git.check : step.mode === "write" ? "开发写入" : "只读审查"].join(" · ")),
+      git && hint([git.repository, index ? "接收上一步提交" : "输入 " + git.base.slice(0, 10),
+        step.mode === "test" ? "测试 " + git.check : step.mode === "write" ? "开发写入" : "只读审查"].join(" · ")),
       step.onFailure != null && h("small", "return-path", icon("back"), "未通过时退回 " + flow.steps[step.onFailure].name)))
   })
   return h("section", "run-overview dispatch-plan",
     h("div", "row", icon("workflow"), h("strong", "grow", flow.name), h("small", "hint", "v" + flow.revision)),
     h("ol", "run-stages", steps, h("li", "run-stage", marker(steps.length), h("strong", "", "人工验收"))),
     flow.steps.some(step => step.onFailure != null) && hint("本次最多自动返工 " + (flow.maxReworks ?? 2) + " 次，超出转人工核对。"),
-    hint("确认后依次自动派工。每步接收所选资料和本轮全部上游交付，可能修改文件、调用模型并产生费用。"))
+    hint((flow.steps[0].mode === "write" ? "各设备使用各自配置的仓库与凭据，可混用本机和 SSH 传输。" : "") +
+      "确认后依次自动派工。每步接收所选资料和本轮全部上游交付，可能修改文件、调用模型并产生费用。"))
 }
 
 export function stepLabel(flow) {
   return (flow.index + 1) + "/" + flow.steps.length + " · " + flow.steps[flow.index].name
 }
 
+function commits(git) {
+  const sha = value => h("code", { className: "run-sha", title: value }, value.slice(0, 10))
+  const wrote = git.mode === "write" && git.head
+  return h("span", "run-commits",
+    h("span", "", "输入 ", sha(git.input)),
+    wrote && h("span", "", icon("arrow"), "交付 ", sha(git.head)))
+}
+
 export function gitRecord({ git }) {
   if (!git) return null
   const check = git.check
+  const record = (label, value) => h("code", "", h("span", "", label), h("span", "", value))
   return h("div", "git-record",
     h("details", "git-commit",
-      h("summary", "", h("span", "truncate", git.repository), h("code", "", (git.head ?? git.input).slice(0, 10)),
-        h("span", "hint", !git.head ? "输入" : git.mode === "write" ? "交付" : "已核对")),
-      h("code", "", "输入　" + git.input),
-      git.ref && h("code", "", "提交　" + git.head),
-      git.ref && h("code", "", git.ref)),
+      h("summary", "", h("span", "truncate", git.repository), commits(git)),
+      record("输入", git.input),
+      git.ref && record("交付", git.head),
+      git.ref && record("引用", git.ref)),
     check && h("details", { className: "git-check", open: check.exitCode !== 0 },
       h("summary", "", badge(check.exitCode === 0 ? "测试通过" : "测试失败", check.exitCode === 0 ? "green" : "failed"),
         h("code", "", check.name), h("small", "hint", "退出码 " + check.exitCode + " · " + check.durationMs + " ms")),
@@ -81,18 +93,20 @@ export function runTimeline(last, earlier, evidence, phases) {
   // Include each actual handoff in order, then only the remaining planned steps.
   const visits = [...earlier.toReversed(), last].map(item => ({ item, index: item.workflow.index }))
   for (let i = flow.index + 1; i < flow.steps.length; i++) visits.push({ index: i })
-  const stages = visits.map(({ item, index }) => {
+  const route = visits.map(({ item, index }) => item ?? flow.steps[index])
+  const stages = visits.map(({ item, index }, visit) => {
     const step = flow.steps[index]
     const failed = item?.outcome === "fail"
     const done = !failed && (item?.status === "handed_off" || (item === last && finished))
     const state = item?.status === "returned" ? "打回 " + flow.steps[item.returnTo].name : failed ? "未通过" :
       done ? stamp(item.completedAt) : item ? phases[item.status] : stopped ? "未执行" : "等待上一步"
-    const head = item?.git?.head
     const proof = item?.git?.check
-    const line = h("div", "run-line", h("strong", "", step.name),
-      h("span", "grow truncate", step.botName),
-      head && h("code", { className: "run-sha", title: head }, head.slice(0, 8)),
-      h("small", "hint", proof && (proof.exitCode === 0 ? "测试通过 · " : "测试失败 · "), state))
+    const line = h("div", "grow",
+      h("div", "run-line", h("strong", "", step.name),
+        h("span", "grow truncate", step.botName), h("small", "hint", state)),
+      executionLocation(route[visit], route[visit - 1]?.machine),
+      item?.git && commits(item.git),
+      proof && hint(proof.name + " · " + (proof.exitCode === 0 ? "测试通过" : "测试失败 · 退出码 " + proof.exitCode)))
     const style = failed ? " returned" : done ? " done" : ""
     return h("li", { className: "run-stage" + style, "data-step-index": index,
       "aria-current": item === last && !finished ? "step" : null },

@@ -70,8 +70,17 @@
 
 .run-stage.returned .run-marker { color: var(--red); border-color: currentColor; }
 .run-stage.returned .run-line .hint { color: var(--red); }
+.execution-location, .run-commits {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 8px; margin-top: 4px;
+  font-size: 12px; line-height: 1.5; font-weight: 440; color: var(--muted); overflow-wrap: anywhere;
+}
+.execution-location > span, .run-commits > span { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.execution-location .icon, .run-commits .icon { width: 13px; height: 13px; flex: none; }
+.machine-name, .run-commits .run-sha { color: var(--copy); }
+.machine-switch { color: var(--accent); font-weight: 550; }
+.git-transport { border: 1px solid var(--line); border-radius: 4px; font-size: 11px; padding: 0 5px; }
+.git-commit .run-commits { margin-top: 0; }
 .run-sha, .git-record code { font: 12px/1.45 ui-monospace, SFMono-Regular, monospace; }
-.run-sha { color: var(--muted); }
 .return-path { display: flex; align-items: center; gap: 5px; margin-top: 3px; color: var(--accent); }
 .return-path svg { width: 13px; height: 13px; }
 .git-record { margin-top: 10px; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
@@ -82,5 +91,7 @@
 .git-record summary::after { content: "＋"; margin-left: auto; color: var(--muted); }
 .git-record details[open] summary::after { content: "−"; }
 .git-record code { overflow-wrap: anywhere; }
-.git-commit > code { display: block; margin-top: 7px; color: var(--muted); user-select: all; }
+.git-commit > code { display: flex; gap: 10px; margin-top: 7px; color: var(--muted); }
+.git-commit > code > :first-child { flex: none; user-select: none; }
+.git-commit > code > :last-child { min-width: 0; user-select: all; word-break: break-all; }
 .git-check .delivery-code { max-height: 320px; overflow: auto; margin-top: 10px; }

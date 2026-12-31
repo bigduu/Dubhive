@@ -29,7 +29,7 @@
 .wf-preview ol { margin: 9px 0 12px 22px; padding: 0 0 0 19px; color: var(--muted); }
 .wf-preview li + li { margin-top: 8px; }
 .wf-preview li strong { color: var(--copy); margin-right: 8px; }
-.wf-preview li span, .wf-preview .prose { font-size: 12px; color: var(--muted); line-height: 1.6; }
+.wf-preview li > span, .wf-preview .prose { font-size: 12px; color: var(--muted); line-height: 1.6; }
 .wf-preview .prose { margin-top: 4px; }
 .wf-tools, .wf-state, .wf-end span { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 12px; }
 .wf-tools { margin: 6px 0 0 21px; justify-content: end; }
@@ -90,6 +90,7 @@
 .wf-steps .wf-conditions { grid-template-columns: minmax(0, .84fr) minmax(0, 1.16fr); }
 .wf-conditions .field[hidden] + .field { grid-column: 1 / -1; }
 .wf-steps .wf-device { overflow-wrap: anywhere; margin-top: -4px; }
+.wf-steps .wf-device .execution-location { margin-bottom: 3px; }
 .wf-steps :is(.field, .wf-conditions) { min-width: 0; }
 .wf-editor :is(input,textarea,select) { scroll-margin-block: 100px; }
 .wf-steps .field select:user-invalid { border-color: var(--amber); }

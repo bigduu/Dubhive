@@ -1,4 +1,4 @@
-import { badge, button, field, h, hint, icon, select, submit, tool } from "./ui.js"
+import { badge, button, executionLocation, field, gitTransportName, h, hint, icon, select, submit, tool } from "./ui.js"
 import { dismiss } from "./popup.js"
 
 const projectName = b => b.projects.find(p => p.id === b.projectId)?.name
@@ -9,7 +9,7 @@ const bindings = b => {
     ...bot, device: devices.get(bot.deviceId),
   }]))
 }
-const versions = b => [...bindings(b).values()].map(bot => [bot.id, bot.revision, bot.deviceId, bot.device.git])
+const versions = b => [...bindings(b).values()].map(bot => [bot.id, bot.revision, bot.deviceId, bot.device.machine, bot.device.git])
 const invalid = (bots, step) => bots.get(step.botId)?.revision !== step.botRevision
 const modes = { text: "文本", write: "Git 写入", read: "只读审查", test: "自动测试" }
 const isGit = flow => flow?.steps[0]?.mode === "write"
@@ -41,14 +41,15 @@ function writer() {
 }
 
 function preview(flow, bots) {
-  const first = bots?.get(flow.steps[0].botId)?.device.git
+  const devices = flow.steps.map(step => bots && !invalid(bots, step) ? bots.get(step.botId)?.device : null)
+  const first = devices[0]?.git
   return h("details", "wf-preview",
     h("summary", "", icon("right"), h("span", "grow", h("strong", "", flow.name),
       h("span", "wf-rule", rule(flow)),
       h("span", { className: "wf-route", "aria-hidden": "true" },
         ...flow.steps.map(step => h("span", "", step.name, icon("right"))), "人工验收")),
     h("small", "", flow.steps.length + " 步")),
-    h("ol", "", flow.steps.map(step => {
+    h("ol", "", flow.steps.map((step, index) => {
       const bot = bots?.get(step.botId)
       const warning = capability(step.mode, bot, first)
       const who = bot ? bot.name + " v" + step.botRevision : "原智能体不可用"
@@ -56,6 +57,7 @@ function preview(flow, bots) {
       return h("li", "", h("strong", "", step.name),
         h("span", "", modes[step.mode ?? "text"], bots && " · " + who,
           bot && invalid(bots, step) && " · 已更新至 v" + bot.revision),
+        executionLocation(devices[index], devices[index - 1]?.machine),
         h("div", "wf-failure", icon("back"), target ? "失败回到第 " + (step.onFailure + 1) + " 步 · " + target.name : "失败交人工"),
         warning && h("p", "wf-alert", warning),
         step.instructions && h("p", "prose", step.instructions))
@@ -148,9 +150,9 @@ function editor(ctx, existing, source, shared) {
   let latest = b
   const write = writer()
   const bots = bindings(b)
-  const options = [...bots.values()].map(bot => [bot.id,
-    bot.name + " v" + bot.revision + " · " + bot.device.name + (bot.device.online ? "" : "（离线）") +
-      (bot.device.git?.check ? " · Git + 测试" : bot.device.git ? " · Git" : "")])
+  const options = [...bots.values()].map(({ id, name, revision, device }) => [id,
+    [name + " v" + revision, device.machine, device.name + (device.online ? "" : "（离线）"),
+      device.git && gitTransportName(device), device.git?.check && "测试"].filter(Boolean).join(" · ")])
   const original = existing ?? source
   const name = field(shared ? "模板名称" : "工作流名称", "name", {
     value: original?.name, maxLength: 40, placeholder: "例如：需求评估与交付",
@@ -208,11 +210,13 @@ function editor(ctx, existing, source, shared) {
     mode.setCustomValidity(first ? problem.textContent : "")
     agent?.setCustomValidity(warning)
     if (device) {
-      device.hidden = !bot
+      const previous = bots.get(rules.get(row.previousElementSibling)?.agent?.value)
+      const location = executionLocation(bot?.device, previous?.device.machine)
+      device.hidden = !location
       device.title = repo ? repo.repository + " · " + repo.base : ""
-      device.textContent = repo
-        ? "Git · " + repo.repository + " @ " + repo.base.slice(0, 10) + " · " + (repo.check ? "测试 " + repo.check : "未登记测试")
-        : "未登记 Git 仓库"
+      device.replaceChildren()
+      if (location) device.append(location)
+      if (repo) device.append(repo.repository + " @ " + repo.base.slice(0, 10) + " · " + (repo.check ? "测试 " + repo.check : "未登记测试"))
     }
   }
 
@@ -223,7 +227,7 @@ function editor(ctx, existing, source, shared) {
     count.textContent = length + " / 8"
     add.disabled = length >= 8
     help.textContent = git()
-      ? "各步使用相同仓库和基线。首步必须写入，失败时只能回到更早的写入步骤或交人工。"
+      ? "各步使用相同仓库和基线，可混用本机与 SSH 传输。首步必须写入，失败时只能回到更早的写入步骤或交人工。"
       : "使用未登记 Git 的设备交接文字结果。失败时可回到更早的步骤或交人工。"
     rows.forEach((row, i) => {
       row.dataset.workflowStep = i + 1

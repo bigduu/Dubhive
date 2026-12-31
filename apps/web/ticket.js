@@ -1,4 +1,4 @@
-import { button, h, hint, icon, stamp, tool } from "./ui.js"
+import { button, executionLocation, h, hint, icon, stamp, tool } from "./ui.js"
 import { ticketState, ticketActions } from "./work.js"
 import { agents } from "./live.js"
 import { projectPlan } from "./runs.js"
@@ -53,6 +53,7 @@ export function ticketProperties(ctx, ticket) {
     item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
     item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),
     current && item("执行设备", link(current.deviceName, "device", "devices")),
+    (current?.machine || current?.git) && item("执行位置", executionLocation(current)),
     current && item("执行端", current.harness),
     current && item("派工时间", stamp(current.createdAt)),
     current?.runAt && item("预约时间", stamp(current.runAt)),
