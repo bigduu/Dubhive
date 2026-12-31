@@ -36,3 +36,6 @@
   .connect-step { gap: 9px; }
   .connect-state { flex-basis: 100%; }
 }
+
+.connect-route .field { margin-block: 10px; }
+.connect-route .command + .hint { margin-top: 12px; }

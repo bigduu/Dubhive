@@ -136,6 +136,32 @@ function pairRequest(ctx, botId) {
   return { path: "pair", data: {}, after: result => guide(ctx, result.pairingId, result, botId) }
 }
 
+function connectionGuide(pending) {
+  const port = pending.clientPort
+  const guide = h("div", "connect-route")
+  const help = h("div")
+  const render = remote => {
+    const setup = remote ? "./dubhive setup --server http://127.0.0.1:" + port +
+      " --code-stdin --workspace /absolute/path/to/workspace --config /absolute/path/client.json"
+      : pending.command.replace(/^(?:\.\/)?dubhive /, "./dubhive ").replace("--code ", "--code=")
+    help.replaceChildren(...[
+      remote && hint("在执行机上，把 server-host 换成已授权的 SSH 主机名。建立转发后保持窗口开启。已有同端口的隧道可跳过这一步。"),
+      remote && command("ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:" + port + ":127.0.0.1:" + port + " server-host"),
+      hint(remote ? "另开终端，替换工作区与配置文件路径。运行后粘贴下方配对码并回车。" :
+        "在下载目录打开终端，把 --workspace 后的示例改成已授权目录的绝对路径。"),
+      command("chmod +x ./dubhive\n" + setup),
+    ].filter(Boolean))
+  }
+  if (port) {
+    const mode = select("执行位置", "connectionMode", [["local", "服务器本机"], ["remote", "其他机器 · SSH 隧道"]], "local")
+    mode.onchange = e => render(e.target.value === "remote")
+    guide.append(mode)
+  }
+  guide.append(help)
+  render(false)
+  return guide
+}
+
 // Only the issuing project can associate a registration with this pairing.
 // After registration, follow the public ID alone and discard the setup command.
 function guide(ctx, pairingId, pending, botId) {
@@ -160,9 +186,8 @@ function guide(ctx, pairingId, pending, botId) {
     })
   }
   const register = waiting ? step(1, "登记设备和工作区", false,
-    hint("在下载目录打开终端，把 --workspace 后的示例改成已授权目录的绝对路径。"),
-    command("chmod +x ./dubhive\n" + pending.command.replace(/^(?:\.\/)?dubhive /, "./dubhive ").replace("--code ", "--code=")),
-    h("details", "", h("summary", "", "可选配置 · Git、Skill 与 MCP"),
+    connectionGuide(pending),
+    h("details", "", h("summary", "", "设备配置 · Git、Skill 与 MCP"),
       hint("在 setup 命令末尾追加 --config /absolute/path/config.json，指定 Git 仓库、Skill 和受限 MCP 连接。"),
       hint("用 machine 标记机器，用 git.transport 选择 local 或 ssh。机器标签对项目成员可见，请勿填写地址或路径。")),
     h("div", "pair-code", "配对码", h("code", "", pending.code), clock))
@@ -176,7 +201,7 @@ function guide(ctx, pairingId, pending, botId) {
   }
   dialog({
     eyebrow: board.projects.find(p => p.id === board.projectId).name, wide: true,
-    title: active ? "设备已就绪" : device?.revoked ? "设备授权已撤销" : "在本机完成注册",
+    title: active ? "设备已就绪" : device?.revoked ? "设备授权已撤销" : "在执行机完成注册",
     fields: [h("div", "connect-flow", register,
       device?.revoked ? warning("如需再次使用，请联系项目管理员重新登记。") : start)],
     actions: [
@@ -207,9 +232,11 @@ function registerDevice(ctx, botId) {
     title: "注册执行设备",
     fields: [
       h("div", "connect-intro", h("div", "glyph", icon("device")),
-        h("div", "grow", h("h3", "", "将本机接入「" + project.name + "」"), hint("下载 CLI，在本机登记工作区并启动接单。"))),
+        h("div", "grow", h("h3", "", "将设备接入「" + project.name + "」"), hint("在目标机器上登记工作区并启动接单。CLI 需要匹配该机器的系统与架构。"))),
       download(board),
       hint("CLI 默认运行本机的 bamboo acp。其他 ACP 执行端可通过 --config 配置。"),
+      h("details", "", h("summary", "", "如何连接另一台机器"),
+        hint("启动服务时设置 DUBHIVE_CLIENT_PORT，例如 43922。生成配对码后选择「其他机器」，按向导转发 Client 端口。Git 地址和登录凭据在执行机配置。")),
       hint("下一步生成本项目的一次性配对码，10 分钟内有效。只在可信设备上使用，请勿转发。"),
     ],
     actions: [submit("生成配对码", "arrow")],

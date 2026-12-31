@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -13,6 +14,16 @@ const usage = [
   '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个项目。',
   '常驻进程在前台运行。派工将使用本机执行端、账号和工具权限，请只绑定信任的项目和工作区。',
 ].join('\n');
+
+async function pairingCode() {
+  if (process.stdin.isTTY) console.log('请输入一次性配对码后回车。');
+  const lines = createInterface({ input: process.stdin, terminal: false });
+  try {
+    for await (const line of lines) return line.trim();
+  } finally {
+    lines.close();
+  }
+}
 
 function status(journal, profile) {
   const { seen, last, receipt } = journal.status();
@@ -50,7 +61,7 @@ async function main([command, ...args]) {
       }
       if (parsed['code-stdin']) {
         check(parsed.code === undefined, '请只选择一种配对码输入方式。');
-        parsed.code = (await Bun.stdin.text()).trim();
+        parsed.code = await pairingCode();
       }
       if (journal.profile()) console.log('本机已注册。登记其他设备或项目请使用独立的数据目录。');
       else await setup(journal, parsed);

@@ -89,6 +89,7 @@ export function createServer({
       return work.command({ ...scope, ...layout.snapshot(p) }, route, b)
     }
     const result = catalog.manage(scope, route, b, origin)
+    if (route === 'pair' && devices) result.clientPort = devices.port
     if (route === 'bots' || route.endsWith('/revoke')) work.recheck(p)
     return result
   })

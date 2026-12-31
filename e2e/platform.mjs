@@ -43,7 +43,7 @@ test('download the CLI, dispatch through the registered device and accept its de
   }));
   server = spawn('bun', ['apps/server/index.js'], {
     cwd: root, stdio: ['ignore', 'pipe', 'inherit'],
-    env: { HOME: home, PATH: process.env.PATH, DUBHIVE_PORT: '0', DUBHIVE_HOME: join(home, 'server') },
+    env: { HOME: home, PATH: process.env.PATH, DUBHIVE_PORT: '0', DUBHIVE_CLIENT_PORT: '0', DUBHIVE_HOME: join(home, 'server') },
   });
   const output = createInterface({ input: server.stdout });
   const [line] = await once(output, 'line', { signal: AbortSignal.timeout(15000) });
@@ -105,7 +105,15 @@ test('download the CLI, dispatch through the registered device and accept its de
   await page.locator('#pair-device').click();
   await submit();
   const code = await modal.locator('.pair-code code').innerText();
-  await promisify(execFile)(cli, ['setup', '--server', url, '--code=' + code, '--name', 'Test runner',
+  await input('connectionMode').selectOption('remote');
+  const commands = await modal.locator('.connect-route .command code').allTextContents();
+  assert.match(commands[0], /ssh -NT .* -L 127\.0\.0\.1:/);
+  assert.match(commands[1], /--code-stdin/);
+  assert(!commands.join(' ').includes(code));
+  const endpoint = commands[1].match(/--server (http:\/\/127\.0\.0\.1:\d+)/)[1];
+  assert.notEqual(endpoint, url);
+  assert.equal((await page.request.get(endpoint + '/api/board')).status(), 404);
+  await promisify(execFile)(cli, ['setup', '--server', endpoint, '--code=' + code, '--name', 'Test runner',
     '--workspace', workspace, '--config', config], { env, cwd: home, timeout: 20000 });
   await modal.locator('.connect-name').waitFor();
   assert.equal(await modal.locator('.pair-code').count(), 0);
