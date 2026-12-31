@@ -1,4 +1,5 @@
 import { checkoutPlan, compatible } from './git.js'
+import { harnessChanged, selectHarness } from './harnesses.js'
 import { check, current, distinct, id, list, now } from './data.js'
 
 // The device never selects a successor. A workflow is authorized once, with
@@ -18,9 +19,11 @@ export function createDispatch(db, store, access, workflows) {
     check(bot.deviceId, '请先为智能体指定执行设备。', 409)
     const device = store.get(p, 'device', bot.deviceId)
     check(!device.revoked, '所选执行设备已停用。', 409)
+    const selected = selectHarness(device, bot)
     compatible(device, step, repo)
     return { botId: bot.id, botRevision: bot.revision, botName: bot.name,
-      deviceId: device.id, deviceName: device.name, harness: device.harness,
+      deviceId: device.id, deviceName: device.name, harness: selected.name,
+      ...(selected.id && { harnessId: selected.id }),
       ...(device.machine && { machine: device.machine }),
       ...(device.git && { gitTransport: device.git.transport ?? 'local' }) }
   }
@@ -88,7 +91,8 @@ export function createDispatch(db, store, access, workflows) {
     return enqueue(p, t, metadata, target, brief, null, workflow, b.runAt ? new Date(b.runAt).toISOString() : null)
   }
 
-  function blocked(p, a) {
+  function blocked(p, a, device) {
+    if (harnessChanged(device, a)) return '绑定的执行端不可用或能力已变化，请重新确认。'
     if (!a.workflow) return null
     if (store.get(p, 'workflow', a.workflow.id).disabled) return '项目已停用此工作流。'
     const bot = store.get(p, 'bot', a.botId)
@@ -116,7 +120,7 @@ export function createDispatch(db, store, access, workflows) {
       return stop('本轮派工人或设备授权已变化。')
     }
     if (a.handoffStopped) return stop(a.stopReason || '派工人已要求停止。')
-    const reason = blocked(p, a)
+    const reason = blocked(p, a, device)
     if (reason) return stop(reason)
     if (!next) return stop(failedCheck ? '测试未通过。' : '智能体建议返工。')
     const reworks = flow.reworks ?? 0
@@ -126,9 +130,11 @@ export function createDispatch(db, store, access, workflows) {
     try {
       target = binding(p, next, a.git)
       current(target.deviceId, next.deviceId)
+      current(target.harness, next.harness)
+      if (next.harnessId) current(target.harnessId, next.harnessId)
     } catch (error) {
       if (![404, 409].includes(error.status)) throw error
-      return stop('下一步的智能体或设备已变化，请重新确认绑定。')
+      return stop('下一步的智能体、设备或执行端已变化，请重新确认绑定。')
     }
     const ticket = store.get(p, 'ticket', a.ticketId)
     current(ticket.assignmentId, a.id)

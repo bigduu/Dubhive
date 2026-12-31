@@ -1,4 +1,5 @@
 import { compatible } from './git.js'
+import { selectHarness } from './harnesses.js'
 import { check, current, field, id, list, requireRole } from './data.js'
 
 function builtin(id, name, steps) {
@@ -69,6 +70,7 @@ export function createWorkflows(store) {
       check(bot.deviceId, '请为每个步骤选择已绑定设备的智能体。', 409)
       const device = store.get(p, 'device', bot.deviceId)
       check(!device.revoked, '智能体的设备授权已撤销。', 409)
+      selectHarness(device, bot)
       repo = compatible(device, step, repo)
     }
     return flow

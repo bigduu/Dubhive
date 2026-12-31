@@ -72,7 +72,9 @@ export function createServer({
     if (client) {
       if (client[1] === 'register') return catalog.register(b)
       const auth = catalog.authenticate(req.headers.get('authorization'), client[1])
-      if (client[1] !== 'poll') Object.assign(event, { project: auth.project, action: client[1] })
+      if (client[1] !== 'poll' || catalog.refresh(auth, b)) {
+        Object.assign(event, { project: auth.project, action: client[1] })
+      }
       if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
       return work.client(client[1], auth, b)
     }

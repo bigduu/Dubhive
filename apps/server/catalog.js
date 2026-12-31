@@ -1,4 +1,5 @@
 import { registration } from './git.js'
+import { inventory, selectHarness } from './harnesses.js'
 import { randomBytes } from 'node:crypto'
 import { check, current, digest, distinct, field, id, list, now, requireRole, secret } from './data.js'
 
@@ -21,7 +22,6 @@ function authorizedResources(device, data) {
     return { id: registered.id, version: registered.version }
   })
   const mcp = list(data.mcp ?? [], 'MCP', 16).map(m => {
-    check(device?.supportsMcp, '当前执行端不支持按会话附加 MCP。', 409)
     const registered = device.mcp.find(x => x.id === m?.id)
     check(registered && JSON.stringify(registered.tools) === JSON.stringify(tools(m.tools)),
       '只能选择本机已核准的整组 MCP 工具。', 409)
@@ -72,7 +72,7 @@ export function createCatalog(db, store, access) {
       id: id(), pairingId: pair.pairingId, name: field(data.name, '设备名称'), workspace: field(data.workspace, '工作区别名', 255),
       harness: field(data.harness, '执行端'), createdAt: now(), revoked: false,
       skills: distinct(skills, 'Skill', s => s.id), mcp: distinct(mcp, 'MCP', m => m.id),
-      supportsMcp: data.supportsMcp === true, ...registration(data.git),
+      supportsMcp: data.supportsMcp === true, ...inventory(data), ...registration(data.git),
     })
     const token = secret()
     db.query('DELETE FROM pairings WHERE fingerprint=?').run(hash)
@@ -91,6 +91,14 @@ export function createCatalog(db, store, access) {
       db.query('UPDATE devices SET seen=? WHERE device=?').run(Date.now(), row.device)
     }
     return { project: row.project, device }
+  }
+
+  function refresh({ project, device }, data) {
+    const update = inventory(data, device)
+    if (!update || JSON.stringify(update.harnesses) === JSON.stringify(device.harnesses)) return false
+    Object.assign(device, update)
+    store.put(project, 'device', device)
+    return true
   }
 
   function snapshot(project, manage) {
@@ -138,9 +146,12 @@ export function createCatalog(db, store, access) {
     }
     const device = data.deviceId == null ? null : store.get(p, 'device', data.deviceId)
     check(!device?.revoked, '该设备已停用。', 409)
+    const harnessId = data.harnessId ?? (device && prior?.deviceId === device.id ? prior.harnessId : undefined)
+    const selected = selectHarness(device, { harnessId, mcp: data.mcp })
     return store.put(p, kind, { ...entry, deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
+      ...(selected.id && { harnessId: selected.id }),
       instructions: field(data.instructions, 'Bot 指引', 4000), ...authorizedResources(device, data) })
   }
 
-  return { register, authenticate, snapshot, manage, invalidatePairings }
+  return { register, authenticate, refresh, snapshot, manage, invalidatePairings }
 }

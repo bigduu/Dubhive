@@ -1,0 +1,201 @@
+import { expect, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer } from '../apps/server/index.js'
+import { connection } from './http.js'
+
+const bamboo = { id: 'bamboo', name: 'Bamboo', status: 'ready', supportsMcp: false }
+const codex = { id: 'codex', name: 'Codex', status: 'ready', supportsMcp: true, version: '1.0' }
+const kimi = { id: 'kimi', name: 'Kimi', status: 'ready', supportsMcp: false }
+const inventory = (...harnesses) => ({ defaultHarnessId: harnesses[0].id, harnesses })
+const local = inventory(bamboo, codex)
+const mcp = [{ id: 'doc', name: '文档', tools: ['lookup'] }]
+const profile = { name: '本机', workspace: '项目目录', harness: bamboo.name, supportsMcp: false, mcp }
+const ref = bot => ({ botId: bot.id, botRevision: bot.revision })
+
+async function fixture() {
+  const home = mkdtempSync(join(tmpdir(), 'dubhive-harness-'))
+  const start = () => createServer({ home, port: 0, clientPort: 0, clientUrl: null })
+  let app = start()
+  const owner = connection({ get url() { return app.url } })
+  const endpoint = { get url() { return app.clientUrl } }
+  await owner.request('setup', { name: '负责人', password: 'harness-test-only' })
+  const p = await owner.request('projects', { name: '项目' })
+  const post = (path, data, status) => owner.project(p, path, { operationId: crypto.randomUUID(), ...data }, status)
+
+  async function register(advert = local, project = p) {
+    const { code } = await owner.project(project, 'pair', {})
+    const { token, deviceId } = await connection(endpoint).client('register', { ...profile, ...advert, code })
+    const { client } = connection(endpoint, token)
+    const poll = async (body = advert) => (await client('poll', body)).job
+    const bind = (harnessId, fields = {}, status) => post('bots', {
+      name: '助手', instructions: '核对交付', deviceId, harnessId, ...fields,
+    }, status)
+    return { client, deviceId, bind, poll }
+  }
+
+  async function dispatch(selection, status) {
+    const ticket = await post('tickets', { title: '交付', acceptance: '有报告' })
+    return post('tickets/' + ticket.id + '/dispatch', { version: ticket.version, ...selection }, status)
+  }
+  const plan = (bots, status) => post('workflows', {
+    name: '交接', steps: bots.map((bot, i) => ({ ...ref(bot), name: '步骤' + i })),
+  }, status)
+  return {
+    owner, p, post, endpoint, home, register, dispatch, plan, board: () => owner.board(p),
+    async restart() { await app.stop(); app = start() },
+    async [Symbol.asyncDispose]() { await app.stop(); rmSync(home, { recursive: true, force: true }) },
+  }
+}
+
+async function run({ client }, { id, generation }) {
+  const claim = { id, generation, claimId: crypto.randomUUID() }
+  await client('start', claim)
+  const session = { ...claim, sessionId: crypto.randomUUID() }
+  await client('report', { ...session, status: 'running' })
+  return () => client('report', { ...session, status: 'completed', summary: '已核对', harnessId: 'custom' })
+}
+
+test('registration validates the entire manifest and keeps launch settings local', async () => {
+  await using f = await fixture()
+  const { code } = await f.post('pair', {})
+  const { client } = connection(f.endpoint)
+  for (const invalid of [
+    { defaultHarnessId: 'bamboo' }, { harnesses: [bamboo] }, { ...local, defaultHarnessId: 'kimi' },
+    inventory(bamboo, bamboo), inventory({ ...bamboo, name: '不同名称' }),
+    ...[{ id: 'unrecognized' }, { status: 'ok' }, { supportsMcp: 1 }, { version: {} },
+      { command: '/local/agent' }, { path: '/local' }, { args: [] }].map(fields => inventory(bamboo, { ...codex, ...fields })),
+  ]) await client('register', { ...profile, code, ...invalid }, 400)
+  const unavailable = ['missing', 'login_required', 'missing_adapter', 'unavailable']
+    .map((status, i) => ({ ...bamboo, id: ['bamboo', 'qoder', 'zcode', 'claude'][i], status }))
+  const manifest = inventory(...unavailable, codex)
+  await client('register', { ...profile, code, ...manifest })
+  const [device] = (await f.board()).devices
+  expect(device.harnesses).toEqual(manifest.harnesses)
+  const input = { deviceId: device.id, name: '助手', instructions: '测试' }
+  for (const item of unavailable) await f.post('bots', { ...input, harnessId: item.id }, 409)
+  await f.post('bots', input, 409)
+  expect((await f.post('bots', { ...input, harnessId: codex.id })).harnessId).toBe(codex.id)
+})
+
+test('agent edits honor the selected capability, old polls cannot take non-default jobs, invalidation retires queued work', async () => {
+  await using f = await fixture()
+  const d = await f.register()
+  const other = await f.register(inventory(bamboo, kimi))
+  await d.bind('kimi', {}, 409)
+  await d.bind('bamboo', { mcp }, 409)
+  const initial = await d.bind('codex', { mcp })
+  const edited = await d.bind(undefined, { ...initial, harnessId: undefined, name: '新名称' })
+  expect(edited.harnessId).toBe('codex')
+  const task = await f.dispatch({ ...ref(edited), harnessId: 'bamboo', deviceId: other.deviceId })
+  expect(task).toMatchObject({ harness: codex.name, harnessId: codex.id, deviceId: d.deviceId })
+  expect(await other.poll()).toBeNull()
+  expect(await d.poll({})).toBeNull()
+  const job = await d.poll()
+  expect(job).toMatchObject({ id: task.id, harnessId: 'codex', mcp: edited.mcp })
+  for (const key of ['harnesses', 'harness', 'defaultHarnessId', 'version']) expect(job).not.toHaveProperty(key)
+  expect(await d.poll(inventory(bamboo, { ...codex, supportsMcp: false }))).toBeNull()
+  await d.client('start', { id: task.id, generation: task.generation, claimId: 'stale' }, 409)
+  expect((await f.board()).assignments[0]).toMatchObject({ status: 'failed', harnessId: 'codex' })
+  await f.dispatch(ref(edited), 409)
+  expect(await d.poll()).toBeNull()
+  const rebound = await d.bind('bamboo', { ...edited, harnessId: 'bamboo', mcp: [] })
+  expect(rebound.harnessId).toBe('bamboo')
+  await f.dispatch(ref(edited), 409)
+  const next = await f.dispatch(ref(rebound))
+  expect(await d.poll({})).toMatchObject({ id: next.id, harnessId: 'bamboo' })
+})
+
+test('a workflow pins each harness across a local handoff, restart and a second machine', async () => {
+  await using f = await fixture()
+  const d = await f.register()
+  const second = await f.register(inventory(bamboo, kimi))
+  const flow = await f.plan([await d.bind(), await d.bind('codex'), await second.bind('kimi')])
+  const first = await f.dispatch({ workflowId: flow.id, workflowRevision: flow.revision })
+  const routes = [[d, bamboo], [d, codex], [second, kimi]]
+  const expected = routes.map(([device, h]) => ({ deviceId: device.deviceId, harnessId: h.id, harness: h.name }))
+  expect(first.workflow.steps).toMatchObject(expected)
+  for (const [i, [device, h]] of routes.entries()) {
+    const job = await device.poll()
+    expect(job.harnessId).toBe(h.id)
+    const complete = await run(device, job)
+    if (i === 1) await f.restart()
+    await complete()
+    await complete()
+  }
+  const { assignments } = await f.board()
+  expect(assignments).toMatchObject(expected)
+  expect(assignments.map(a => a.status)).toEqual(['handed_off', 'handed_off', 'review'])
+})
+
+test('a lost harness between the claim and session binding cannot receive a fresh prompt', async () => {
+  await using f = await fixture()
+  const d = await f.register()
+  const bot = await d.bind('codex')
+  const { id, generation } = await f.dispatch(ref(bot))
+  const claim = { id, generation, claimId: crypto.randomUUID() }
+  expect(await d.poll()).toMatchObject({ id, harnessId: 'codex', started: false })
+  await d.client('start', claim)
+  const offline = inventory(bamboo, { ...codex, status: 'login_required' })
+  expect(await d.poll(offline)).toMatchObject({ id, started: true, revoked: true, prompt: '' })
+  await d.client('start', claim, 409)
+  await d.client('report', { ...claim, status: 'running', sessionId: 'new' }, 409)
+  await d.client('report', { ...claim, status: 'not_started', notice: '未发送' })
+  expect(await d.poll()).toBeNull()
+  expect((await f.board()).tickets[0].status).toBe('backlog')
+})
+
+test('a changed next harness stops the handoff and the original session can still deliver', async () => {
+  await using f = await fixture()
+  const d = await f.register()
+  const other = await f.register()
+  const agents = [await d.bind('codex'), await other.bind('codex')]
+  const flow = await f.plan(agents)
+  const selection = { workflowId: flow.id, workflowRevision: flow.revision }
+  await f.dispatch(selection)
+  const complete = await run(d, await d.poll())
+  expect(await other.poll(inventory(bamboo, { ...codex, name: 'Replacement' }))).toBeNull()
+  await complete()
+  expect((await f.board()).assignments).toMatchObject([{ status: 'review', handoffStopped: true, summary: '已核对' }])
+  expect(await other.poll(inventory(bamboo))).toBeNull()
+  await f.plan(agents, 409)
+  await f.post('workflows/default', { revision: 0, defaultId: flow.id }, 409)
+  await f.dispatch(selection, 409)
+  const single = await f.dispatch(ref(agents[0]))
+  const deliver = await run(d, await d.poll())
+  expect(await d.poll(inventory(bamboo))).toMatchObject({ id: single.id, started: true, harnessId: 'codex' })
+  await deliver()
+  expect((await f.board()).assignments.at(-1)).toMatchObject({ status: 'review', harnessId: 'codex', summary: '已核对' })
+})
+
+test('legacy defaults survive an in-place upgrade, polls refresh only their own device and unchanged lists do not write', async () => {
+  await using f = await fixture()
+  const old = await f.register({})
+  const bot = await old.bind()
+  expect(bot).not.toHaveProperty('harnessId')
+  await old.bind('codex', {}, 409)
+  const original = await f.dispatch(ref(bot))
+  const legacy = await old.poll()
+  expect(legacy.id).toBe(original.id)
+  expect(legacy).not.toHaveProperty('harnessId')
+  await old.client('poll', inventory(codex), 409)
+  expect(await old.poll(local)).toEqual(legacy)
+  await old.client('poll', inventory({ ...codex, name: 'Bamboo' }, bamboo), 409)
+  await old.client('poll', { ...local, harnesses: [bamboo, { ...codex, args: [] }] }, 400)
+  await (await run(old, legacy))()
+  expect(await f.dispatch(ref(bot))).toMatchObject({ harnessId: 'bamboo', harness: 'Bamboo' })
+  const project = await f.owner.request('projects', { name: '另一个项目' })
+  const foreign = await f.register(local, project)
+  await old.bind('bamboo', { deviceId: foreign.deviceId }, 404)
+  const changed = { ...inventory(bamboo, kimi), deviceId: old.deviceId, projectId: f.p.id }
+  expect(await foreign.poll(changed)).toBeNull()
+  expect((await f.board()).devices[0].harnesses).toEqual(local.harnesses)
+  expect((await f.owner.board(project)).devices[0].harnesses).toEqual(changed.harnesses)
+  using db = new Database(join(f.home, 'space.sqlite'), { readonly: true })
+  const version = () => db.query('PRAGMA data_version').get().data_version
+  const before = version()
+  await foreign.poll(changed)
+  expect(version()).toBe(before)
+})

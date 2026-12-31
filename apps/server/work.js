@@ -1,4 +1,5 @@
 import { evidence } from './git.js'
+import { harnessChanged } from './harnesses.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 import { createDispatch } from './dispatch.js'
 import { createColumns, manualColumn } from './columns.js'
@@ -37,10 +38,10 @@ export function createWork(db, store, access, workflows) {
     const items = []
     for (const { body } of openWork.all(p, deviceId)) {
       const a = JSON.parse(body)
-      const revoked = store.get(p, 'device', a.deviceId).revoked
-      const allowed = !revoked && access.allowed(a.actor, p, 'dispatch')
+      const device = store.get(p, 'device', a.deviceId)
+      const allowed = !device.revoked && access.allowed(a.actor, p, 'dispatch')
       if (pending.includes(a.status)) {
-        const reason = dispatch.blocked(p, a)
+        const reason = dispatch.blocked(p, a, device)
         if (reason || !allowed || Date.parse(a.expiresAt) <= Date.now()) {
           a.notice = reason || (!allowed ? '派工人或设备授权已变化，请重新确认。' : '已过最晚开始时间，请重新安排。')
           update(p, a, 'failed', 'backlog')
@@ -52,7 +53,7 @@ export function createWork(db, store, access, workflows) {
         a.notice = '派工人或设备授权已变化，原任务可能仍在执行，请核对原执行端。'
         update(p, a, 'unknown')
       } else if (a.workflow && !a.handoffStopped && hasRoute(a.workflow)) {
-        const reason = dispatch.blocked(p, a)
+        const reason = dispatch.blocked(p, a, device)
         if (reason) {
           a.handoffStopped = true
           a.stopReason = reason
@@ -171,17 +172,19 @@ export function createWork(db, store, access, workflows) {
     })
   }
 
-  function poll(p, device) {
+  function poll(p, device, advertised = true) {
     const items = reconcile(p, device.id)
     const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued')
-    if (!a) return { job: null }
-    const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch')
+    // A previous Client understands only the original default, even after an upgrade.
+    if (!a || (!advertised && a.harnessId && a.harnessId !== device.defaultHarnessId)) return { job: null }
+    const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || (!a.sessionId && harnessChanged(device, a))
     return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
+      ...(!revoked && a.harnessId && { harnessId: a.harnessId }),
       ...(!revoked && a.git && { git: a.git }), revoked, prompt: revoked ? '' : a.prompt, skills: revoked ? [] : a.skills, mcp: revoked ? [] : a.mcp } }
   }
 
   function client(operation, { project: p, device }, b) {
-    if (operation === 'poll') return poll(p, device)
+    if (operation === 'poll') return poll(p, device, !!b.harnesses)
     check(['start', 'progress', 'report'].includes(operation), '操作不存在。', 404)
     const a = store.get(p, 'assignment', b.id)
     check(a.deviceId === device.id, '没有此派工。', 404)
@@ -203,6 +206,7 @@ export function createWork(db, store, access, workflows) {
     }
 
     if (operation === 'start') {
+      check(a.sessionId || !harnessChanged(device, a), '执行端已变化，请重新确认。', 409)
       if (a.status === 'running' && a.claimId === claimId) return { ok: true }
       check(a.status === 'queued' && Date.parse(a.expiresAt) > Date.now() && !a.claimId &&
         poll(p, device).job?.id === a.id, '该工作未轮到或已取消。', 409)
@@ -235,6 +239,7 @@ export function createWork(db, store, access, workflows) {
     if (b.status === 'running') {
       check(a.status === 'running' && !device.revoked && access.allowed(a.actor, p, 'dispatch'),
         '当前派工已停止接收启动请求。', 409)
+      check(a.sessionId || !harnessChanged(device, a), '执行端已变化，请重新确认。', 409)
       if (a.sessionId) current(a.sessionId, sessionId)
       else store.put(p, 'assignment', { ...a, sessionId })
       return { ok: true }
