@@ -280,7 +280,7 @@ function agentForm({ board, can, dialog }, { bot, deviceId, after }) {
     resources.replaceChildren(
       h("div", "agent-endpoint", icon("device"), h("div", "grow", h("strong", "", "ACP · " + device.harness),
         hint("工作区 · " + device.workspace)), connectionState(device)),
-      !device.online && hint("可提交派工，设备上线后开始接单。超过最晚开始时间的任务将退回待安排。"),
+      !device.online && hint("可提交派工，设备上线后开始接单。超过最晚开始时间的任务将退回待办。"),
       skills.length ? choices("Skill · 按所选版本附加本机指引", skills) : hint("Skill · 此设备未登记本机指引。"),
       servers.length ? choices("MCP · 每个连接会开放列出的全部工具", servers)
         : hint(device.supportsMcp ? "MCP · 此设备未登记连接。" : "MCP · 此设备未启用按会话附加连接。"),

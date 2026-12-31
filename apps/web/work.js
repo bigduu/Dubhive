@@ -1,13 +1,15 @@
 import { badge, block, button, choice, empty, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
+import { execution, liveCard } from "./live.js"
+import { laneControls } from "./columns.js"
 import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
 
 export const phases = {
-  backlog: "待安排", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
+  backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
   review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
 }
 const lanes = [
-  ["待安排", "backlog"], ["待执行", "queued", "scheduled"], ["进行中", "running", "unknown"],
+  ["待办", "backlog"], ["待执行", "queued", "scheduled"], ["进行中", "running", "unknown"],
   ["待验收", "review"], ["已验收", "accepted"],
 ]
 const number = item => "D-" + String(item.number).padStart(3, "0")
@@ -15,6 +17,10 @@ const find = (list, id) => list.find(item => item.id === id)
 const label = (b, ticket) => find(b.goals, ticket.goalId)?.title ?? "未归类"
 const latest = (b, ticket) => b.assignments.findLast(a => a.ticketId === ticket.id)
 const status = name => badge(phases[name], name)
+export function ticketState(board, ticket) {
+  if (ticket.status !== "backlog") return phases[ticket.status]
+  return find(board.boardColumns, ticket.columnId ?? "backlog")?.name ?? phases.backlog
+}
 const source = a => [a.botName + " v" + a.botRevision, a.deviceName, a.harness].join(" · ")
 
 // Retries in the same dialog reuse an operation ID only for an unchanged command.
@@ -107,6 +113,34 @@ function bodyText(text) {
   })
 }
 
+// Render simple pipe tables from delivery text, keeping all cells as text nodes.
+function delivery(text) {
+  const lines = text.split(/\r?\n/)
+  const cells = line => /^\|.*\|$/.test(line?.trim()) ? line.trim().slice(1, -1).split("|").map(s => s.trim()) : []
+  const parts = []
+  let start = 0
+  for (let i = 0; i + 2 < lines.length; i++) {
+    const headers = cells(lines[i])
+    if (headers.length < 2 || headers.length > 20) continue
+    const rule = cells(lines[i + 1])
+    if (headers.length !== rule.length || !rule.every(cell => /^:?-{3,}:?$/.test(cell))) continue
+    const rows = []
+    for (let j = i + 2; j < lines.length && rows.length < 200; j++) {
+      const row = cells(lines[j])
+      if (row.length !== rule.length) break
+      rows.push(h("tr", "", row.map(value => h("td", "", bodyText(value)))))
+    }
+    if (!rows.length) continue
+    if (i > start) parts.push(bodyText(lines.slice(start, i).join("\n")))
+    parts.push(h("div", "delivery-table", h("table", "",
+      h("thead", "", h("tr", "", headers.map(value => h("th", "", bodyText(value))))), h("tbody", "", rows))))
+    i += rows.length + 1
+    start = i + 1
+  }
+  parts.push(bodyText(lines.slice(start).join("\n")))
+  return parts
+}
+
 function evidence(item) {
   const ids = h("details", "ids", h("summary", "", "执行记录"),
     h("code", "", "派工 ID　" + item.id),
@@ -117,8 +151,8 @@ function evidence(item) {
   return h("article", "evidence",
     h("div", "row", h("h3", "grow", "第 " + item.generation + " 轮"), status(item.status)),
     h("p", "byline", source(item)), resources(item),
-    item.notice && warning(item.notice),
-    item.summary && h("div", "delivery prose", bodyText(item.summary)),
+    item.notice && warning(item.notice), execution(item),
+    item.summary && h("div", "delivery prose", delivery(item.summary)),
     item.decision && h("div", "decision",
       h("strong", "", item.decision === "accept" ? "验收通过" : "退回返工"),
       h("span", "hint", " · " + item.reviewer + " · " + stamp(item.reviewedAt)),
@@ -126,18 +160,26 @@ function evidence(item) {
     ids)
 }
 
-function prepare(ctx, previous) {
+function prepare(ctx, previous, ticket, move) {
   const { board: b, navigate, can } = ctx
   const devices = b.devices.filter(d => !d.revoked)
   const bots = b.bots.filter(bot => find(devices, bot.deviceId))
+  const makeAgent = can("manage") && button("新建智能体", "plus", () => ctx.newAgent((fresh, id) => {
+    if (fresh.tab !== "ticket" || move) detail(fresh, ticket.id, move)
+    const field = document.querySelector('#modal[open] [name=botId], #ticket-detail [name=botId]')
+    if (field && fresh.board.bots.find(b => b.id === id)?.deviceId) {
+      field.value = id
+      field.dispatchEvent(new Event("change", { bubbles: true }))
+    }
+  }), "quiet", "dispatch-agent")
   if (!bots.length) {
     const target = devices.length ? "bots" : "devices"
     return {
-      fields: [warning(can("manage") ? "派工前请先绑定 Bot 和执行设备。" : "需要项目管理员绑定 Bot 和执行设备后才能派工。")],
-      actions: can("manage") ? [button(devices.length ? "配置 Bot" : "注册设备", "arrow", () => navigate(target), "primary")] : [],
+      fields: [warning(can("manage") ? "派工前需要一位已绑定设备的智能体。" : "需要项目管理员绑定智能体和执行设备。"), makeAgent],
+      actions: can("manage") ? [button(devices.length ? "配置智能体" : "注册设备", "arrow", () => navigate(target), "primary")] : [],
     }
   }
-  const target = select("执行 Bot", "botId", [["", "选择 Bot 和执行位置"], ...bots.map(bot => {
+  const target = select("执行智能体", "botId", [["", "选择智能体和执行位置"], ...bots.map(bot => {
     const device = find(devices, bot.deviceId)
     return [bot.id, bot.name + " v" + bot.revision + " · " + device.name + " · " + device.harness]
   })])
@@ -164,23 +206,23 @@ function prepare(ctx, previous) {
       h("div", "row", h("strong", "grow", device.name + " / " + device.workspace + " / " + device.harness),
         device.online ? badge("在线", "green") : badge("离线排队", "amber")),
       ...resources(bot),
-      h("details", "", h("summary", "", "查看 Bot 指引"), h("p", "prose", bot.instructions)),
+      h("details", "", h("summary", "", "查看智能体指引"), h("p", "prose", bot.instructions)),
       previous && hint("将附带第 " + previous.generation + " 轮退回意见，不含该轮交付正文。"),
       hint("工单、指引和勾选的资料将发送至该设备。真实执行可能修改文件、调用模型并产生费用。")))
   }
   scheduled.onchange = target.onchange = update
   update()
   return {
-    fields: [h("h3", "", "派工设置"), target, info,
+    fields: [h("div", "row", h("h3", "grow", "派工设置"), makeAgent), target, info,
       b.overview && h("div", "note-choice",
         choice("overview", "yes", false, "附加项目概述"),
         h("details", "", h("summary", "", "查看"), h("p", "prose", b.overview))),
       notes, scheduled, date,
-      hint("从派工或预约时间起，1 小时内未开始的工单将退回待安排。")],
+      hint("从派工或预约时间起，1 小时内未开始的工单将退回待办。")],
     actions: [send],
     payload: values => {
       const bot = find(bots, values.get("botId"))
-      if (!bot) throw new Error("请选择 Bot。")
+      if (!bot) throw new Error("请选择智能体。")
       const knowledgeIds = values.getAll("knowledgeIds")
       const knowledgeRevisions = Object.fromEntries(knowledgeIds.map(id => [id, find(b.knowledge, id).revision]))
       const data = { botId: bot.id, botRevision: bot.revision, knowledgeIds, knowledgeRevisions }
@@ -196,7 +238,14 @@ function prepare(ctx, previous) {
 }
 
 export function detail(ctx, id, move) {
-  const { board: b, dialog, can } = ctx
+  const config = ticketActions(ctx, id, move)
+  if (!config) return
+  if (!move) config.expand = tool("打开工单详情", "expand", () => ctx.openTicket({ projectId: ctx.board.projectId, id }))
+  ctx.dialog(config)
+}
+
+export function ticketActions(ctx, id, move) {
+  const { board: b, can } = ctx
   const ticket = find(b.tickets, id)
   if (!ticket) return
   const history = b.assignments.filter(a => a.ticketId === id).reverse()
@@ -204,7 +253,7 @@ export function detail(ctx, id, move) {
   const current = ticket.status
   const waiting = ["scheduled", "queued"].includes(current)
   const device = last && find(b.devices, last.deviceId)
-  const fields = [h("div", "row", status(current), h("span", "hint", label(b, ticket))),
+  const fields = [h("div", "row", badge(ticketState(b, ticket), current), h("span", "hint", label(b, ticket))),
     ticket.description && h("p", "prose", ticket.description),
     h("div", "requirements", h("h3", "", "验收标准"), h("p", "prose", ticket.acceptance))]
   if (waiting) fields.push(hint((last.runAt ? "预约 " + stamp(last.runAt) : "等待设备接单") +
@@ -215,7 +264,7 @@ export function detail(ctx, id, move) {
   if (move?.action === "dispatch") fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
   const actions = []
   const prepareWork = current === "backlog" && can("dispatch")
-  const config = prepareWork && prepare(ctx, history.find(a => a.status === "rework"))
+  const config = prepareWork && prepare(ctx, history.find(a => a.status === "rework"), ticket, move)
   if (prepareWork) {
     fields.push(...config.fields)
     actions.push(...config.actions)
@@ -231,11 +280,11 @@ export function detail(ctx, id, move) {
   if (prior.length) fields.push(h("details", "history", h("summary", "", "前 " + prior.length + " 轮交付记录"),
     prior.map(evidence)))
   const command = receipt()
-  dialog({
+  return {
     title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
     watch: next => [find(next.tickets, id)?.version, latest(next, ticket),
       prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.devices.map(item => [item.id, item.revoked])],
-      waiting && find(next.devices, last.deviceId)?.online, move?.columnId && next.boardColumns],
+      waiting && find(next.devices, last.deviceId)?.online, (move?.columnId || current === "backlog") && next.boardColumns],
     live: !move && (waiting || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
     onSubmit: (data, action) => {
       if (!action || (move && action !== move.action)) return
@@ -251,21 +300,22 @@ export function detail(ctx, id, move) {
       return { ...command("tickets/" + encodeURIComponent(id) + "/" + action, values),
         reopen: next => detail(next, id) }
     },
-  })
+  }
 }
 
 function ticketCard(ctx, item) {
   const { board: b } = ctx
   const last = latest(b, item)
   const goal = find(b.goals, item.goalId)
-  const issue = last && ["rework", "failed", "unknown"].includes(last.status)
+  const issue = last && ["rework", "failed", "unknown", "cancelled"].includes(last.status)
   return h("button", { className: "ticket", type: "button", "data-ticket": item.id,
     onclick: event => ctx.openTicket({ id: item.id, projectId: b.projectId }, "board", event) },
-    h("div", "ticket-top", h("code", "", number(item)), status(last?.status ?? item.status)),
+    h("div", "ticket-top", h("code", "", number(item)), badge(ticketState(b, item), item.status)),
     h("strong", "", item.title),
     goal && h("div", "tag", icon("flag"), h("span", "truncate", goal.title)),
-    issue && (last.notice || last.note) && h("div", "alert-text", last.notice || last.note),
+    issue && h("div", "alert-text", [phases[last.status], last.notice || last.note].filter(Boolean).join(" · ")),
     item.status === "scheduled" && h("div", "attachment", icon("clock"), stamp(item.runAt)),
+    last?.status === "running" && liveCard(last),
     h("div", "ticket-meta", icon(last ? "bot" : "clock"),
       h("span", "truncate", last?.botName || stamp(item.createdAt)),
       last && h("span", "", "第 " + last.generation + " 轮")))
@@ -274,32 +324,33 @@ function ticketCard(ctx, item) {
 function boardView(ctx) {
   const { board: b, filters, can } = ctx
   const dispatch = can("dispatch")
-  const create = () => createTicket(ctx)
   const goal = select("筛选目标", "goal", [["", "全部目标"], ["none", "未归类"], ...b.goals.map(g => [g.id, g.title])],
     filters.goalId, false).lastChild
   const phase = select("筛选状态", "status", [["", "所有状态"],
-    ["lane:queued", "待执行（含预约）"], ["lane:running", "进行中（含待核对）"],
-    ...lanes.flatMap(([, ...states]) => states.map(key => [key, phases[key]]))], filters.status, false).lastChild
+    ...b.boardColumns.map(c => ["column:" + c.id, "列 · " + c.name + (c.hidden ? "（已隐藏）" : "")]),
+    ...lanes.flatMap(([, ...states]) => states.map(key => [key, key === "backlog" ? "全部未派工" : phases[key]]))],
+    filters.status, false).lastChild
   goal.setAttribute("aria-label", "筛选目标")
   phase.setAttribute("aria-label", "筛选状态")
   const input = h("input", { name: "ticketSearch", type: "search", placeholder: "搜索工单", "aria-label": "搜索工单", value: filters.query })
-  const wrap = h("div")
-  const layout = h("div", "segmented")
+  const wrap = h("div", "ticket-board")
   const filter = tool("按目标或状态筛选", "filter", null, "filter-issues")
   const clear = () => { input.value = goal.value = phase.value = ""; draw() }
   const reset = tool("清除筛选", "cross", clear)
-  const options = popup(filter, h("div", "project-filters", goal, phase))
+  const options = popup(filter, h("div", "project-filters", input, goal, phase), "filter-pop")
+  ctx.boardControls.append(options, reset)
+
   function draw() {
     const term = input.value.toLocaleLowerCase().trim()
     Object.assign(filters, { query: input.value, goalId: goal.value, status: phase.value })
-    filter.classList.toggle("applied", !!(goal.value || phase.value))
+    filter.classList.toggle("applied", !!(term || goal.value || phase.value))
     reset.hidden = !goal.value && !phase.value && !term
-    const lane = lanes.find(([, key]) => phase.value === "lane:" + key)
+    const selected = b.boardColumns.find(c => phase.value === "column:" + c.id)
+    const matchingIds = selected && new Set(b.ticketOrder[selected.id].ids)
     const items = [...b.tickets].reverse().filter(t =>
-      (!goal.value || (t.goalId || "none") === goal.value) && (!phase.value || phase.value === t.status || lane?.includes(t.status)) &&
+      (!goal.value || (t.goalId || "none") === goal.value) && (!phase.value || phase.value === t.status || matchingIds?.has(t.id)) &&
       (!term || (number(t) + " " + t.title + " " + t.description).toLocaleLowerCase().includes(term)))
-    for (const btn of layout.children) btn.setAttribute("aria-pressed", String(btn.value === (filters.mode || "board")))
-    if (!items.length) {
+    if (!items.length && (b.tickets.length || filters.mode === "list" || !reset.hidden)) {
       wrap.replaceChildren(empty("search", "没有匹配的工单", null, button("清除筛选", "refresh", clear)))
       return
     }
@@ -307,10 +358,10 @@ function boardView(ctx) {
       wrap.replaceChildren(h("div", "ticket-list panel", items.map(item => ticketCard(ctx, item))))
       return
     }
-    const columns = b.boardColumns ?? lanes.map(([name, stage]) => ({ id: stage, stage, name }))
+    const columns = b.boardColumns
     const filtered = new Map(items.map(t => [t.id, t]))
     const visible = columns.filter(c => !c.hidden && (!phase.value ||
-      c.stage === (lane ?? lanes.find(group => group.includes(phase.value)))?.[1])).map(column => {
+      (selected ? c.id === selected.id : c.stage === lanes.find(group => group.includes(phase.value))?.[1]))).map(column => {
       const ids = b.ticketOrder?.[column.id]?.ids
       const cards = ids ? ids.map(id => filtered.get(id)).filter(Boolean)
         : items.filter(t => lanes.find(group => group.includes(t.status))?.[1] === column.stage &&
@@ -325,24 +376,19 @@ function boardView(ctx) {
         cards.length ? cards.map((item, index) => movable(ctx, ticketCard(ctx, item), visible, column, index,
           move => detail(ctx, item.id, move))) : h("p", "lane-empty", "暂无工单"))
     }))
+    if (!visible.length) {
+      wrap.replaceChildren(empty("board", "对应的看板列已隐藏", null, button("切换到列表", "list", () => {
+        filters.mode = "list"
+        ctx.redraw()
+      })))
+      return
+    }
+    laneControls(ctx, grid)
     wrap.replaceChildren(grid)
   }
   goal.onchange = phase.onchange = input.oninput = draw
-  for (const [key, title] of [["board", "看板布局"], ["list", "列表布局"]]) {
-    const btn = tool(title, key, () => { filters.mode = key; draw() })
-    btn.value = key
-    layout.append(btn)
-  }
-  const add = dispatch && button("新建工单", "plus", create, "primary", "new-ticket")
-  if (!b.tickets.length) {
-    return [empty("tasks", "还没有工单",
-      dispatch ? "写下要交付的内容和验收标准，再选择执行的 Bot 和时间。" : "项目成员派工后，可在这里查看进度。",
-      dispatch && h("div", "actions", add, button("新建目标", "flag", () => createGoal(ctx), "light", "new-goal")))]
-  }
   draw()
-  const running = new Set(b.assignments.filter(a => a.status === "running").map(a => a.botId)).size
-  return [h("div", "board-head", options, h("label", "search", icon("search"), input), reset,
-    h("span", "grow"), h("span", "hint", running + " 个 Bot 正在运行"), layout, add), wrap]
+  return [wrap]
 }
 
 export function renderWork(ctx) {

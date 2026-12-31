@@ -19,7 +19,15 @@ Open [http://127.0.0.1:4317](http://127.0.0.1:4317). On first launch, create the
 
 The interface uses Simplified Chinese. Choose **新建项目** to create a private project. Add an overview, priority, and dates. You start as the project lead and can change the lead later in **概览**.
 
-Expand a project in the sidebar to see its tickets. **全部工单** lists tickets across your projects. Search by project, ticket title, number, or Bot. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
+Expand a project in the sidebar to see its tickets. **全部工单** lists tickets across your projects. Search by project, ticket title, number, or agent. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
+
+## Project workflow and board
+
+- Open **项目属性 → 工作流** on the overview or **… → 工作流** in the project header. Each row explains who handles a stage. In ticket properties, choose **工作流 → 跟随项目** to see the current stage. Click a column in the overview progress section to filter tickets. Switch between board and list in **工单看板**.
+- Project administrators can rename, hide, and reorder columns under **工作流 → 自定义列**. They can also add and remove manual columns for that project. Removing one returns its tickets to **待办**. Built-in columns cannot be deleted. The list includes hidden columns.
+- **待规划** is the backlog. **待办** is the default for new tickets. Dispatchers can sort in a column and move tickets between these columns, **已阻塞**, and custom columns. Use the move handle for keyboard access. A drop on **待执行** or **进行中** requires agent selection and confirmation. Only the device can start execution.
+- Drag scheduled or queued tickets back to a manual column to confirm cancellation. Reviewers can drag a delivery from **待验收** to **已验收** to confirm acceptance, or back to a manual column to request rework with a reason. Moving between manual columns never starts an agent.
+- Click a ticket to open its permanent page. Shift-click previews it on the right. Cmd/Ctrl-click opens a new tab. During execution, the project event stream updates elapsed time, tool activity, and partial response text. The page continues polling during a disconnect.
 
 ## Give people access
 
@@ -32,7 +40,7 @@ In **项目权限**, grant roles to people or teams. A person's direct and team 
 | Viewer · 只读成员 | Read project content and delivery history. |
 | Dispatcher · 派工人 | View the project, create goals and tickets, dispatch work, and cancel work before it starts. |
 | Reviewer · 验收人 | View the project, accept deliveries, and return them for rework. |
-| Project administrator · 项目管理员 | Dispatch and review work. Manage project settings, permissions, devices, bots, and knowledge. Only individuals can hold this role. |
+| Project administrator · 项目管理员 | Dispatch and review work. Manage project settings, permissions, devices, agents, and knowledge. Only individuals can hold this role. |
 
 The project lead is a planning field and grants no permissions. Marking a project as paused does not stop its queue.
 
@@ -50,7 +58,7 @@ Only connect trusted projects and workspaces. A job can modify files, use tools,
 ./dubhive daemon start
 ```
 
-When the device appears online, create a **Bot**, write its instructions, and bind it to the device. Each device runs one assignment at a time.
+As project administrator, choose **智能体 → 新建智能体**. Enter the agent name and instructions, choose a device, and select its registered Skills and MCP connections. You can also create an agent with the plus button beside **项目资源** or directly in the ticket's dispatch form. Save a draft without a device and use **绑定设备** later. Each device runs one assignment at a time.
 
 ### Local configuration
 
@@ -62,15 +70,15 @@ To configure local resources, add `--config` with the absolute path of a JSON fi
 | `skills` | An array of objects with `id`, `name`, `version`, and `text`. The CLI adds selected Skill text to the prompt locally. |
 | `mcp` | An array of objects with `id`, `name`, `tools`, `command`, and optional `args`. Use an absolute executable path. Set `tools` to an array of all tool names authorized for this connection. |
 
-Select registered resources when editing a Bot. Bamboo ACP does not accept per-session MCP connections. A compatible custom agent receives each selected MCP server in full. Enforce tool restrictions on that server. The CLI cancels interactive ACP permission requests.
+Select registered resources when editing a agent. Bamboo ACP does not accept per-session MCP connections. A compatible custom agent receives each selected MCP server in full. Enforce tool restrictions on that server. The CLI cancels interactive ACP permission requests.
 
-Registration sends device and agent labels, the workspace folder name, and resource metadata to Dubhive. Executable paths, arguments, and Skill text stay in the local configuration. The agent can include sensitive content in its response. Project members can read delivery text.
+Registration sends device and agent labels, the workspace folder name, and resource metadata to Dubhive. Executable paths, arguments, and Skill text stay in the local configuration. The agent can include sensitive content in its response. Project members can read live previews and delivery text.
 
 ## Dispatch and review a ticket
 
-1. In **工单**, create a ticket with a title and acceptance criteria. Optionally create a goal in **目标** first and select it when creating the ticket.
-2. Open the ticket and select its Bot. Check the device and workspace. Attach the project overview or entries from **知识库** only if needed. Dispatch captures the selected versions.
-3. Choose **确认派工** to queue the job now, or **指定时间派工** to schedule it once in your browser's time zone. You can cancel before execution starts. If the device misses the one-hour start window, the ticket returns to **待安排**.
+1. In **工单看板**, create a ticket with a title and acceptance criteria. Optionally create a goal in **目标** first and select it when creating the ticket.
+2. Open the ticket and select its agent. Check the device and workspace. Attach the project overview or entries from **知识库** only if needed. Dispatch captures the selected versions.
+3. Choose **确认派工** to queue the job now, or **指定时间派工** to schedule it once in your browser's time zone. You can cancel before execution starts. If the device misses the one-hour start window, the ticket returns to **待办**.
 4. Open the delivery in **待我验收** or the ticket. Check the text against the acceptance criteria. Choose **验收通过**, or enter a reason and choose **退回返工**. Dispatch the next attempt manually. The agent receives the latest rework note without the previous delivery text. Earlier attempts stay in the ticket history.
 
 ## Local data and recovery

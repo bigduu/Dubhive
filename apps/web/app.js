@@ -4,7 +4,11 @@ import { activity, directory, inbox, overview, properties } from "./projects.js"
 import { projectForm } from "./onboarding.js"
 import { navigation, workspace, workList, renderShell, findWork } from "./shell.js"
 import { createTicket, renderWork, detail } from "./work.js"
-import { renderSettings } from "./settings.js"
+import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from "./ticket.js"
+import { disconnect, subscribe, updateFeeds, agents } from "./live.js"
+import { isDragging, cancelDrag } from "./dnd.js"
+import { editColumns, workflow } from "./columns.js"
+import { configureAgent, renderSettings } from "./settings.js"
 
 const $ = selector => document.querySelector(selector)
 const modal = $("#modal")
@@ -12,7 +16,7 @@ const session = $("#session")
 const shell = $("#shell")
 const page = $("#page")
 const tabs = {
-  overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["Bot", "bot"],
+  overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["智能体", "bot"],
   knowledge: ["知识库", "book"], devices: ["执行设备", "device"], access: ["项目权限", "lock"],
 }
 let board, edit, timer, toastTimer
@@ -20,9 +24,10 @@ let projectId = new URL(location.href).searchParams.get("project")
 const narrow = matchMedia("(max-width: 1099px)")
 const compact = matchMedia("(max-width: 620px)")
 const smallProject = matchMedia("(max-width: 799px)")
-smallProject.onchange = () => display()
+smallProject.onchange = () => { if (!busyEditing()) display() }
 document.documentElement.dataset.theme = localStorage.getItem("dubhive.theme") === "light" ? "light" : "dark"
 function toggleTheme() {
+  if (guardEditor()) return
   const root = document.documentElement
   root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"
   localStorage.setItem("dubhive.theme", root.dataset.theme)
@@ -31,6 +36,9 @@ function toggleTheme() {
 }
 const requested = new URL(location.href).searchParams.get("view")
 let tab = Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
+const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
+let ticketId = new URL(location.href).searchParams.get("ticket")
+if (projectId && ticketId) tab = "ticket"
 let filters = {}
 let serial = 0, saving = false
 
@@ -66,13 +74,13 @@ function closeModal() {
 modal.oncancel = event => { event.preventDefault(); closeModal() }
 
 function dialog(config) {
-  if (saving) return
+  if (saving || guardEditor()) return
   const { title, eyebrow, fields, actions, drawer, wide, watch, onSubmit, init } = config
   const fail = h("p", { className: "error", role: "alert", hidden: true })
   const cancel = button("取消", null, closeModal)
   const fieldset = h("fieldset", "",
     h("header", "dialog-head", h("div", "", eyebrow && h("div", "eyebrow", eyebrow),
-      h("h2", { id: "modal-title" }, title)), tool("关闭", "cross", closeModal)),
+      h("h2", { id: "modal-title" }, title)), config.expand, tool("关闭", "cross", closeModal)),
     h("div", "dialog-body", ...fields),
     h("footer", { className: "dialog-foot", hidden: !actions?.length }, fail,
       h("div", "actions", !drawer && onSubmit && cancel, actions)))
@@ -109,13 +117,17 @@ function watchDialog() {
 function chooseProject(id) {
   projectId = id
   const url = new URL(location.href)
-  if (id && Object.hasOwn(tabs, tab)) url.searchParams.set("project", id)
+  if (tab === "ticket" && ticketId) url.searchParams.set("ticket", ticketId)
+  else url.searchParams.delete("ticket")
+  if (id && localView(tab)) url.searchParams.set("project", id)
   else url.searchParams.delete("project")
   if (tab === "projects") url.searchParams.delete("view")
   else url.searchParams.set("view", tab)
-  if (url.href !== location.href) history.replaceState(null, "", url)
+  if (url.href !== location.href) history.replaceState({}, "", url)
 }
 function reset() {
+  disconnect()
+  cancelDrag()
   closeModal()
   menu(false)
   board = null
@@ -252,7 +264,7 @@ function scope(view, create = false) {
     await activate(id, view)
     if (create && tab === view && board?.projectId === id && board.permissions.includes("dispatch")) createTicket(context())
   }
-  const selected = choices.find(p => Object.hasOwn(tabs, tab) && p.id === projectId)
+  const selected = choices.find(p => localView(tab) && p.id === projectId)
   if (selected || choices.length === 1) return choose((selected ?? choices[0]).id)
   if (!board.projects.length) return newProject()
   dialog({
@@ -265,7 +277,7 @@ function scope(view, create = false) {
 const newTicket = () => scope("board", true)
 
 async function activate(id, view = "overview") {
-  if (saving) return
+  if (saving || guardEditor()) return
   if (id === projectId) return navigate(view)
   const { directory, expanded } = filters
   reset()
@@ -275,21 +287,54 @@ async function activate(id, view = "overview") {
   await refresh()
 }
 
-async function openTicket(row, target = "board") {
-  await activate(row.projectId, target)
-  if (tab !== target || board?.projectId !== row.projectId) return
-  if (!board.tickets.some(t => t.id === row.id)) return toast("工单已不存在或访问权限已变更。")
-  detail(context(), row.id)
+function savePosition() {
+  history.replaceState({ ...history.state, scrollTop: page.scrollTop,
+    laneScroll: page.querySelector(".lanes")?.scrollLeft }, "")
 }
 
-async function openReview(row) {
-  await activate(row.projectId, "inbox")
-  if (tab !== "inbox" || board?.projectId !== row.projectId) return
-  if (!board.reviews.some(item => item.id === row.id)) return toast("这份交付已处理或验收权限已变更。")
-  detail(context(), row.id)
+async function openTicket(row, target = "board", event) {
+  if (saving || guardEditor()) return
+  if (event?.metaKey || event?.ctrlKey) {
+    window.open(ticketUrl(row), "_blank", "noopener")
+    return
+  }
+  if (event?.shiftKey) {
+    if (board.projectId !== row.projectId) await activate(row.projectId, target)
+    if (board?.projectId !== row.projectId) return
+    menu(false)
+    return detail(context(), row.id)
+  }
+  savePosition()
+  ticketId = row.id
+  const url = ticketUrl(row)
+  if (url.href !== location.href) history.pushState({ fromWork: true }, "", url)
+  await activate(row.projectId, "ticket")
 }
+
+function goBack() {
+  if (history.state?.fromWork) history.back()
+  else navigate("board")
+}
+
+window.addEventListener("popstate", async () => {
+  if (!board?.user) return
+  if (saving || busyEditing()) { chooseProject(projectId); return }
+  const params = new URL(location.href).searchParams
+  const view = params.get("view")
+  const position = history.state
+  ticketId = params.get("ticket")
+  const key = localView(view) || Object.hasOwn(workspace, view) ? view : params.get("project") ? "overview" : "projects"
+  await activate(params.get("project") || board.projectId, key)
+  if (position?.scrollTop) page.scrollTop = position.scrollTop
+  const grid = page.querySelector(".lanes")
+  if (grid && position?.laneScroll) grid.scrollLeft = position.laneScroll
+})
+
+const openReview = (row, event) => openTicket(row, "inbox", event)
 
 function navigate(name) {
+  if (saving || guardEditor()) return
+  cancelDrag()
   menu(false)
   closeModal()
   tab = name
@@ -298,20 +343,91 @@ function navigate(name) {
   page.scrollTo(0, 0)
 }
 
+function busyEditing() {
+  return !!document.querySelector("[data-project-editing]")
+}
+
+function guardEditor() {
+  if (!busyEditing()) return false
+  toast("请先保存或取消当前编辑。")
+  return true
+}
+
+async function scopedSave(command) {
+  if (!board?.user || saving) return false
+  const previous = projectId
+  clearTimeout(timer)
+  ++serial
+  saving = true
+  try {
+    const data = await api("/projects/" + encodeURIComponent(projectId) + "/" + command.path, command.data)
+    if (command.success) toast(command.success)
+    command.after?.(data)
+  } catch (cause) {
+    saving = false
+    if (cause.status === 401 || cause.status === 403 || cause.status === 404) await refresh()
+    else timer = setTimeout(refresh, 2200)
+    toast(cause.status ? cause.message : "没有收到服务回执，请核对结果。")
+    return false
+  }
+  saving = false
+  await refresh(true)
+  return previous === projectId && !!board?.user
+}
+
 function context() {
   return { board, tab, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openReview, openTicket, redraw: display, toast,
-    newProject, newTicket, scope, menu, refresh, toggleTheme }
+    newProject, newTicket, scope, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
+    newAgent: after => configureAgent(context(), typeof after === "function" ? after : null),
+    submitCommand: mutate,
+    reorder: async (path, data) => {
+      if (saving) throw new Error("请等待当前操作完成。")
+      try { await api("/projects/" + encodeURIComponent(projectId) + "/" + path, data) }
+      finally { await refresh() }
+    } }
 }
 
-function projectTabs(manage) {
-  const visible = Object.entries(tabs).filter(([key]) => key !== "access" || manage)
-  return h("nav", { id: "tabs", "aria-label": "项目导航" }, visible.map(([key, [label]]) => {
-    const el = navigation(label, null, () => navigate(key), tab === key)
-    if (key === "board") el.append(h("small", "", board.tickets.length))
+function projectTabs(manage, ctx) {
+  const primary = ["overview", "board", "bots"]
+  const tabsBar = h("nav", { id: "tabs", "aria-label": "项目导航" })
+  const secondary = h("div", "view-choices")
+  for (const [key, [label, glyph]] of Object.entries(tabs)) {
+    if (key === "access" && !manage) continue
+    const pin = primary.includes(key) || tab === key
+    const text = key === "board" ? (filters.mode === "list" ? "工单列表" : "工单看板") : label
+    const el = navigation(text, pin ? null : glyph, () => navigate(key), tab === key)
     el.dataset.tab = key
-    return el
-  }))
+    if (key === "board" && tab === "board") {
+      el.append(icon("chevron"))
+      const modes = h("div", "view-choices")
+      for (const [value, title, shape] of [["board", "工单看板", "board"], ["list", "工单列表", "list"]]) {
+        const action = navigation(title, shape, () => { filters.mode = value; display() }, (filters.mode ?? "board") === value)
+        action.value = value
+        modes.append(action)
+      }
+      if (manage) modes.append(toolLink("自定义列", "display", () => editColumns(ctx), "board-settings"))
+      tabsBar.append(popup(el, modes))
+    } else (pin ? tabsBar : secondary).append(el)
+  }
+  secondary.prepend(toolLink("工作流", "workflow", () => workflow(ctx), "project-workflow"))
+  if (manage) secondary.append(toolLink("新建智能体", "bot", () => ctx.newAgent(), "quick-agent"))
+  return [tabsBar, popup(tool("更多项目操作", "more", null, "project-more"), secondary, "project-menu")]
+}
+
+function toolLink(text, glyph, fn, id) {
+  return button(text, glyph, () => { dismiss(); fn() }, "nav-link", id)
+}
+
+function projectAside(ctx) {
+  const pane = properties(ctx)
+  if (tab !== "overview") {
+    pane.classList.add("sheet")
+    pane.prepend(h("header", "side-head", icon("doc"), h("strong", "grow", "概览"),
+      button("活动", "pulse", () => navigate("activity"), "quiet"),
+      tool("关闭概览", "cross", () => { if (!guardEditor()) { filters.showPanel = false; display() } })))
+  }
+  return pane
 }
 
 function display() {
@@ -322,14 +438,21 @@ function display() {
   if (tab === "access" && !manage) tab = "overview"
   const item = projects.find(p => p.id === projectId)
   if (!item && !Object.hasOwn(workspace, tab)) tab = "projects"
-  const project = tabs[tab] && item
+  const ticket = tab === "ticket" && board.tickets.find(t => t.id === ticketId)
+  if (tab === "ticket" && !ticket) {
+    tab = "board"
+    chooseProject(projectId)
+    toast("当前项目找不到该工单。")
+  }
+  const project = localView(tab) && item
   const title = project?.name ?? workspace[tab][0]
-  document.title = title + " · Dubhive"
+  document.title = (ticket ? issueCode(ticket) + " · " + ticket.title : title) + " · Dubhive"
   const focus = document.activeElement
   const lastSearch = $("main input[type=search]")
   const scroll = page.querySelector(".lanes")?.scrollLeft
   const topbar = $("#topbar")
-  const showPanel = project && !smallProject.matches && (filters.showPanel ?? tab === "overview")
+  const panelKey = ticket ? "showTicketPanel" : "showPanel"
+  const showPanel = !!project && !smallProject.matches && (filters[panelKey] ?? (tab === "overview" || !!ticket))
   const ctx = context()
   dismiss()
   renderShell(ctx, project)
@@ -338,26 +461,40 @@ function display() {
   toggle.setAttribute("aria-controls", "rail")
   topbar.replaceChildren(toggle)
   if (project) {
-    const switcher = button([h("strong", "truncate", title), icon("chevron")], "folder", null, "header-title")
-    topbar.append(popup(switcher, h("div", "view-choices", button("全部项目", "portfolio", () => navigate("projects"), "result"),
-      projects.map(p => button(h("span", "truncate", p.name), "folder", () => activate(p.id), "result")))),
-      projectTabs(manage), h("span", "grow"))
-    if (!manage) topbar.append(h("span", "role", [permissions.includes("dispatch") && "可派工",
-      permissions.includes("review") && "可验收"].filter(Boolean).join(" · ") || "只读"))
-    const panel = tool("项目属性与资源", "panel", () => {
+    const panel = tool(ticket ? "工单属性" : "项目属性与资源", ticket || tab === "overview" ? "panel" : "doc", () => {
+      if (guardEditor()) return
       if (smallProject.matches) {
-        const show = next => dialog({ title: next.board.projects.find(p => p.id === next.board.projectId).name,
-          drawer: true, fields: [properties(next)],
-          watch: b => [b.profiles, b.stats, b.devices, b.bots, b.knowledge, b.grants], live: show })
+        const show = next => dialog({
+          title: ticket ? "工单属性" : "项目概览",
+          drawer: true, className: "mobile-side",
+          fields: [ticket ? ticketProperties(next, next.board.tickets.find(t => t.id === ticket.id)) : properties(next)],
+          watch: b => [b.profiles, b.stats, b.devices, b.bots, b.knowledge, b.grants, b.boardColumns, ticket && b.tickets], live: show })
         show(ctx)
       } else {
-        filters.showPanel = !showPanel
+        filters[panelKey] = !showPanel
         display()
       }
     }, "properties-toggle")
     panel.setAttribute("aria-expanded", String(showPanel))
-    topbar.append(panel)
-    if (ctx.can("dispatch") && tab !== "board") topbar.append(tool("新建工单", "plus", newTicket, "new-ticket"))
+    if (ticket) {
+      topbar.replaceChildren(...ticketHeader(ctx, ticket, toggle, panel).filter(Boolean))
+    } else {
+      const switcher = button(h("strong", "truncate", title), "folder", null, "header-title")
+      switcher.title = title + " · 切换项目"
+      ctx.boardControls = h("div", "board-tools")
+      const activity = agents(ctx)
+      topbar.append(popup(switcher, h("div", "view-choices", button("全部项目", "portfolio", () => navigate("projects"), "result"),
+        projects.map(p => button(h("span", "truncate", p.name), "folder", () => activate(p.id), "result")))),
+        ...projectTabs(manage, ctx), ctx.boardControls, h("span", "grow"))
+      if (!manage) topbar.append(h("span", "role", [ctx.can("dispatch") && "可派工", ctx.can("review") && "可验收"].filter(Boolean).join(" · ") || "只读"))
+      if (activity) topbar.append(activity)
+      if (tab !== "overview") {
+        panel.classList.add("side-button")
+        panel.append(h("span", "", "概览"))
+      }
+      topbar.append(panel)
+      if (ctx.can("dispatch")) topbar.append(tool("新建工单", "new", newTicket, "new-ticket"))
+    }
   } else {
     const titleButton = button([h("strong", "truncate", title), icon("chevron")], workspace[tab][1], null, "header-title")
     const choices = Object.entries(workspace).filter(([key]) => key !== "teams" || board.user.admin)
@@ -368,14 +505,14 @@ function display() {
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
   }
-  const content = tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
+  const content = ticket ? [ticketPage(ctx, ticket)] : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
     : ["issues", "running", "scheduled"].includes(tab) ? workList(ctx)
     : ["board", "goals"].includes(tab) ? renderWork(ctx) : renderSettings(ctx)
   page.dataset.view = tab
-  page.replaceChildren(...content)
+  if (page.firstChild !== content[0] || content.length !== 1) page.replaceChildren(...content)
   $("main > .properties")?.remove()
-  if (showPanel) $("main").append(properties(ctx))
+  if (showPanel) $("main").append(ticket ? ticketProperties(ctx, ticket) : projectAside(ctx))
   const lanes = page.querySelector(".lanes")
   if (scroll && lanes) lanes.scrollLeft = scroll
   const search = $("main input[type=search]")
@@ -391,13 +528,13 @@ function display() {
     }
   }
   const selected = $("#tabs [aria-current]")
-  if (selected) selected.parentNode.scrollLeft = Math.max(0, selected.offsetLeft - selected.parentNode.clientWidth / 2)
+  if (selected && compact.matches) selected.scrollIntoView({ inline: "nearest", block: "nearest" })
 }
 
 function signature(data) {
-  return JSON.stringify(data, (key, value) => key === "lastSeenAt" ? String(value).slice(0, 16) : value)
+  return JSON.stringify(data, (key, value) => key === "progress" ? undefined : key === "lastSeenAt" ? String(value).slice(0, 16) : value)
 }
-async function refresh() {
+async function refresh(force = false) {
   if (saving) return
   clearTimeout(timer)
   const mine = ++serial
@@ -422,9 +559,13 @@ async function refresh() {
       return refresh()
     }
     if (projectId && projectId !== next.projectId) throw Object.assign(new Error(), { status: 403 })
-    if (board?.user && signature(next.permissions) !== signature(board.permissions)) closeModal()
-    const changed = signature(next) !== signature(board)
+    const changedRole = board?.user && signature(next.permissions) !== signature(board.permissions)
+    if (changedRole) { closeModal(); cancelDrag() }
+    if (!force && !changedRole && (isDragging() || busyEditing() || $(".properties .pop-body:not([hidden])"))) return
+    const changed = force || signature(next) !== signature(board)
     board = next
+    subscribe(() => board, refresh)
+    updateFeeds(board)
     message($("#network"))
     if (!changed) return
     if (projectId !== board.projectId) chooseProject(board.projectId)

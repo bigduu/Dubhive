@@ -157,36 +157,6 @@ main > .properties {
 .project-activity { margin: 24px auto 0; max-width: 890px; }
 .project-activity h2 { margin-bottom: 16px; }
 .project-activity .activity { margin-bottom: 4px; }
-#page[data-view=board] { padding: 12px 14px; container-type: inline-size; }
-#page[data-view=board] .lane { border-radius: 9px; }
-@container (min-width: 606px) {
-  #page[data-view=board] .lanes:not(.single) .lane { min-height: calc(100dvh - 180px); }
-}
-#page[data-view=board] .lane-head h3 { font-size: 13px; }
-.board-head .search { width: min(210px, 28cqi); max-width: none; }
-#page .board-head { gap: 8px; flex-wrap: nowrap; margin-bottom: 12px; }
-.board-head .pop-body { padding: 9px; width: min(270px, 80cqi); z-index: 2; }
-.board-head .applied { color: var(--accent); background: var(--wash); }
-#page .board-head .primary { flex: none; }
-#page .board-head .search { flex-shrink: 1; min-width: 0; }
-#page .board-head .search input { width: 100%; }
-#page .board-head .segmented { flex: none; }
-#page .board-head .hint { white-space: nowrap; }
-#page .board-head .search input { font-size: 13px; }
-@container (max-width: 460px) {
-  #page .board-head .search { width: 130px; }
-  #page .board-head .primary { font-size: 0; gap: 0; padding: 7px; }
-  #page .board-head .primary .icon { height: 18px; width: 18px; }
-  #page .board-head { gap: 4px; }
-}
-@container (max-width: 870px) {
-  #page[data-view=board] .board-head .hint { display: none; }
-  #page[data-view=board] .lanes:not(.single) { grid-template-columns: repeat(5,minmax(136px,1fr)); gap: 8px; }
-}
-@container (max-width: 605px) {
-  #page[data-view=board] .lanes:not(.single) { grid-template-columns: minmax(0,1fr); }
-  #page[data-view=board] .lane { min-height: auto; }
-}
 /* Project inspector: the board keeps common fields in a single row. */
 .project-aside { min-width: 0; container: inspector / inline-size; font-size: 13px; }
 main .project-aside { padding: 19px clamp(16px, 1.8vw, 28px); }

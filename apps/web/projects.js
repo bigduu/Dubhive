@@ -1,4 +1,5 @@
 import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.js"
+import { workflow } from "./columns.js"
 import { createGoal } from "./work.js"
 import { projectForm, welcome } from "./onboarding.js"
 import { dismiss, popup } from "./popup.js"
@@ -104,7 +105,7 @@ export function inbox({ board: b, openReview }) {
   const projects = new Map(b.projects.map(x => [x.id, x]))
   return b.reviews.length ? [h("div", "review-list", b.reviews.map(row => {
     const p = projects.get(row.projectId)
-    return h("button", { className: "inbox-row", type: "button", onclick: () => openReview(row) },
+    return h("button", { className: "inbox-row", type: "button", onclick: event => openReview(row, event) },
       h("span", "project-name", mark(p), h("span", "truncate", p.name)),
       h("code", "", code(row)), h("strong", "grow", row.title),
       h("span", "attachment", icon("bot"), row.botName + " · 第 " + row.generation + " 轮"),
@@ -211,16 +212,18 @@ export function activity(ctx) {
 }
 
 function metrics(ctx) {
-  const { tickets, stats, projectId } = ctx.board
+  const { stats, projectId, boardColumns, ticketOrder } = ctx.board
   const counts = stats[projectId]
   const percent = counts.total ? Math.round(100 * counts.accepted / counts.total) + "%" : "—"
-  const lanes = [["backlog", "待安排"], ["queued", "待执行", "scheduled"], ["running", "进行中", "unknown"],
-    ["review", "待验收"], ["accepted", "已验收"]]
   return section(ctx, "progress", "工单进度", [
-    progress(counts), lanes.map(([status, title, extra]) => {
-      const n = tickets.filter(t => t.status === status || t.status === extra).length
-      return button([h("i"), h("span", "grow", title), h("strong", "", n)], null,
-        () => showTickets(ctx, extra ? "lane:" + status : status), "metric " + status)
+    progress(counts), boardColumns.map(({ id, name, stage, hidden }) => {
+      const n = ticketOrder[id].ids.length
+      if (hidden && !n) return null
+      return button([h("i"), h("span", "grow truncate", name), hidden && h("small", "hint", "已隐藏"), h("strong", "", n)],
+        null, () => {
+          if (hidden) ctx.filters.mode = "list"
+          showTickets(ctx, "column:" + id)
+        }, "metric " + stage)
     })], h("span", "progress-percent", percent))
 }
 
@@ -233,9 +236,11 @@ export function properties(ctx) {
   const field = key => projectField(ctx, key)
   const access = manage && button([icon("lock"), h("span", "grow", "成员与权限"), b.grants.length, icon("right")],
     null, () => navigate("access"), "resource")
+  const flow = button([icon("workflow"), h("span", "grow", "工作流"), b.boardColumns.length + " 列", icon("right")],
+    null, () => workflow(ctx), "resource")
   const aside = h("div", "project-aside")
   if (compact) {
-    const extra = h("div", "more-fields", field("priority"), field("startDate"), access)
+    const extra = h("div", "more-fields", field("priority"), field("startDate"), flow, access)
     const more = button(["更多属性", icon("right")], null, () => {
       filters.moreProperties = !filters.moreProperties
       sync()
@@ -252,7 +257,7 @@ export function properties(ctx) {
         h("small", "", "v" + b.profiles[b.projectId].revision + " · 派工时可附加项目概述")), resources(ctx, true), metrics(ctx))
   } else {
     aside.append(section(ctx, "properties", "项目属性",
-      [...["status", "priority", "leadId", "startDate", "targetDate"].map(field), access], edit), metrics(ctx))
+      [...["status", "priority", "leadId", "startDate", "targetDate"].map(field), flow, access], edit), metrics(ctx))
   }
   return h("aside", "properties", aside)
 }

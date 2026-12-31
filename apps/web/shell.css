@@ -141,31 +141,3 @@ main {
   .clear-query { font-size: 0; }
   .clear-query .icon { width: 16px; }
 }
-
-#topbar:has(#tabs) .popup { max-width: clamp(150px,20vw,260px); }
-#topbar .role { font-size: 12px; white-space: nowrap; }
-#topbar #properties-toggle .icon { transform: scaleX(-1); }
-#tabs {
-  position: relative; display: flex; min-width: 0; align-items: stretch; margin-left: 9px;
-  overflow-x: auto; scrollbar-width: none; height: 100%; flex-shrink: 0;
-}
-#tabs .nav-link {
-  font-size: 13px; white-space: nowrap; flex: none; border-bottom: 2px solid transparent;
-  border-radius: 0; color: var(--muted); padding: 2px 10px 0; gap: 4px; font-weight: 460;
-}
-#tabs .nav-link:hover { color: var(--ink); background: var(--hover); }
-#tabs .nav-link[aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 560; }
-#tabs .nav-link:focus-visible { outline-offset: -3px; }
-#tabs small { color: var(--muted); font-size: 11px; }
-#page:where([data-view=goals],[data-view=knowledge],[data-view=bots],[data-view=devices],[data-view=access]) { padding-top: 20px; }
-@media (max-width: 1199px) {
-  #tabs .nav-link { padding-inline: 7px; }
-  #topbar .role { display: none; }
-}
-@media (max-width: 799px) {
-  #topbar:has(#tabs) { height: 85px; flex-wrap: wrap; gap: 0; align-content: flex-end; }
-  #topbar:has(#tabs) .popup { max-width: calc(100% - 110px); }
-  #tabs { order: 9; flex-basis: 100%; height: 40px; margin: 7px 0 0; }
-  #tabs .nav-link { font-size: 12px; }
-  #tabs small { display: none; }
-}

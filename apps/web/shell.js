@@ -24,9 +24,9 @@ export function findWork(ctx, initial = "") {
   const { board: b, dialog, activate } = ctx
   const names = projectNames(b)
   const results = h("div", "results")
-  const input = h("input", { type: "search", placeholder: "按项目、工单标题、编号或 Bot 搜索",
+  const input = h("input", { type: "search", placeholder: "按项目、工单标题、编号或智能体搜索",
     "aria-label": "搜索工作空间", value: initial })
-  const open = fn => () => { ctx.closeModal(); fn() }
+  const open = fn => event => { ctx.closeModal(); fn(event) }
   function draw() {
     const term = input.value.trim().toLocaleLowerCase()
     const matches = text => text.toLocaleLowerCase().includes(term)
@@ -36,7 +36,7 @@ export function findWork(ctx, initial = "") {
     if (projects.length) results.append(h("small", "", "项目"), ...projects.map(p =>
       button(h("span", "truncate", p.name), "folder", open(() => activate(p.id)), "result")))
     if (tickets.length) results.append(h("small", "", term ? "工单" : "最近更新"),
-      ...tickets.map(row => ticketButton(ctx, names, row, open(() => ctx.openTicket(row)))))
+      ...tickets.map(row => ticketButton(ctx, names, row, open(event => ctx.openTicket(row, "board", event)))))
     if (!results.childElementCount) results.append(hint(term ? "没有匹配的项目或工单" : "还没有项目"))
     results.scrollTop = 0
   }
@@ -69,7 +69,7 @@ export function workList(ctx) {
   }[tab], null, b.projects.some(p => b.projectActions[p.id].dispatch) &&
     button("新建工单", "plus", ctx.newTicket, "light"))]
   return [h("div", "work-index", rows.map(row => h("button", {
-    type: "button", className: "index-row", onclick: () => openTicket(row, tab),
+    type: "button", className: "index-row", onclick: event => openTicket(row, tab, event),
   }, h("code", "", code(row)), h("span", "work-state", point(row), phases[row.status]),
   h("span", "truncate grow", row.title), h("span", "truncate", names.get(row.projectId)),
   h("span", "truncate", row.botName || "未派工"), h("time", "", stamp(tab === "scheduled" ? row.runAt : row.updatedAt)))))]
@@ -88,7 +88,7 @@ function tree(ctx, project) {
     if (!rows.length) return link
     const children = h("div", { className: "branches", hidden: !expanded.has(p.id) },
       rows.slice(0, 5).map(row => button([point(row), h("span", "truncate", row.title)],
-        null, () => openTicket(row), "nav-link")),
+        null, event => openTicket(row, "board", event), "nav-link")),
       rows.length > 5 && button("查看全部 " + rows.length + " 张工单", null, () => activate(p.id, "board"), "nav-link"))
     const toggle = tool("展开或收起「" + p.name + "」的工单", "right", () => {
       if (children.hidden) expanded.add(p.id)
@@ -122,7 +122,7 @@ function dock(ctx) {
   return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间  ⌘ K", "search", () => findWork(ctx), "search-all"),
     h("div", "dock-gap"),
     shortcut("工作", "tasks", "work", () => ctx.menu(true), !["teams","bots","devices","knowledge","scheduled"].includes(tab)),
-    resource("知识库", "doc", "knowledge"), resource("Bot", "bot", "bots"), resource("执行设备", "device", "devices"),
+    resource("知识库", "doc", "knowledge"), resource("智能体", "bot", "bots"), resource("执行设备", "device", "devices"),
     shortcut("已预约", "clock", "scheduled", () => navigate("scheduled")),
     h("span", "grow"),
     tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme"),
@@ -146,7 +146,7 @@ export function renderShell(ctx, project) {
     h("div", "rail-label", h("span", "", "收件箱"), tool("刷新", "refresh", ctx.refresh, "refresh")),
     inbox,
     ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), h("span", "truncate", row.title)],
-      null, () => ctx.openReview(row), "nav-link preview-item")),
+      null, event => ctx.openReview(row, event), "nav-link preview-item")),
     h("div", "rail-label", "视图", tool("新建工单", "plus", ctx.newTicket)),
     h("nav", { "aria-label": "空间视图" }, ...["projects", "issues", "running", "scheduled"].map(nav)),
     h("div", "rail-label", "项目", tool("新建项目", "plus", newProject, "new-project")),

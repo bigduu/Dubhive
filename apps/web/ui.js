@@ -12,6 +12,8 @@ export function h(tag, props = {}, ...children) {
 }
 
 const paths = {
+  more: "M4 12h.8M11.6 12h.8M19.2 12h.8",
+  expand: "M14 4h6v6m0-6L4 20m0-6v6h6",
   portfolio: "M3 6q0-2 2-2h4l2 3h8q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM8 15v-2m4 3v-6m4 5v-3",
   new: "M11 5H6q-2 0-2 2v11q0 2 2 2h11q2 0 2-2v-5M10 11l8-8 3 3-8 8-4 1Z",
   tasks: "M9 5H7q-2 0-2 2v12q0 2 2 2h10q2 0 2-2V7q0-2-2-2h-2M9 3h6v4H9zM9 13l2 2 4-4",
@@ -21,6 +23,7 @@ const paths = {
   display: "M7 3h10q4 0 4 4v10q0 4-4 4H7q-4 0-4-4V7q0-4 4-4M3 9h18M3 15h18",
   history: "M3 5v5h5M3 10a9 9 0 1 1 1 7M12 7v5l3 2",
   help: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M9 9a3 3 0 1 1 4 3q-1 .4-1 2m0 3v.1",
+  workflow: "M3 3h7v7H3zM14 14h7v7h-7zM6.5 10v4q0 3.5 3.5 3.5h4",
   timeline: "M3 4h10v3H3zm5 6h10v3H8zm5 6h8v3h-8z",
   folder: "M3 7V5a1 1 0 011-1h5l2.5 3H20a1 1 0 011 1v10a2 2 0 01-2 2H5a2 2 0 01-2-2V7Zm0 2h18",
   inbox: "M8 14H3l3-10h12l3 10h-5l-2 3h-4Zm-5 0v5a1 1 0 001 1h16a1 1 0 001-1v-5",
