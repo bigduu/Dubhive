@@ -1,0 +1,66 @@
+import { h, hint, select } from "./ui.js"
+
+const status = {
+  ready: ["可选", ""],
+  login_required: ["需登录", "请在设备上登录"],
+  missing_adapter: ["缺少适配器", "请安装 ACP 适配器"],
+  unavailable: ["不可用", "请检查安装和执行权限"],
+  missing: ["未安装", "请在设备上安装命令行工具"],
+}
+export const harnessState = item => status[item?.status] ?? status.unavailable
+export const authHint = "“可选”表示通过本机检测。账号授权与额度请在设备上确认。"
+
+// Devices registered before discovery exposed just one fixed execution target.
+// An explicit selection must never silently move to another harness.
+export function harnessFor(device, id) {
+  if (!device) return
+  if (!device.harnesses) return id == null ? { name: device.harness, status: "ready", supportsMcp: device.supportsMcp } : null
+  return device.harnesses.find(item => item.id === (id ?? device.defaultHarnessId))
+}
+
+export function bindings(board) {
+  const devices = new Map(board.devices.filter(d => !d.revoked).map(d => [d.id, d]))
+  const result = new Map()
+  for (const bot of board.bots) {
+    const device = devices.get(bot.deviceId)
+    const harness = harnessFor(device, bot.harnessId)
+    if (harness?.status === "ready" && (!bot.mcp?.length || harness.supportsMcp))
+      result.set(bot.id, { ...bot, device, harness })
+  }
+  return result
+}
+
+export function inventory(device) {
+  if (!device.harnesses) return null
+  const count = device.harnesses.filter(item => item.status === "ready").length
+  return h("section", "harness-list",
+    h("div", "row", h("strong", "grow", "执行端检测"), h("span", "", count + " / " + device.harnesses.length + " 可选")),
+    h("ul", "", device.harnesses.map(item => {
+      const [label, help] = harnessState(item)
+      return h("li", { "data-harness": item.id, "data-status": item.status },
+        h("div", "harness-name", h("strong", "", item.name),
+          item.id === device.defaultHarnessId && h("small", "", "默认"),
+          item.supportsMcp && h("small", "", "MCP"),
+          item.version && h("code", "", item.version)),
+        h("div", "harness-status", help && h("span", "", help),
+          h("span", "harness-signal", label)))
+    })),
+    hint(count ? authHint : "暂时没有可选执行端。请先在设备上完成安装或登录。"))
+}
+
+export function harnessPicker(device, prior) {
+  const preferred = harnessFor(device, prior?.harnessId)
+  const ready = preferred?.status === "ready"
+  const options = device.harnesses.map(item => [item.id,
+    [item.name, item.id === device.defaultHarnessId && "默认", item.status === "ready" ?
+      item.supportsMcp && "支持 MCP" : harnessState(item)[0]].filter(Boolean).join(" · ")])
+  const picker = select("执行端", "harnessId", [
+    ["", ready ? "选择执行端" : prior ? "原执行端不可用，请重新选择" : "请选择可用执行端"], ...options,
+  ], ready ? preferred.id : "")
+  device.harnesses.forEach((item, i) => {
+    const option = picker.lastChild.options[i + 1]
+    option.disabled = item.status !== "ready"
+    option.title = harnessState(item)[1]
+  })
+  return picker
+}

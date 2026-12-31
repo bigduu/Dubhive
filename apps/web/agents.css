@@ -55,6 +55,10 @@
 .agent-editor .dialog-body { gap: 15px; padding-block: 18px; }
 .agent-editor .field { gap: 5px; }
 .agent-editor .field :is(input, textarea, select) { padding-block: 7px; }
+.agent-target { display: flex; align-items: start; flex-wrap: wrap; gap: 10px; }
+.agent-target .field { flex: 1 1 192px; min-width: 0; }
+.agent-target select { text-overflow: ellipsis; }
+.agent-facts .badge { margin-left: 8px; }
 .agent-capabilities { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .agent-note, .agent-endpoint {
   padding: 11px 13px;
@@ -68,7 +72,30 @@
 .agent-editor .choice { padding: 9px 0; }
 .agent-editor .choice > span { min-width: 0; overflow-wrap: anywhere; }
 .agent-editor .choice:last-child { padding-bottom: 4px; }
+.harness-list { min-width: 0; font-size: 12px; color: var(--muted); }
+.device .harness-list { padding: 0 20px 16px 74px; }
+.harness-list strong { color: var(--ink); font-size: 13px; font-weight: 540; }
+.harness-list ul { margin: 6px 0; padding: 0; list-style: none; }
+.harness-list li, .harness-name, .harness-status, .harness-signal {
+  display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere;
+}
+.harness-list li { justify-content: space-between; padding: 7px 0; border-top: 1px solid var(--line); }
+.harness-name small { font-size: 11px; background: var(--active); color: var(--copy); padding: 1px 5px; border-radius: 4px; }
+.harness-name code { font-size: 11px; }
+.harness-status { margin-left: auto; justify-content: flex-end; }
+.harness-signal { gap: 6px; min-width: 77px; justify-content: flex-end; color: var(--copy); }
+.harness-signal::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+[data-status=ready] .harness-signal { color: var(--blue); }
+[data-status=login_required] .harness-signal, [data-status=missing_adapter] .harness-signal { color: var(--amber); }
+[data-status] .harness-signal::before { background: currentColor; }
+.harness-list .hint { font-size: 12px; border-top: 1px solid var(--line); padding-top: 9px; }
 @media (max-width: 620px) {
+  .device .harness-list { padding-inline: 13px; }
+  .harness-signal { min-width: 0; }
+  .harness-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .harness-status { display: contents; }
+  .harness-status > :not(.harness-signal) { grid-column: 1 / -1; }
+  .harness-status .harness-signal { grid-area: 1 / 2; }
   .agent-card { padding: 13px; }
   .agent-editor .dialog-foot { padding-bottom: max(15px, env(safe-area-inset-bottom)); }
 }

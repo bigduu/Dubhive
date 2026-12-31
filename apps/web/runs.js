@@ -1,13 +1,13 @@
 import { badge, button, executionLocation, h, hint, icon, select, stamp, warning } from "./ui.js"
 import { workflowLibrary } from "./workflows.js"
+import { bindings } from "./harnesses.js"
 
-const bound = (board, step) => {
-  const bot = board.bots.find(item => item.id === step.botId && item.revision === step.botRevision)
-  const device = bot && board.devices.find(item => item.id === bot.deviceId && !item.revoked)
-  return device ? { bot, device } : null
+const bound = (bots, step) => {
+  const bot = bots.get(step.botId)
+  return bot?.revision === step.botRevision ? bot : null
 }
 
-export function workflowPicker(ctx) {
+export function workflowPicker(ctx, bots) {
   const { board: b } = ctx
   const flows = b.workflows.filter(flow => !flow.disabled)
   const selector = select("派工方式", "workflowId", [["", "单个智能体"], ...flows.map(flow =>
@@ -17,7 +17,7 @@ export function workflowPicker(ctx) {
   const manage = button("工作流库", "workflow", () => workflowLibrary(ctx), "quiet", "dispatch-library")
   return {
     selector, selected, manage, field: flows.length ? selector : null,
-    valid: flow => flow.steps.every(step => !!bound(b, step)),
+    valid: flow => flow.steps.every(step => !!bound(bots, step)),
   }
 }
 
@@ -25,22 +25,22 @@ function marker(index, complete) {
   return h("span", "run-marker", complete ? icon("check") : String(index + 1))
 }
 
-export function planPreview(board, flow, resources) {
-  const bindings = flow.steps.map(step => bound(board, step))
+export function planPreview(bots, flow, resources) {
+  const route = flow.steps.map(step => bound(bots, step))
   const steps = flow.steps.map((step, index) => {
-    const binding = bindings[index]
+    const binding = route[index]
     const git = binding?.device.git
     return h("li", "run-stage", marker(index), h("div", "grow",
-      !binding ? warning(step.name + " · 智能体版本或设备已变化，请项目管理员在工作流库重新确认绑定。") :
+      !binding ? warning(step.name + " · 智能体版本、设备或执行端有变化，请项目管理员在工作流库重新确认绑定。") :
         h("details", "run-info",
           h("summary", "", h("span", "run-line", h("strong", "", step.name),
-            h("span", "grow truncate", binding.bot.name),
+            h("span", "grow truncate", binding.name),
             badge(binding.device.online ? "在线" : "离线排队", binding.device.online ? "green" : "amber"))),
           step.instructions && h("p", "prose", step.instructions),
-          h("p", "hint", binding.bot.name + " v" + binding.bot.revision + " · " + binding.bot.instructions),
-          resources(binding.bot)),
-      executionLocation(binding?.device, bindings[index - 1]?.device.machine),
-      binding && hint([binding.device.name, binding.device.workspace, binding.device.harness].join(" / ")),
+          h("p", "hint", binding.name + " v" + binding.revision + " · " + binding.instructions),
+          resources(binding)),
+      executionLocation(binding?.device, route[index - 1]?.device.machine),
+      binding && hint([binding.harness.name, binding.device.name, binding.device.workspace].join(" / ")),
       git && hint([git.repository, index ? "接收上一步提交" : "输入 " + git.base.slice(0, 10),
         step.mode === "test" ? "测试 " + git.check : step.mode === "write" ? "开发写入" : "只读审查"].join(" · ")),
       step.onFailure != null && h("small", "return-path", icon("back"), "未通过时退回 " + flow.steps[step.onFailure].name)))
@@ -104,6 +104,7 @@ export function runTimeline(last, earlier, evidence, phases) {
     const line = h("div", "grow",
       h("div", "run-line", h("strong", "", step.name),
         h("span", "grow truncate", step.botName), h("small", "hint", state)),
+      route[visit].harness && hint(route[visit].harness),
       executionLocation(route[visit], route[visit - 1]?.machine),
       item?.git && commits(item.git),
       proof && hint(proof.name + " · " + (proof.exitCode === 0 ? "测试通过" : "测试失败 · 退出码 " + proof.exitCode)))
@@ -135,11 +136,13 @@ export function planSummary(ctx, ticketId) {
   const flow = projectPlan(b, ticketId)
   const item = b.tickets.find(t => t.id === ticketId)
   const active = item && item.status !== "backlog"
+  const bots = !active && flow && bindings(b)
   return h("section", "project-plan",
     h("div", "row", h("span", "hint grow", active ? "本次派工" : "默认派工方式"),
       button("工作流库", "workflow", () => workflowLibrary(ctx), "quiet", "workflow-library")),
     h("strong", "", flow ? flow.name + " · v" + flow.revision : "单个智能体"),
     flow ? h("div", "run-path", flow.steps.map((step, index) =>
-      h("span", index === flow.index ? "current-step" : "", step.name, icon("right"))), "人工验收")
+      h("span", index === flow.index ? "current-step" : "",
+        [step.name, active ? step.harness : bound(bots, step)?.harness.name].filter(Boolean).join(" · "), icon("right"))), "人工验收")
       : hint("在工作流库中配置多个智能体，让它们按顺序交接。"))
 }

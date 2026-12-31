@@ -4,6 +4,7 @@ import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"
 import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
+import { bindings } from "./harnesses.js"
 
 export const phases = {
   handed_off: "已交接", returned: "自动打回", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
@@ -177,8 +178,8 @@ function evidence(item) {
 function prepare(ctx, previous, ticket, move) {
   const { board: b, navigate, can } = ctx
   const devices = b.devices.filter(d => !d.revoked)
-  const bots = b.bots.filter(bot => find(devices, bot.deviceId))
-  const picker = workflowPicker(ctx)
+  const bots = bindings(b)
+  const picker = workflowPicker(ctx, bots)
   const makeAgent = can("manage") && button("新建智能体", "plus", () => ctx.newAgent((fresh, id) => {
     if (fresh.tab !== "ticket" || move) detail(fresh, ticket.id, move)
     const field = document.querySelector('#modal[open] [name=botId], #ticket-detail [name=botId]')
@@ -189,17 +190,16 @@ function prepare(ctx, previous, ticket, move) {
       field.dispatchEvent(new Event("change", { bubbles: true }))
     }
   }), "quiet", "dispatch-agent")
-  if (!bots.length) {
+  if (!bots.size) {
     const target = devices.length ? "bots" : "devices"
     return {
-      fields: [warning(can("manage") ? "派工前需要一位已绑定设备的智能体。" : "需要项目管理员绑定智能体和执行设备。"), makeAgent],
+      fields: [warning(can("manage") ? "派工前需要将智能体绑定到可用的执行端。" : "请联系项目管理员绑定可用的执行端。"), makeAgent],
       actions: can("manage") ? [button(devices.length ? "配置智能体" : "注册设备", "arrow", () => navigate(target), "primary")] : [],
     }
   }
-  const target = select("执行智能体", "botId", [["", "选择智能体和执行位置"], ...bots.filter(bot => !find(devices, bot.deviceId).git).map(bot => {
-    const device = find(devices, bot.deviceId)
-    return [bot.id, [bot.name + " v" + bot.revision, device.machine, device.name, device.harness].filter(Boolean).join(" · ")]
-  })])
+  const direct = [...bots.values()].filter(bot => !bot.device.git)
+  const target = select("执行智能体", "botId", [["", "选择智能体和执行位置"], ...direct.map(bot =>
+    [bot.id, [bot.name + " v" + bot.revision, bot.harness.name, bot.device.machine, bot.device.name].filter(Boolean).join(" · ")])])
   const notes = b.knowledge.length ? h("fieldset", "choices",
     h("legend", "", "附加知识（可选，最多 8 条、合计 24 KB）"),
     b.knowledge.map(note => h("div", "note-choice",
@@ -214,7 +214,7 @@ function prepare(ctx, previous, ticket, move) {
     const flow = picker.selected()
     const input = target.querySelector("select")
     input.disabled = target.hidden = !!flow
-    const bot = find(bots, input.value)
+    const bot = bots.get(input.value)
     const later = scheduled.querySelector("input").checked
     date.hidden = date.querySelector("input").disabled = !later
     send.disabled = flow ? !picker.valid(flow) : !bot
@@ -222,18 +222,18 @@ function prepare(ctx, previous, ticket, move) {
     send.replaceChildren(icon(later ? "clock" : "send"), flow ? title + " · " + flow.steps.length + " 步" : title)
     info.replaceChildren()
     if (flow) {
-      info.append(planPreview(b, flow, resources))
+      info.append(planPreview(bots, flow, resources))
       if (previous) info.append(hint("本次仅附带上次退回意见，不转发上次交付。"))
       return
     }
     if (!bot) {
-      if (bots.every(b => find(devices, b.deviceId).git))
+      if (!direct.length)
         info.append(hint("本项目只有 Git 设备。请从工作流库配置 Git 流程，或选择已绑定的 Git 工作流。"))
       return
     }
-    const device = find(devices, bot.deviceId)
+    const { device } = bot
     info.append(h("div", "preview",
-      h("div", "row", h("strong", "grow", device.name + " / " + device.workspace + " / " + device.harness),
+      h("div", "row", h("strong", "grow", bot.harness.name + " / " + device.name + " / " + device.workspace),
         device.online ? badge("在线", "green") : badge("离线排队", "amber")),
       executionLocation(device), ...resources(bot),
       h("details", "", h("summary", "", "查看智能体指引"), h("p", "prose", bot.instructions)),
@@ -252,7 +252,7 @@ function prepare(ctx, previous, ticket, move) {
     actions: [send],
     payload: values => {
       const flow = picker.selected()
-      const bot = find(bots, values.get("botId"))
+      const bot = bots.get(values.get("botId"))
       if (!flow && !bot) throw new Error("请选择智能体。")
       if (flow && !picker.valid(flow)) throw new Error("请更新工作流绑定。")
       const knowledgeIds = values.getAll("knowledgeIds")
@@ -329,7 +329,8 @@ export function ticketActions(ctx, id, move) {
   return {
     title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
     watch: next => [find(next.tickets, id)?.version, latest(next, ticket),
-      prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings, next.devices.map(item => [item.id, item.revoked])],
+      prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
+        next.devices.map(item => [item.id, item.revoked, item.defaultHarnessId, item.harnesses])],
       waiting && find(next.devices, last.deviceId)?.online, (move?.columnId || current === "backlog") && next.boardColumns],
     live: !move && (waiting || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
     onSubmit: (data, action) => {
@@ -364,7 +365,7 @@ function ticketCard(ctx, item) {
     item.status === "scheduled" && h("div", "attachment", icon("clock"), stamp(item.runAt)),
     last?.status === "running" && liveCard(last),
     h("div", "ticket-meta", icon(last ? "bot" : "clock"),
-      h("span", "truncate", last?.botName || stamp(item.createdAt)),
+      h("span", "truncate", last ? [last.botName, last.harnessId && last.harness].filter(Boolean).join(" · ") : stamp(item.createdAt)),
       last && !last.workflow && h("span", "", "第 " + last.generation + " 轮")))
 }
 

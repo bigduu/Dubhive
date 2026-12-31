@@ -1,15 +1,10 @@
 import { badge, button, executionLocation, field, gitTransportName, h, hint, icon, select, submit, tool } from "./ui.js"
 import { dismiss } from "./popup.js"
+import { bindings } from "./harnesses.js"
 
 const projectName = b => b.projects.find(p => p.id === b.projectId)?.name
 const canPublish = ctx => ctx.can("manage") && ctx.board.user.admin
-const bindings = b => {
-  const devices = new Map(b.devices.filter(d => !d.revoked).map(d => [d.id, d]))
-  return new Map(b.bots.filter(bot => devices.has(bot.deviceId)).map(bot => [bot.id, {
-    ...bot, device: devices.get(bot.deviceId),
-  }]))
-}
-const versions = b => [...bindings(b).values()].map(bot => [bot.id, bot.revision, bot.deviceId, bot.device.machine, bot.device.git])
+const versions = b => [...bindings(b).values()].map(bot => [bot.id, bot.revision, bot.deviceId, bot.harness, bot.device.machine, bot.device.git])
 const invalid = (bots, step) => bots.get(step.botId)?.revision !== step.botRevision
 const modes = { text: "文本", write: "Git 写入", read: "只读审查", test: "自动测试" }
 const isGit = flow => flow?.steps[0]?.mode === "write"
@@ -56,6 +51,7 @@ function preview(flow, bots) {
       const target = flow.steps[step.onFailure]
       return h("li", "", h("strong", "", step.name),
         h("span", "", modes[step.mode ?? "text"], bots && " · " + who,
+          devices[index] && " · " + bot.harness.name,
           bot && invalid(bots, step) && " · 已更新至 v" + bot.revision),
         executionLocation(devices[index], devices[index - 1]?.machine),
         h("div", "wf-failure", icon("back"), target ? "失败回到第 " + (step.onFailure + 1) + " 步 · " + target.name : "失败交人工"),
@@ -150,8 +146,8 @@ function editor(ctx, existing, source, shared) {
   let latest = b
   const write = writer()
   const bots = bindings(b)
-  const options = [...bots.values()].map(({ id, name, revision, device }) => [id,
-    [name + " v" + revision, device.machine, device.name + (device.online ? "" : "（离线）"),
+  const options = [...bots.values()].map(({ id, name, revision, harness, device }) => [id,
+    [name + " v" + revision, harness.name, device.machine, device.name + (device.online ? "" : "（离线）"),
       device.git && gitTransportName(device), device.git?.check && "测试"].filter(Boolean).join(" · ")])
   const original = existing ?? source
   const name = field(shared ? "模板名称" : "工作流名称", "name", {
@@ -212,9 +208,10 @@ function editor(ctx, existing, source, shared) {
     if (device) {
       const previous = bots.get(rules.get(row.previousElementSibling)?.agent?.value)
       const location = executionLocation(bot?.device, previous?.device.machine)
-      device.hidden = !location
+      device.hidden = !bot
       device.title = repo ? repo.repository + " · " + repo.base : ""
       device.replaceChildren()
+      if (bot) device.append(bot.harness.name + " · " + bot.device.name)
       if (location) device.append(location)
       if (repo) device.append(repo.repository + " @ " + repo.base.slice(0, 10) + " · " + (repo.check ? "测试 " + repo.check : "未登记测试"))
     }
@@ -288,7 +285,7 @@ function editor(ctx, existing, source, shared) {
       if (stale) {
         const latest = bots.get(step.botId)
         const text = latest ? latest.name + " 已从 v" + step.botRevision + " 更新至 v" + latest.revision + "，请重新确认版本。"
-          : "原智能体未绑定设备或设备已撤销，请重新选择。"
+          : "原智能体的设备或执行端不可用，请重新选择。"
         const status = h("p", "wf-alert", text)
         agent.lastChild.onchange = () => { status.hidden = !!agent.lastChild.value }
         row.append(status)

@@ -3,6 +3,7 @@ import { ticketState, ticketActions } from "./work.js"
 import { agents } from "./live.js"
 import { projectPlan } from "./runs.js"
 import { workflow } from "./columns.js"
+import { bindings } from "./harnesses.js"
 
 export const issueCode = ticket => "D-" + String(ticket.number).padStart(3, "0")
 
@@ -41,8 +42,7 @@ export function ticketProperties(ctx, ticket) {
     else if (select) select.focus()
     else document.querySelector("#dispatch-agent")?.click()
   }
-  const canAssign = ctx.can("dispatch") && (ctx.can("manage") ||
-    b.bots.some(bot => b.devices.some(d => d.id === bot.deviceId && !d.revoked)))
+  const canAssign = ctx.can("dispatch") && (ctx.can("manage") || bindings(b).size > 0)
   return h("aside", "properties issue-side",
     h("h2", "", "属性"),
     item("状态", h("span", "row", h("i", "point " + ticket.status), ticketState(b, ticket))),
