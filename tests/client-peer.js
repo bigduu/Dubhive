@@ -3,12 +3,14 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const sessionId = crypto.randomUUID();
+// Delivery tests keep scripted replies and traces outside the clean checkout.
+const delivery = process.argv[2] === 'delivery';
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
 const mode = existsSync('mode') ? readFileSync('mode', 'utf8') : 'ok';
 for await (const line of createInterface({ input: process.stdin })) {
   const message = JSON.parse(line);
   const { id, method } = message;
-  appendFileSync('calls', JSON.stringify({
+  appendFileSync(delivery ? process.argv[3] : 'calls', JSON.stringify({
     ...message, sessionId, argv: process.argv.slice(2), pid: process.pid,
     inherited: Object.keys(process.env).filter(k => k.startsWith('DUBHIVE_')),
   }) + '\n');
@@ -28,6 +30,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     const chunk = (text, sessionUpdate = 'agent_message_chunk', sid = sessionId) => send({
       method: 'session/update', params: { sessionId: sid, update: { sessionUpdate, content: { type: 'text', text } } },
     });
+    if (delivery) {
+      chunk(readFileSync(process.argv[4], 'utf8'));
+      send({ id, result: { stopReason: 'end_turn' } });
+      continue;
+    }
     chunk('other session', undefined, 'unrelated');
     chunk('private thought', 'agent_thought_chunk');
     if (mode === 'progress') {
