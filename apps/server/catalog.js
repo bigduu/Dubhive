@@ -39,6 +39,9 @@ export function createCatalog(db, store, access) {
       fingerprint TEXT PRIMARY KEY, project TEXT NOT NULL, device TEXT NOT NULL UNIQUE, seen INTEGER
     ) STRICT;
   `)
+  if (!db.query('PRAGMA table_info(pairings)').all().some(c => c.name === 'pairingId')) {
+    db.exec('ALTER TABLE pairings ADD COLUMN pairingId TEXT')
+  }
 
   function invalidatePairings() {
     for (const row of db.query('SELECT fingerprint,owner,project FROM pairings').all()) {
@@ -60,7 +63,7 @@ export function createCatalog(db, store, access) {
       id: key(m?.id), name: field(m.name, 'MCP 名称'), tools: tools(m.tools)
     }))
     const device = store.put(pair.project, 'device', {
-      id: id(), name: field(data.name, '设备名称'), workspace: field(data.workspace, '工作区别名', 255),
+      id: id(), pairingId: pair.pairingId, name: field(data.name, '设备名称'), workspace: field(data.workspace, '工作区别名', 255),
       harness: field(data.harness, '执行端'), createdAt: now(), revoked: false,
       skills: distinct(skills, 'Skill', s => s.id), mcp: distinct(mcp, 'MCP', m => m.id),
       supportsMcp: data.supportsMcp === true,
@@ -84,12 +87,13 @@ export function createCatalog(db, store, access) {
     return { project: row.project, device }
   }
 
-  function snapshot(project) {
+  function snapshot(project, manage) {
     const seen = new Map(db.query('SELECT device,seen FROM devices WHERE project=?').all(project)
       .map(r => [r.device, r.seen]))
     return {
       devices: store.all(project, 'device').map(d => {
         const stamp = seen.get(d.id)
+        if (!manage) delete d.pairingId
         return { ...d, lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
           online: Boolean(!d.revoked && stamp && stamp > Date.now() - 20000) }
       }),
@@ -103,11 +107,12 @@ export function createCatalog(db, store, access) {
     const p = board.projectId
     if (path === 'pair') {
       const code = randomBytes(18).toString('base64url')
+      const pairingId = id()
       const expires = Date.now() + 600000
       db.query('DELETE FROM pairings WHERE expires<=?').run(Date.now())
-      db.query('INSERT INTO pairings VALUES(?,?,?,?,?)')
-        .run(digest(code), p, board.projects.find(pr => pr.id === p).name, board.user.id, expires)
-      return { code, expiresAt: new Date(expires).toISOString(),
+      db.query('INSERT INTO pairings VALUES(?,?,?,?,?,?)')
+        .run(digest(code), p, board.projects.find(pr => pr.id === p).name, board.user.id, expires, pairingId)
+      return { code, pairingId, expiresAt: new Date(expires).toISOString(),
         command: 'dubhive setup --server ' + origin + ' --code=' + code + ' --workspace /absolute/path/to/workspace' }
     }
     const revoke = /^devices\/([^/]+)\/revoke$/.exec(path)

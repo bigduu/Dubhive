@@ -42,7 +42,8 @@ export function createServer({
     const state = access.snapshot(req, selected)
     if (!state.user) return state
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return { ...state, ...catalog.snapshot(state.projectId), ...work.snapshot(state.projectId),
+    return { ...state, ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
+      ...work.snapshot(state.projectId), ...work.portfolio(state),
       cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch }
   })
 

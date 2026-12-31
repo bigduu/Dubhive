@@ -58,6 +58,28 @@ export function createWork(db, store, access) {
       assignments: store.all(p, 'assignment').map(publicAssignment) }
   }
 
+  const totals = db.query(`SELECT count(*) total,
+    count(*) FILTER (WHERE json_extract(body,'$.status')='accepted') accepted,
+    count(*) FILTER (WHERE json_extract(body,'$.status')='review') review,
+    count(*) FILTER (WHERE json_extract(body,'$.status')='running') running
+    FROM entities WHERE project=? AND kind='ticket'`)
+  const ready = db.query(`SELECT t.project projectId,t.id, json_extract(t.body,'$.title') title,
+    json_extract(t.body,'$.number') number, json_extract(a.body,'$.botName') botName,
+    json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
+    FROM entities t JOIN entities a ON t.project=a.project AND a.kind='assignment'
+    AND a.id=json_extract(t.body,'$.assignmentId')
+    WHERE t.project=? AND t.kind='ticket' AND json_extract(t.body,'$.status')='review'`)
+
+  function portfolio({ user, projects }) {
+    const stats = {}, reviews = []
+    for (const { id } of projects) {
+      stats[id] = totals.get(id)
+      if (access.allowed(user.id, id, 'review')) reviews.push(...ready.all(id))
+    }
+    reviews.sort((a, b) => a.completedAt.localeCompare(b.completedAt))
+    return { stats, reviews }
+  }
+
   function createTicket(p, b) {
     const goal = b.goalId ? store.get(p, 'goal', b.goalId) : null
     const createdAt = now()
@@ -206,5 +228,5 @@ export function createWork(db, store, access) {
     return { ok: true }
   }
 
-  return { snapshot, command, client, recheck }
+  return { snapshot, command, client, recheck, portfolio }
 }
