@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from '../apps/server/index.js'
+import { connection } from './http.js'
 
 const instances = []
 afterEach(async () => {
@@ -11,32 +12,6 @@ afterEach(async () => {
     rmSync(home, { recursive: true, force: true })
   }
 })
-
-// Browser sessions and device bearers use the production HTTP listener.
-// Simulate only the CLI's messages, without launching an ACP process.
-function connection(url, token) {
-  let cookie
-  async function request(path, data, status = 200) {
-    const headers = { 'content-type': 'application/json' }
-    if (token) headers.authorization = 'Bearer ' + token
-    if (cookie) headers.cookie = cookie
-    const response = await fetch(url + '/api/' + path, {
-      method: data ? 'POST' : 'GET', headers, body: JSON.stringify(data),
-    })
-    const body = await response.json()
-    expect(response.status, path + ' ' + (body.error ?? '')).toBe(status)
-    if (status !== 200) expect(Object.keys(body)).toEqual(['error'])
-    const issued = response.headers.get('set-cookie')
-    if (issued) cookie = issued.split(';')[0]
-    return body
-  }
-  return {
-    request,
-    board: (project, status) => request('board' + (project ? '?project=' + project.id : ''), undefined, status),
-    project: (p, path, data, status) => request('projects/' + p.id + '/' + path, data, status),
-    client: (action, data = {}, status) => request('client/' + action, data, status),
-  }
-}
 
 const identity = name => ({ name, password: 'isolation-test-only' })
 const ticket = { operationId: 'ticket', title: '完成测试', acceptance: '报告检查结果' }
@@ -47,8 +22,8 @@ async function fixture() {
   const home = mkdtempSync(join(tmpdir(), 'dubhive-isolation-'))
   const app = createServer({ home, port: 0 })
   instances.push({ app, home })
-  const owner = connection(app.url)
-  const member = connection(app.url)
+  const owner = connection(app)
+  const member = connection(app)
   await owner.request('setup', identity('项目负责人'))
   const user = await owner.request('users', identity('开发者'))
   await member.request('login', identity('开发者'))
@@ -57,7 +32,7 @@ async function fixture() {
   const b = await owner.request('projects', { name: '内核' })
   await grant(owner, a, team, 'dispatcher')
   await grant(owner, b, team, 'viewer')
-  return { owner, member, user, team, a, b, url: app.url }
+  return { owner, member, user, team, a, b, app }
 }
 
 function registration(code, label) {
@@ -68,14 +43,14 @@ function registration(code, label) {
   }
 }
 
-async function device({ owner, url }, project, label = project.name, options = {}) {
+async function device({ owner, app }, project, label = project.name, options = {}) {
   const { code } = await owner.project(project, 'pair', {})
   const input = { ...registration(code, label), ...options }
-  const cli = connection(url)
+  const cli = connection(app)
   const saved = await cli.client('register', input)
   expect(saved.projectId).toBe(project.id)
   await cli.client('register', input, 403)
-  return { ...connection(url, saved.token), id: saved.deviceId }
+  return { ...connection(app, saved.token), id: saved.deviceId }
 }
 
 const botFor = device => ({
@@ -191,9 +166,9 @@ test('leaving a Team invalidates scheduled work and a polled job before start', 
 })
 
 test('removing personal owner access permanently retires outstanding pairing codes', async () => {
-  const { a, member, user, owner, url } = await fixture()
+  const { a, member, user, owner, app } = await fixture()
   const change = role => owner.project(a, 'grants', { subjectType: 'user', subjectId: user.id, role })
-  const cli = connection(url)
+  const cli = connection(app)
   await change('owner')
   const { code } = await member.project(a, 'pair', {})
   await change(null)
