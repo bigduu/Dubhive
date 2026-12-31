@@ -87,7 +87,7 @@ export function createCatalog(db, store, access) {
     const device = store.get(row.project, 'device', row.device)
     // A revoked device may still deliver the final receipt of its own started job.
     check(!device.revoked || operation === 'report', '设备授权已撤销。', 403)
-    if (!device.revoked && (!row.seen || row.seen < Date.now() - 4000)) {
+    if (operation !== 'identity' && !device.revoked && (!row.seen || row.seen < Date.now() - 4000)) {
       db.query('UPDATE devices SET seen=? WHERE device=?').run(Date.now(), row.device)
     }
     return { project: row.project, device }

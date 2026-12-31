@@ -130,6 +130,18 @@ export async function execute(journal, profile, job, signal) {
   }
 }
 
+function connectionFailure(error) {
+  const reason = ({
+    ECONNREFUSED: '服务未监听或拒绝连接', ECONNRESET: '连接已重置', EHOSTUNREACH: '主机不可达',
+    ENETUNREACH: '网络不可达', ETIMEDOUT: '连接超时', TimeoutError: '请求超时',
+    EACCES: '网络访问权限不足', ENOTFOUND: '服务主机名无法解析', DNS_ENOTFOUND: '服务主机名无法解析',
+    DEPTH_ZERO_SELF_SIGNED_CERT: '服务证书不匹配', UNABLE_TO_VERIFY_LEAF_SIGNATURE: '无法验证服务证书',
+    CERT_HAS_EXPIRED: '服务证书已过期', ERR_TLS_CERT_ALTNAME_INVALID: '服务证书主机名不匹配',
+    ConnectionRefused: '服务拒绝连接', FailedToOpenSocket: '无法建立网络连接',
+  })[typeof error.code === 'string' ? error.code : error.name];
+  return typeof reason === 'string' ? reason + '。' : '';
+}
+
 export async function daemon(journal, profile, signal, { log = console.error, wait = delay } = {}) {
   for (const row of journal.interrupted()) {
     journal.finish({ ...row, status: 'unknown', notice: 'Client 在执行中断开，请核对原会话。' });
@@ -147,7 +159,7 @@ export async function daemon(journal, profile, signal, { log = console.error, wa
       : status === 429 ? '服务端暂时限制请求频率，Client 将稍后重试。'
       : refused || local ? '派工或回执无法确认，请核对本机记录和服务端状态。Client 将低频重试。'
       : '暂时无法连接服务端，将自动重连。未确认的回执保留在本机。';
-    if (incident?.notice !== notice) log(notice);
+    if (incident?.notice !== notice) log((!status && !local ? connectionFailure(error) : '') + notice);
     incident = { phase, notice };
     const spread = Math.random();
     if (refused || local) interval = 45000 + Math.floor(spread * 15000);

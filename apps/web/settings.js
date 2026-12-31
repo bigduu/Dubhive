@@ -192,6 +192,7 @@ function connectionGuide(ctx, pending, watch, live) {
         h("div", "connect-expiry", icon("clock"), clock, "仅用一次，请勿转发"),
         h("details", "connect-options", h("summary", "", "高级选项与连接帮助"),
           !legacy && hint("默认在 DUBHIVE_CLIENT_HOME 下创建独立工作区，使用本机的 bamboo acp。后台自启状态请查看终端提示。"),
+          !legacy && hint("macOS 与 Linux 用户服务在登录后启动。局域网连接如有系统提示，请允许 DubHive 访问本地网络。"),
           !legacy && hint("需要自定义时，在命令末尾追加以下可选参数。"),
           !legacy && h("dl", "",
             h("dt", "", "--name"), h("dd", "", "设备显示名称"),

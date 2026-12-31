@@ -99,7 +99,7 @@ async function install(home) {
   const started = Date.now();
   try {
     const result = await installService(home);
-    describe(result);
+    console.log('已安装登录自启', result.manager, result.label);
   } catch (error) {
     check(false, '已保留设备登记。' + (error.notice ?? '安装自启失败。') +
       ' 可重试 dubhive service install 或用 dubhive daemon start 前台接单。');
@@ -107,14 +107,18 @@ async function install(home) {
   // A running process alone is not evidence that the server saw this device.
   const journal = openJournal(home, true);
   try {
-    while (Date.now() - started < 10000) {
-      if (Date.parse(journal.status().seen) >= started) {
+    let first;
+    while (Date.now() - started < 15000) {
+      const stamp = Date.parse(journal.status().seen);
+      if (stamp >= started) first ??= stamp;
+      if (stamp > first) {
         console.log('设备已上线。关闭终端后仍可接单。');
         return;
       }
       await delay(250);
     }
-    check(false, '已安装自启，尚未确认新心跳。请使用 dubhive status 和 dubhive service status 核对。');
+    check(false, '已保留自启和登记，尚未确认连续心跳。请查看 dubhive status 和 dubhive service status。' +
+      (process.platform === 'darwin' ? '局域网连接请检查 macOS 的本地网络权限和服务地址。' : ''));
   } finally { journal.close(); }
 }
 

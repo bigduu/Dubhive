@@ -39,6 +39,9 @@ export function openJournal(home, readonly = false) {
   try {
     if (!readonly) lock = exclusive(join(home, 'lock.sqlite'), '本机 Client 已在运行或注册中。');
     db = readonly ? new Database(path, { readonly: true }) : new Database(path);
+    // The command waits for heartbeats on a second, read-only connection.
+    // Let a concurrent heartbeat finish without weakening the process lock.
+    db.exec('PRAGMA busy_timeout=2500');
     if (!readonly) db.exec(
       'PRAGMA synchronous=FULL;' +
       'CREATE TABLE IF NOT EXISTS device (singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile TEXT NOT NULL, seen TEXT);' +
