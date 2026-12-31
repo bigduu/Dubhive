@@ -1,5 +1,6 @@
 import { badge, block, button, choice, empty, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
 import { popup } from "./popup.js"
+import { movable } from "./dnd.js"
 
 export const phases = {
   backlog: "待安排", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
@@ -37,12 +38,14 @@ export function createGoal({ dialog, filters }) {
   })
 }
 
-export function createTicket({ board, dialog, filters }, goalId) {
+export function createTicket({ board, dialog, filters }, goalId, columnId) {
   const command = receipt()
+  const manual = (board.boardColumns ?? []).filter(c => c.stage === "backlog" && !c.hidden)
   dialog({
     title: "新建工单", wide: true,
     fields: [
       field("工单标题", "title", { maxLength: 160, placeholder: "写下可独立交付的一件事" }),
+      manual.length > 0 && select("放入列", "columnId", manual.map(c => [c.id, c.name]), columnId ?? "backlog"),
       select("所属目标", "goalId", [["", "未归类"], ...board.goals.map(g => [g.id, g.title])],
         goalId ?? filters.goalId, false),
       field("任务描述", "description", { rows: 4, maxLength: 4000, optional: true, placeholder: "补充背景和工作范围" }),
@@ -192,7 +195,7 @@ function prepare(ctx, previous) {
   }
 }
 
-export function detail(ctx, id) {
+export function detail(ctx, id, move) {
   const { board: b, dialog, can } = ctx
   const ticket = find(b.tickets, id)
   if (!ticket) return
@@ -208,6 +211,8 @@ export function detail(ctx, id) {
     (device?.online ? "" : " · 设备离线") + (last.expiresAt ? " · 最晚开始 " + stamp(last.expiresAt) : "")))
   if (current === "unknown") fields.push(warning("请在原执行端核对任务状态。确认前不会重复派工。"))
   if (last) fields.push(evidence(last))
+  if (move?.columnId) fields.push(hint("确认后移至「" + move.label + "」。"))
+  if (move?.action === "dispatch") fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
   const actions = []
   const prepareWork = current === "backlog" && can("dispatch")
   const config = prepareWork && prepare(ctx, history.find(a => a.status === "rework"))
@@ -215,10 +220,13 @@ export function detail(ctx, id) {
     fields.push(...config.fields)
     actions.push(...config.actions)
   } else if (waiting && can("dispatch")) {
-    actions.push(submit(current === "scheduled" ? "取消预约" : "取消派工", "cross", "cancel", "light"))
+    const cancel = current === "scheduled" ? "取消预约" : "取消派工"
+    actions.push(submit(move ? "确认" + cancel : cancel, "cross", "cancel", "light"))
   } else if (current === "review" && can("review")) {
-    fields.push(field("验收意见（退回时必填）", "note", { rows: 3, required: false, maxLength: 2000, placeholder: "说明仍需改进的内容或验收结论" }))
-    actions.push(submit("退回返工", "back", "rework", "light"), submit("验收通过", "check", "accept"))
+    fields.push(field(move?.action === "rework" ? "返工意见" : move ? "验收意见" : "验收意见（退回时必填）",
+      "note", { rows: 3, required: move?.action === "rework", maxLength: 2000, placeholder: "说明仍需改进的内容或验收结论" }))
+    if (move?.action !== "accept") actions.push(submit(move ? "确认退回返工" : "退回返工", "back", "rework", move ? "primary" : "light"))
+    if (move?.action !== "rework") actions.push(submit(move ? "确认验收通过" : "验收通过", "check", "accept"))
   }
   if (prior.length) fields.push(h("details", "history", h("summary", "", "前 " + prior.length + " 轮交付记录"),
     prior.map(evidence)))
@@ -227,11 +235,12 @@ export function detail(ctx, id) {
     title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
     watch: next => [find(next.tickets, id)?.version, latest(next, ticket),
       prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.devices.map(item => [item.id, item.revoked])],
-      waiting && find(next.devices, last.deviceId)?.online],
-    live: (waiting || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
+      waiting && find(next.devices, last.deviceId)?.online, move?.columnId && next.boardColumns],
+    live: !move && (waiting || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
     onSubmit: (data, action) => {
-      if (!action) return
+      if (!action || (move && action !== move.action)) return
       const values = { version: ticket.version }
+      if (move?.columnId && (action === "cancel" || action === "rework")) values.columnId = move.columnId
       if (action === "dispatch") Object.assign(values, config.payload(data))
       if (action === "accept" || action === "rework") {
         values.note = data.get("note").trim()
@@ -250,7 +259,8 @@ function ticketCard(ctx, item) {
   const last = latest(b, item)
   const goal = find(b.goals, item.goalId)
   const issue = last && ["rework", "failed", "unknown"].includes(last.status)
-  return h("button", { className: "ticket", type: "button", "data-ticket": item.id, onclick: () => detail(ctx, item.id) },
+  return h("button", { className: "ticket", type: "button", "data-ticket": item.id,
+    onclick: event => ctx.openTicket({ id: item.id, projectId: b.projectId }, "board", event) },
     h("div", "ticket-top", h("code", "", number(item)), status(last?.status ?? item.status)),
     h("strong", "", item.title),
     goal && h("div", "tag", icon("flag"), h("span", "truncate", goal.title)),
@@ -297,14 +307,25 @@ function boardView(ctx) {
       wrap.replaceChildren(h("div", "ticket-list panel", items.map(item => ticketCard(ctx, item))))
       return
     }
-    const visible = lanes.filter(group => !phase.value || group === lane || group.includes(phase.value))
-    wrap.replaceChildren(h("div", visible.length === 1 ? "lanes single" : "lanes", visible.map(([title, ...states]) => {
-      const cards = items.filter(t => states.includes(t.status))
-      return h("section", "lane " + states[0],
-        h("div", "lane-head", h("span", "dot"), h("h3", "", title), h("span", "count", String(cards.length)),
-          dispatch && states[0] === "backlog" && tool("添加工单", "plus", create)),
-        cards.length ? cards.map(item => ticketCard(ctx, item)) : h("p", "lane-empty", "暂无工单"))
-    })))
+    const columns = b.boardColumns ?? lanes.map(([name, stage]) => ({ id: stage, stage, name }))
+    const filtered = new Map(items.map(t => [t.id, t]))
+    const visible = columns.filter(c => !c.hidden && (!phase.value ||
+      c.stage === (lane ?? lanes.find(group => group.includes(phase.value)))?.[1])).map(column => {
+      const ids = b.ticketOrder?.[column.id]?.ids
+      const cards = ids ? ids.map(id => filtered.get(id)).filter(Boolean)
+        : items.filter(t => lanes.find(group => group.includes(t.status))?.[1] === column.stage &&
+          (t.status !== "backlog" || (t.columnId ?? "backlog") === column.id))
+      return { ...column, cards }
+    })
+    const grid = h("div", visible.length === 1 ? "lanes single" : "lanes", visible.map(column => {
+      const { id, name, cards, stage } = column
+      return h("section", { className: "lane " + stage, "data-lane": id },
+        h("div", "lane-head", h("span", "dot"), h("h3", "", name), h("span", "count", String(cards.length)),
+          dispatch && stage === "backlog" && tool("添加工单", "plus", () => createTicket(ctx, undefined, id))),
+        cards.length ? cards.map((item, index) => movable(ctx, ticketCard(ctx, item), visible, column, index,
+          move => detail(ctx, item.id, move))) : h("p", "lane-empty", "暂无工单"))
+    }))
+    wrap.replaceChildren(grid)
   }
   goal.onchange = phase.onchange = input.oninput = draw
   for (const [key, title] of [["board", "看板布局"], ["list", "列表布局"]]) {
