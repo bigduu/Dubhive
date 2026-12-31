@@ -63,7 +63,7 @@ async function release(child, closed) {
 
 // Only the local client supplies the trusted executable and fixed argv. A workspace
 // is a working directory, not a sandbox for the agent's own local permissions.
-async function exchange({ command, args = [] }, workspace, prompt, { onSession, onProgress, signal, timeoutMs, mcpServers = [] } = {}) {
+async function exchange({ command, args = [] }, workspace, prompt, { onSession, onProgress, beforePrompt, signal, timeoutMs, mcpServers = [] } = {}) {
   const probe = prompt === undefined;
   if (typeof workspace !== 'string' || !isAbsolute(workspace) || workspace.includes('\0') ||
       !command || typeof command !== 'string' || command.includes('\0') ||
@@ -193,6 +193,8 @@ async function exchange({ command, args = [] }, workspace, prompt, { onSession, 
         !sessionId.isWellFormed() || /[\x00-\x1f\x7f]/.test(sessionId)) throw invalid();
     clearTimeout(setup);
     await onSession?.(sessionId);
+    // Local checks run only after the client has durably bound this session.
+    if (beforePrompt) prompt += '\n\n' + await beforePrompt();
     const result = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
     if (result.sessionId !== undefined && result.sessionId !== sessionId) throw invalid();
     if (result.stopReason === 'cancelled') throw cancelled();

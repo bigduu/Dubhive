@@ -36,6 +36,7 @@ test('workspace templates are generic and changes do not modify existing project
   })
   const builtins = w.snapshot('a').workflowTemplates
   expect(builtins.map(t => t.name)).toEqual(['研发交付', '内容生产', '社区维护', 'Git 研发交付'])
+  expect(builtins.at(-1).steps.map(s => [s.mode, s.onFailure])).toEqual([['write', null], ['read', 0], ['test', 0]])
   expect(builtins[0].steps.map(s => s.name)).toEqual(['开发', 'Review', 'QA'])
   expect(builtins.every(t => t.builtin && t.revision === 1)).toBe(true)
   const input = { operationId: 'publish', name: '核对流程', steps: [{ name: '检查', instructions: '提供依据' }] }

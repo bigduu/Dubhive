@@ -1,6 +1,7 @@
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
+import { configureGit } from './git.js';
 import { probeAcp } from '../../packages/acp/index.js';
 
 export function check(ok, notice) {
@@ -60,7 +61,7 @@ function configFile(path) {
     if (stat && stat.isFile() && stat.size <= 1048576) {
       const config = JSON.parse(readFileSync(path, 'utf8'));
       if (config && typeof config === 'object' && !Array.isArray(config) &&
-          Object.keys(config).every(k => ['harness', 'skills', 'mcp'].includes(k))) return config;
+          Object.keys(config).every(k => ['harness', 'skills', 'mcp', 'git'].includes(k))) return config;
     }
   } catch {}
   check(false, '请用 --config 指定有效的本机 JSON 配置文件绝对路径，最大 1 MiB。');
@@ -88,9 +89,24 @@ export async function configure(options) {
     check(tools.length && tools.every(tool => label(tool, 160)), '请声明每个本地 MCP 连接预先限定的工具集。');
     return { id, name, tools, ...program(entry) };
   });
+  let git;
+  if (config.git !== undefined) {
+    const { check: test, files, ...repo } = config.git ?? {};
+    git = await configureGit(repo, workspace.real);
+    if (test !== undefined) {
+      check(label(test?.name), '请提供本机测试命令的显示名称。');
+      git.check = { name: test.name, ...program(test) };
+    }
+    if (files !== undefined) {
+      git.files = unique(files, name => name, '指定的源码文件不能重复。');
+      check(files.length && files.length <= 16 && files.every(name => label(name, 240) &&
+        name.split('/').every(part => !['', '.', '..', '.git'].includes(part.toLowerCase()) && !/[\\:]/.test(part))),
+        '请指定最多 16 个仓库内的相对文件路径。');
+    }
+  }
   const agent = await probeAcp(harness, workspace.real);
   const supportsMcp = mcp.length > 0 && config.harness !== undefined && agent.name.toLowerCase() !== 'bamboo';
-  return { name, workspace, harness, agent, supportsMcp, skills, mcp };
+  return { name, workspace, harness, agent, supportsMcp, skills, mcp, ...(git && { git }) };
 }
 
 // Only registration metadata crosses the network. Keep command lines, paths and
@@ -98,6 +114,7 @@ export async function configure(options) {
 export function metadata(profile) {
   return {
     name: profile.name, workspace: basename(profile.workspace.real),
+    ...(profile.git && { git: { repository: profile.git.repository, base: profile.git.base, check: profile.git.check?.name ?? null } }),
     harness: profile.harness.name, supportsMcp: profile.supportsMcp,
     skills: profile.skills.map(({ id, name, version }) => ({ id, name, version })),
     mcp: profile.mcp.map(({ id, name, tools }) => ({ id, name, tools })),
@@ -107,6 +124,11 @@ export function metadata(profile) {
 export function preflight(profile, job) {
   check(typeof job.prompt === 'string' && job.prompt.trim() && job.prompt.isWellFormed() && !job.prompt.includes('\0'),
     '缺少有效的派工内容。');
+  check(!!job.git === !!profile.git, '派工与本机 Git 工作区模式不符。');
+  if (job.git?.mode === 'test') {
+    check(profile.git.check, '本机没有登记测试命令。');
+    verify(profile.git.check.executable, false);
+  }
   verify(profile.workspace, true);
   verify(profile.harness.executable, false);
   const skills = unique(job.skills, item => item?.id, 'Skill 选择无效。').map(item => {

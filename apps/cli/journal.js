@@ -66,7 +66,7 @@ export function openJournal(home, readonly = false) {
       },
       claim(job) {
         const { id, generation, projectId, prompt, skills, mcp } = job;
-        const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp])).digest('hex');
+        const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : [])])).digest('hex');
         const row = db.query('SELECT * FROM assignments WHERE id=?').get(id);
         if (row) {
           check(row.generation === generation, '派工轮次与本机记录不匹配，已停止本次执行。');
