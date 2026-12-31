@@ -2,24 +2,40 @@
 
 [简体中文](README.zh-CN.md) · [Execution contract](docs/execution-contract.md)
 
-Dubhive is a project coordination platform for autonomous agent teams. It will turn goals into work, dispatch assignments to authorized execution hosts and collect evidence for acceptance.
+Dubhive is a project coordination platform for autonomous agent teams. The first local board lets you define goals, dispatch tickets to one simulated host, compare deliveries and record a review.
 
-**Status** — Design stage. This repository defines the initial boundary and the proposed host contract. There is no installable service yet.
+## Run the local board
 
-## Who owns what?
+Use Node.js 22.13 or later with built-in SQLite. There are no runtime packages to install.
+
+```sh
+npm start
+```
+
+Open [127.0.0.1:4317](http://127.0.0.1:4317/). The UI is in Simplified Chinese. Create a goal and a ticket with acceptance criteria. Open the ticket and choose **派工**. The host returns a simulated result after about four seconds. Enter a reason and choose **退回返工**, then **重新派工**. Compare both versions and choose **验收通过** to finish.
+
+**Local demo only.** This single-user service listens on IPv4 loopback without authentication. Keep it private to a trusted machine. The demo host records requests and simulates completion. It cannot run commands, verify acceptance criteria, read Bamboo data or modify a workspace.
+
+Set `DUBHIVE_PORT` to change the port and `DUBHIVE_DATA_DIR` to change the data directory (default `~/.dubhive/local-demo`). Use a fresh directory for an empty board. Restart with the same directory to reconcile pending work. Keep the board and host databases together.
+
+## Ownership
 
 | Component | Responsibility |
 | --- | --- |
-| Dubhive | Project goals, tickets, dependencies, boards, scheduling across hosts, delivery review and rework |
-| Execution host | Workspace access, local permissions, skills, memory, planning, agent teams, recovery and execution evidence |
+| Dubhive | Goals, tickets, the board, dispatch, acceptance and rework |
+| Execution host | Workspace access, permissions, skills, memory, planning, local agent teams, recovery and execution evidence |
 | Client | Conversation, progress and local approvals, with an optional entry point for project management |
 
-[Bamboo](https://github.com/bigduu/Bamboo-agent) is the first planned execution host. Local tasks must work when Dubhive is absent. Other hosts can implement the same contract. Each side owns its storage.
+[Bamboo](https://github.com/bigduu/Bamboo-agent) is the first planned real host. It must be able to work independently. Existing projects and approvals stay on their original hosts. Multi-host scheduling, live migration and remote access remain future work.
 
-## First integration milestone
+## Verification
 
-1. Dispatch one ticket to a single host and reconcile a lost acknowledgement.
-2. Review the evidence, request a revision, then accept a specific delivery.
-3. Add a second host and verify that a disconnection cannot authorize overlapping writes.
+Run `npm test` for the store, host, reconciliation and HTTP tests. To exercise the full workflow with two browser tabs and a mobile viewport, install the development dependencies and Chromium.
 
-See the [proposed contract and acceptance scenarios](docs/execution-contract.md). Existing projects and pending approvals stay with their original hosts until an explicit migration.
+```sh
+npm ci
+npx playwright install --only-shell chromium
+npm run test:browser
+```
+
+See [the local workflow](docs/local-workflow.md) and [the proposed host contract](docs/execution-contract.md).
