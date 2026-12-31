@@ -1,0 +1,111 @@
+import { Database } from 'bun:sqlite'
+import { homedir } from 'node:os'
+import { mkdirSync, existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { createAccess } from './access.js'
+import { records, check } from './data.js'
+import { createCatalog } from './catalog.js'
+import { createWork } from './work.js'
+
+const root = resolve(import.meta.dir, '../..')
+const maxJson = 2 * 1024 * 1024
+
+function protectedResponse(response) {
+  const h = response.headers
+  h.set('Cache-Control', 'no-store')
+  h.set('X-Content-Type-Options', 'nosniff')
+  h.set('Referrer-Policy', 'no-referrer')
+  h.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'")
+  return response
+}
+
+export function createServer({
+  home = process.env.DUBHIVE_HOME ?? join(homedir(), '.dubhive', 'server'),
+  port = Number(process.env.DUBHIVE_PORT ?? '4317'),
+  web = join(root, 'apps/web'),
+  cli = join(root, 'dist/dubhive'),
+} = {}) {
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  const db = new Database(join(home, 'space.sqlite'), { create: true })
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
+  const access = createAccess(db)
+  const store = records(db)
+  const catalog = createCatalog(db, store, access)
+  const work = createWork(db, store, access)
+
+  const board = db.transaction((req, selected) => {
+    const state = access.snapshot(req, selected)
+    if (!state.user) return state
+    const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
+    return { ...state, ...catalog.snapshot(state.projectId), ...work.snapshot(state.projectId),
+      cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch }
+  })
+
+  const mutate = db.transaction((req, path, b, origin) => {
+    const client = /^\/api\/client\/(register|poll|start|report)$/.exec(path)
+    if (client) {
+      if (client[1] === 'register') return catalog.register(b)
+      return work.client(client[1], catalog.authenticate(req.headers.get('authorization'), client[1]), b)
+    }
+    const project = /^\/api\/projects\/([^/]+)\/(.+)$/.exec(path)
+    check(project, '操作不存在。', 404)
+    const [, p, route] = project
+    const scope = access.snapshot(req, p)
+    check(scope.user, '请先登录。', 401)
+    if (route === 'goals' || route === 'tickets' || route.startsWith('tickets/')) {
+      return work.command(scope, route, b)
+    }
+    return catalog.manage(scope, route, b, origin)
+  })
+
+  async function route(req, actualPort) {
+    const host = req.headers.get('host')
+    const origin = 'http://' + host
+    check((host === '127.0.0.1:' + actualPort || host === 'localhost:' + actualPort)
+      && (!req.headers.has('origin') || req.headers.get('origin') === origin)
+      && req.headers.get('sec-fetch-site') !== 'cross-site', '只接受本机同源访问。', 403)
+    const url = new URL(req.url)
+    const path = url.pathname
+    if (req.method === 'GET') {
+      if (path === '/api/board') return Response.json(board.immediate(req, url.searchParams.get('project')))
+      if (path === '/api/download/cli') {
+        check(access.snapshot(req).user, '请先登录。', 401)
+        check(existsSync(cli), '尚未构建本机客户端。', 404)
+        return new Response(Bun.file(cli), { headers: { 'Content-Type': 'application/octet-stream',
+          'Content-Disposition': 'attachment; filename="dubhive"' } })
+      }
+      const name = path === '/' ? 'index.html' : path.slice(1)
+      check(/^[a-z0-9_-]+\.(html|js|css|svg|woff2|png|webp|ico)$/i.test(name), '资源不存在。', 404)
+      const file = Bun.file(join(web, name))
+      check(await file.exists(), '资源不存在。', 404)
+      return new Response(file)
+    }
+    check(req.method === 'POST' && path.startsWith('/api/'), '请求方式不支持。', 405)
+    check(/^application\/json(?:;|$)/i.test(req.headers.get('content-type') ?? ''), '请提交 JSON 数据。', 415)
+    const body = await req.json().catch(() => null)
+    check(body && typeof body === 'object' && !Array.isArray(body), '无效的 JSON 请求。')
+    const handled = await access.auth(req, path, body)
+    return handled ?? Response.json(mutate.immediate(req, path, body, origin))
+  }
+
+  const server = Bun.serve({
+    hostname: '127.0.0.1', port, development: false, maxRequestBodySize: maxJson,
+    async fetch(req, server) {
+      try { return protectedResponse(await route(req, server.port)) }
+      catch (error) {
+        const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 500 ? error.status : 500
+        if (status === 500) console.error('Dubhive request failed', error.name, error.code ?? '')
+        return protectedResponse(Response.json({ error: status === 500 ? '操作未完成，请稍后重试。' : error.message }, { status }))
+      }
+    },
+  })
+  return { url: 'http://127.0.0.1:' + server.port, async stop() { await server.stop(true); db.close() } }
+}
+
+if (import.meta.main) {
+  const app = createServer()
+  console.log('Dubhive · 枢巢  ' + app.url)
+  const stop = () => app.stop().then(() => process.exit(0))
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
+}
