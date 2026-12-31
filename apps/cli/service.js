@@ -130,31 +130,89 @@ export async function execute(journal, profile, job, signal) {
   }
 }
 
-export async function daemon(journal, profile, signal) {
+export async function daemon(journal, profile, signal, { log = console.error, wait = delay } = {}) {
   for (const row of journal.interrupted()) {
     journal.finish({ ...row, status: 'unknown', notice: 'Client 在执行中断开，请核对原会话。' });
   }
-  let active, previous;
-  function warn(error) {
-    const notice = error.notice || '暂时无法连接服务端或读取本机记录，将自动重试。';
-    if (notice !== previous && !signal.aborted) console.error(notice);
-    previous = notice;
+  const heartbeat = 1500;
+  let interval = heartbeat, failures = 0, incident;
+  function retry(error, phase) {
+    if (signal.aborted) return;
+    const status = error.status;
+    const denied = status === 401 || status === 403;
+    const refused = status >= 400 && status < 500 && status !== 408 && status !== 429;
+    const local = phase === 'journal' || (phase === 'execute' && !status && error.notice);
+    // Avoid logging arbitrary server, network or local error text.
+    const notice = denied ? '服务端未授权，请在项目内核对设备和权限。Client 将低频重试。'
+      : status === 429 ? '服务端暂时限制请求频率，Client 将稍后重试。'
+      : refused || local ? '派工或回执无法确认，请核对本机记录和服务端状态。Client 将低频重试。'
+      : '暂时无法连接服务端，将自动重连。未确认的回执保留在本机。';
+    if (incident?.notice !== notice) log(notice);
+    incident = { phase, notice };
+    const spread = Math.random();
+    if (refused || local) interval = 45000 + Math.floor(spread * 15000);
+    else if (status === 429) interval = 15000 + Math.floor(spread * 15000);
+    else {
+      const ceiling = Math.min(30000, 500 * 2 ** Math.min(failures, 6));
+      interval = Math.floor(ceiling * (1 + spread) / 2);
+    }
+    failures++;
+  }
+  function recovered() {
+    if (incident && !signal.aborted) log('Client 已重新连接，恢复正常轮询。');
+    incident = undefined;
+    interval = heartbeat;
+    failures = 0;
+  }
+  async function poll(stop) {
+    const { job } = await post(profile, 'poll', {}, stop);
+    check(job === null || (job && typeof job === 'object' && !Array.isArray(job)), '轮询回执无效。');
+    journal.heartbeat();
+    return job;
+  }
+  async function pause(ms, stop) {
+    try { await wait(ms, null, { signal: stop }); }
+    catch (error) { if (!stop.aborted) throw error; }
+  }
+
+  // During execution only refresh presence. The foreground loop owns receipt
+  // replay and dispatch, so a poll cannot overtake a failing final report.
+  async function keepAlive(stop) {
+    let ms = heartbeat;
+    while (!stop.aborted) {
+      await pause(ms, stop);
+      if (stop.aborted) return;
+      try {
+        await poll(stop);
+        if (!stop.aborted && incident?.phase !== 'execute') recovered();
+        ms = heartbeat;
+      } catch (error) {
+        if (!stop.aborted) retry(error, 'poll');
+        ms = interval;
+      }
+    }
   }
   while (!signal.aborted) {
+    let phase = 'journal';
     try {
-      const available = !active;
-      if (available) {
-        for (const receipt of journal.pending()) await deliver(journal, profile, receipt, signal);
-      }
-      const { job } = await post(profile, 'poll', {}, signal);
-      journal.heartbeat();
-      if (available && job && !signal.aborted) {
-        active = execute(journal, profile, job, signal).catch(warn).finally(() => { active = undefined; });
+      const pending = journal.pending();
+      phase = 'report';
+      for (const receipt of pending) await deliver(journal, profile, receipt, signal);
+      phase = 'poll';
+      const job = await poll(signal);
+      // A successful poll alone cannot clear repeated refusals to start a job.
+      if (pending.length || !job || incident?.phase !== 'execute') recovered();
+      if (job && !signal.aborted) {
+        phase = 'execute';
+        const done = new AbortController();
+        const alive = keepAlive(AbortSignal.any([signal, done.signal]));
+        try { await execute(journal, profile, job, signal); }
+        finally { done.abort(); await alive; }
+        if (incident?.phase === 'execute') recovered();
       }
     } catch (error) {
-      warn(error);
+      retry(error, phase);
     }
-    await delay(1500, null, { signal }).catch(() => {});
+    await pause(interval, signal);
   }
-  await active;
 }
