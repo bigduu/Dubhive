@@ -186,3 +186,22 @@ test('deletion preserves a pending review and both rework and cancellation requi
   expect(cancelled).toMatchObject({ status: 'backlog', columnId: 'blocked' })
   expect((await read()).ticketOrder.blocked.ids).toEqual([draft.id])
 })
+
+test('deleting a manual column moves tickets to planning when backlog is hidden', async () => {
+  await using server = workspace()
+  const { post, read, defaults } = await fixture(server)
+  const lane = column('待整理')
+  await post('columns', { operationId: 'add', revision: 0, columns: [lane, ...defaults] })
+  const created = await post('tickets', ticket('整理材料', lane.id))
+  expect(created).toMatchObject({ status: 'backlog', columnId: lane.id })
+  const columns = defaults.map(c => ({ ...c, hidden: c.id === 'backlog' }))
+  const removed = await post('columns', { operationId: 'remove', revision: 1, columns })
+  expect(removed).toEqual({ revision: 2, moved: 1 })
+  const board = await read()
+  expect(board.tickets[0]).toMatchObject({
+    id: created.id, status: 'backlog', columnId: 'planning', version: created.version + 1,
+  })
+  expect(board.ticketOrder).not.toHaveProperty(lane.id)
+  expect(board.ticketOrder.planning.ids).toEqual([created.id])
+  expect(board.ticketOrder.backlog?.ids ?? []).toEqual([])
+})
