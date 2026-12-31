@@ -1,0 +1,75 @@
+/* Project recipes and workspace templates use separate, explicit editors. */
+.wf-library, .wf-editor { font-size: 13px; }
+.wf-library .dialog-body { min-height: calc(100dvh - 140px); }
+:is(.wf-library,.wf-editor) :is(.dialog-head,.dialog-foot) { padding-block: 15px; }
+:is(.wf-library,.wf-editor) .dialog-body { padding-block: 18px; gap: 14px; }
+:is(.wf-library,.wf-editor) .hint { font-size: 12px; }
+:is(.wf-library,.wf-editor) h3 { font-size: 14px; font-weight: 580; }
+:is(.wf-library,.wf-editor) :is(.primary,.light,.quiet) { padding: 5px 10px; min-height: 30px; font-size: 12px; }
+:is(.wf-library,.wf-editor) .dialog-body .tool { height: 28px; width: 28px; }
+:is(.wf-library,.wf-editor) .dialog-body button .icon { height: 15px; width: 15px; }
+.wf-default { display: flex; align-items: center; gap: 11px; background: var(--layer); padding: 13px; border-radius: 8px; }
+.wf-default .icon { color: var(--accent); width: 21px; height: 21px; }
+.wf-default small, .wf-heading small, .wf-preview small { color: var(--muted); font-size: 12px; }
+.wf-default strong { display: block; font-size: 15px; font-weight: 580; margin-top: 2px; }
+.wf-library section + section { margin-top: 7px; }
+.wf-library section > .row { min-height: 30px; }
+.wf-library section > .hint { margin-top: 4px; }
+.wf-empty { color: var(--muted); border: 1px dashed var(--border); padding: 13px; border-radius: 7px; font-size: 12px; }
+.wf-library section > :nth-child(2) { margin-top: 10px; }
+.wf-item { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.wf-item:last-child { border-bottom: 0; padding-bottom: 0; }
+.wf-preview summary { display: flex; align-items: center; gap: 7px; color: var(--ink); border-radius: 5px; }
+.wf-preview summary::-webkit-details-marker { display: none; }
+.wf-preview summary > .icon { width: 14px; color: var(--muted); }
+.wf-preview summary:hover { color: var(--accent); }
+.wf-preview[open] summary > .icon { transform: rotate(90deg); }
+.wf-preview strong { font-weight: 550; }
+.wf-preview summary strong { font-size: 14px; }
+.wf-preview ol { margin: 9px 0 12px 22px; padding: 0 0 0 19px; color: var(--muted); }
+.wf-preview li + li { margin-top: 8px; }
+.wf-preview li strong { color: var(--copy); margin-right: 8px; }
+.wf-preview li span, .wf-preview .prose { font-size: 12px; color: var(--muted); line-height: 1.6; }
+.wf-preview .prose { margin-top: 4px; }
+.wf-tools, .wf-state, .wf-end span { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted); font-size: 12px; }
+.wf-tools { margin: 6px 0 0 21px; justify-content: end; }
+.wf-tools .wf-state { flex: 1 0 auto; max-width: 100%; }
+.wf-tools .badge { font-size: 11px; padding: 2px 6px; }
+.wf-library .wf-tools button { padding: 4px 8px; min-height: 27px; }
+.wf-library .wf-tools .tool { padding: 4px; }
+
+.wf-editor.wide { width: min(600px, 96vw); }
+.wf-editor :is(input,select,textarea) { padding: 7px 9px; font-size: 13px; }
+.wf-editor .field { gap: 5px; }
+.wf-steps { padding: 0; margin: 0; list-style: none; }
+.wf-steps li { position: relative; padding: 0 0 20px 34px; display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
+.wf-steps li:last-child { padding-bottom: 0; }
+.wf-steps li::before {
+  content: attr(data-workflow-step); position: absolute; top: 6px; left: 0; width: 22px; height: 22px;
+  display: grid; place-items: center; border-radius: 50%; color: var(--accent); background: var(--wash);
+  font-weight: 560; font-size: 12px;
+}
+.wf-steps li:not(:last-child)::after { content: ""; position: absolute; left: 11px; top: 33px; bottom: -1px; border-left: 1px solid var(--line); }
+.wf-steps .row { gap: 2px; }
+.wf-steps .row input { margin-right: 5px; }
+.wf-steps .field { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 12px; color: var(--muted); font-size: 12px; font-weight: 450; }
+.wf-steps .field select { min-width: 0; text-overflow: ellipsis; }
+.wf-steps [data-action=up] .icon { transform: rotate(180deg); }
+.wf-steps .tool:disabled { opacity: .3; }
+.wf-steps [data-action=remove]:enabled:hover { color: var(--red); }
+.wf-alert { font-size: 12px; color: var(--amber); }
+.wf-end { justify-content: space-between; margin-left: 24px; }
+.wf-end span .icon { width: 14px; }
+.wf-editor .choice { border-top: 1px solid var(--line); padding: 14px 0 0; }
+.wf-return { margin-right: auto; order: -1; }
+@media (max-width: 540px) {
+  :is(.wf-editor,.wf-library) :is(.dialog-head,.dialog-body,.dialog-foot) { padding-inline: 14px; }
+  :is(.wf-editor,.wf-library) .dialog-foot { padding-bottom: max(14px,env(safe-area-inset-bottom)); }
+  .wf-tools { margin-left: 0; }
+  .wf-tools .wf-state { flex-basis: 100%; }
+  .wf-editor .dialog-foot .actions { gap: 4px; }
+  .wf-editor .dialog-foot button { padding-inline: 7px; }
+  .wf-steps li { padding-left: 29px; }
+  .wf-steps .field { gap: 6px; }
+  .wf-editor .wf-return .icon { display: none; }
+}
