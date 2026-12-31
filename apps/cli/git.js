@@ -1,4 +1,4 @@
-import { lstat, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,7 +109,23 @@ async function checkFile(path, expected) {
   check(info.isFile() && info.size === Buffer.byteLength(expected) && await readFile(path, 'utf8') === expected, dirty);
 }
 
-export async function checkoutGit(profile, workspace, job) {
+// The temporary checkout disappears even if the SSH server is unreachable.
+// Preserve only this delivery's delta. Never retry a workflow from a bundle.
+async function recordUnconfirmed(cwd, home, id, input, error) {
+  const reason = error instanceof GitError ? error.notice : '未能确认 Git 发布结果。';
+  try {
+    const dir = join(home, 'recovery-' + id);
+    await mkdir(dir, { mode: 0o700 });
+    const bundle = join(dir, 'delivery.bundle');
+    await git(cwd, 'bundle', 'create', bundle, 'HEAD', '^' + input);
+    await git(cwd, 'bundle', 'verify', bundle);
+  } catch {
+    throw new GitError(reason + ' 未能保留恢复包，请核对原会话和远端分支。');
+  }
+  throw new GitError(reason + ' 开发机 Client 数据目录已保留 recovery-' + id + '/delivery.bundle，请人工核对远端分支。');
+}
+
+export async function checkoutGit(profile, workspace, job, home) {
   return safe(async () => {
     const { input, base, source, ref } = plan(profile, job);
     async function revalidate() {
@@ -155,8 +171,15 @@ export async function checkoutGit(profile, workspace, job) {
         }
         await verifyClean();
         if (ref) {
-          await revalidate();
-          await publish(cwd, origin, ref, head, profile.transport);
+          try {
+            await revalidate();
+            await publish(cwd, origin, ref, head, profile.transport);
+          } catch (error) {
+            if (home && profile.transport === 'ssh' && head !== input) {
+              await recordUnconfirmed(cwd, home, job.id, input, error);
+            }
+            throw error;
+          }
         }
         return { head, ref };
       }

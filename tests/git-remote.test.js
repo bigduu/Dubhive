@@ -108,7 +108,7 @@ function fixture() {
     cleanup.push(checkout.close);
     return checkout;
   }
-  return { origin, dev, review, url, base, config, job, open, ...transport(root, origin) };
+  return { root, origin, dev, review, url, base, config, job, open, ...transport(root, origin) };
 }
 
 test('SSH handoff uses pinned URLs, clean Git settings and real upload-pack / receive-pack over a local stub', async () => {
@@ -202,6 +202,32 @@ test('offline failures do not claim a delivery or leak an SSH URL or diagnostics
   await assert.rejects(open(job('read', crypto.randomUUID()), dev, profile), sanitized);
   assert.equal(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/dubhive'), '');
 }, 10000);
+
+test('a failed SSH publication leaves a recoverable delta after cleanup and never overwrites it', async () => {
+  const { root, config, dev, review, base, job, mode, origin } = fixture();
+  const profile = await configureGit(config, dev);
+  const task = job('write'), dir = 'recovery-' + task.id;
+  const bundle = join(root, dir, 'delivery.bundle');
+  mode('offline');
+  async function fail(text, expected) {
+    const author = await checkoutGit(profile, dev, task, root);
+    try {
+      writeFileSync(join(author.cwd, 'source'), text);
+      await assert.rejects(author.finish(), error => error.notice.includes(expected) &&
+        !error.notice.includes(root) && !error.notice.includes('host-alias'));
+      return git(author.cwd, 'rev-parse', 'HEAD');
+    } finally { await author.close(); }
+  }
+  const sha = await fail('undelivered', dir + '/delivery.bundle');
+  await fail('another', '未能保留恢复包');
+  git(review, 'bundle', 'verify', bundle);
+  git(review, 'fetch', bundle, 'HEAD');
+  assert.equal(git(review, 'rev-parse', 'FETCH_HEAD'), sha);
+  assert.equal(git(review, 'rev-parse', 'FETCH_HEAD^'), base);
+  assert.equal(git(review, 'show', 'FETCH_HEAD:source'), 'undelivered');
+  assert.equal(git(dev, 'status', '--porcelain'), '');
+  assert.equal(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/dubhive'), '');
+}, 15000);
 
 test('an explicit local binding and a pre-transport local profile still run without SSH', async () => {
   const { origin, dev, config, open, job, calls, base } = fixture();

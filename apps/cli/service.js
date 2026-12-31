@@ -87,7 +87,7 @@ export async function execute(journal, profile, job, signal) {
   const progress = progressReporter(batch => post(profile, 'progress', { ...key, sessionId, ...batch }, signal));
   try {
     preflight(profile, job);
-    if (job.git) checkout = await checkoutGit(profile.git, profile.workspace.real, job);
+    if (job.git) checkout = await checkoutGit(profile.git, profile.workspace.real, job, journal.home);
     const files = profile.git?.files && await sourceFiles(checkout, profile.git.files, job.git.mode === 'write');
     const prompt = [selected.prompt, files?.prompt].filter(Boolean).join('\n\n');
     const { text } = await runAcp(profile.harness, checkout?.cwd ?? profile.workspace.real, prompt, {

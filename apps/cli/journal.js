@@ -47,7 +47,7 @@ export function openJournal(home, readonly = false) {
       'sessionId TEXT, receipt TEXT, acknowledged INTEGER NOT NULL DEFAULT 0);'
     );
     return {
-      close,
+      home, close,
       register(profile) {
         db.query('INSERT INTO device (singleton,profile) VALUES (1,?)').run(JSON.stringify(profile));
       },
