@@ -1,6 +1,7 @@
 import { badge, block, button, choice, empty, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
+import { popup } from "./popup.js"
 
-const phases = {
+export const phases = {
   backlog: "待安排", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
   review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
 }
@@ -261,7 +262,7 @@ function ticketCard(ctx, item) {
 }
 
 function boardView(ctx) {
-  const { board: b, filters, can, navigate } = ctx
+  const { board: b, filters, can } = ctx
   const dispatch = can("dispatch")
   const create = () => createTicket(ctx)
   const goal = select("筛选目标", "goal", [["", "全部目标"], ["none", "未归类"], ...b.goals.map(g => [g.id, g.title])],
@@ -274,16 +275,21 @@ function boardView(ctx) {
   const input = h("input", { name: "ticketSearch", type: "search", placeholder: "搜索工单", "aria-label": "搜索工单", value: filters.query })
   const wrap = h("div")
   const layout = h("div", "segmented")
+  const filter = tool("按目标或状态筛选", "filter", null, "filter-issues")
+  const clear = () => { input.value = goal.value = phase.value = ""; draw() }
+  const reset = tool("清除筛选", "cross", clear)
+  const options = popup(filter, h("div", "project-filters", goal, phase))
   function draw() {
     const term = input.value.toLocaleLowerCase().trim()
     Object.assign(filters, { query: input.value, goalId: goal.value, status: phase.value })
+    filter.classList.toggle("applied", !!(goal.value || phase.value))
+    reset.hidden = !goal.value && !phase.value && !term
     const lane = lanes.find(([, key]) => phase.value === "lane:" + key)
     const items = [...b.tickets].reverse().filter(t =>
       (!goal.value || (t.goalId || "none") === goal.value) && (!phase.value || phase.value === t.status || lane?.includes(t.status)) &&
       (!term || (number(t) + " " + t.title + " " + t.description).toLocaleLowerCase().includes(term)))
     for (const btn of layout.children) btn.setAttribute("aria-pressed", String(btn.value === (filters.mode || "board")))
     if (!items.length) {
-      const clear = () => { input.value = goal.value = phase.value = ""; draw() }
       wrap.replaceChildren(empty("search", "没有匹配的工单", null, button("清除筛选", "refresh", clear)))
       return
     }
@@ -308,21 +314,14 @@ function boardView(ctx) {
   }
   const add = dispatch && button("新建工单", "plus", create, "primary", "new-ticket")
   if (!b.tickets.length) {
-    return [h("section", "start panel", h("div", "start-copy",
-      h("h2", "", "从第一张工单开始"),
-      hint(dispatch ? "先写清交付内容和验收标准，稍后再选择 Bot 和执行时间。" : "项目还没有工单。"),
-      h("div", "actions", add, dispatch && button("新建目标", "flag", () => createGoal(ctx), "light", "new-goal"))),
-      icon("hive")),
-    h("div", "cards", [["goals", "目标", "flag", b.goals], ["bots", "项目 Bot", "bot", b.bots],
-      ["devices", "执行设备", "device", b.devices.filter(d => !d.revoked)]].map(([key, text, glyph, list]) =>
-      h("button", { type: "button", className: "project-card panel", onclick: () => navigate(key) },
-        h("div", "glyph", icon(glyph)), h("strong", "grow", text), String(list.length), icon("right"))))]
+    return [empty("tasks", "还没有工单",
+      dispatch ? "写下要交付的内容和验收标准，再选择执行的 Bot 和时间。" : "项目成员派工后，可在这里查看进度。",
+      dispatch && h("div", "actions", add, button("新建目标", "flag", () => createGoal(ctx), "light", "new-goal")))]
   }
   draw()
-  const accepted = b.tickets.filter(t => t.status === "accepted").length
-  return [h("div", "board-head",
-    h("div", "filters", h("label", "search", icon("search"), input), goal, phase),
-    h("span", "hint", accepted + " / " + b.tickets.length + " 已验收"), layout, add), wrap]
+  const running = new Set(b.assignments.filter(a => a.status === "running").map(a => a.botId)).size
+  return [h("div", "board-head", options, h("label", "search", icon("search"), input), reset,
+    h("span", "grow"), h("span", "hint", running + " 个 Bot 正在运行"), layout, add), wrap]
 }
 
 export function renderWork(ctx) {

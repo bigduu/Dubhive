@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="theme-color" content="#09090b">
   <title>Dubhive · 枢巢</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/connect.css">
   <link rel="stylesheet" href="/auth.css">
   <link rel="stylesheet" href="/projects.css">
+  <link rel="stylesheet" href="/shell.css">
+  <link rel="stylesheet" href="/onboarding.css">
+  <link rel="stylesheet" href="/theme.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -96,12 +99,14 @@
   <div id="session"></div>
   <div id="shell" hidden>
     <button type="button" id="shade" aria-label="隐藏导航" hidden></button>
+    <nav id="dock" aria-label="快捷操作"></nav>
     <aside id="rail" aria-label="工作空间"></aside>
     <main>
       <header id="topbar"></header>
       <p id="network" role="alert" hidden></p>
       <section id="page" aria-label="工作区"></section>
     </main>
+    <footer id="statusline"></footer>
   </div>
   <dialog id="modal" aria-labelledby="modal-title"></dialog>
   <div id="toast" role="status" hidden></div>
