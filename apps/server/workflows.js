@@ -1,0 +1,133 @@
+import { check, current, field, id, list, requireRole } from './data.js'
+
+function builtin(id, name, steps) {
+  return { id, name, revision: 1, builtin: true,
+    steps: steps.map(([name, instructions]) => ({ name, instructions })) }
+}
+
+const presets = [
+  builtin('development', '研发交付', [
+    ['开发', '按验收标准完成修改，记录变更范围和验证结果。'],
+    ['Review', '检查实现和测试，指出具体风险以及需要修正的地方。'],
+    ['QA', '复核验收标准和回归场景，列出通过项、失败项和未验证项。'],
+  ]),
+  builtin('content', '内容生产', [
+    ['策划', '明确受众和主题，列出提纲与需要核实的信息。'],
+    ['撰写', '依据提纲完成初稿，标明事实来源。'],
+    ['校对', '核查事实和表述，交付修订稿及仍待确认的问题。'],
+  ]),
+  builtin('community', '社区维护', [
+    ['整理反馈', '按主题归纳反馈，标记影响范围和紧急程度。'],
+    ['拟定回复', '针对反馈拟定回复，说明可行的处理办法。'],
+    ['复核', '检查隐私和措辞，整理供人工确认的回复稿。'],
+  ]),
+]
+
+// Projects have non-empty IDs. Only explicitly published templates use this namespace.
+const space = ''
+const documentKeys = ['operationId', 'id', 'revision', 'name', 'steps']
+const stepKeys = ['name', 'instructions']
+const resourceId = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i
+
+function fields(data, allowed) {
+  check(data && typeof data === 'object' && !Array.isArray(data) &&
+    Object.keys(data).every(key => allowed.includes(key)), '工作流字段无效，请检查是否包含多余的绑定信息。')
+}
+
+function nameOf(value) {
+  const name = field(value, '名称', 40).normalize('NFC')
+  check(!/\p{Cc}/u.test(name), '名称请勿使用控制字符。')
+  return name
+}
+
+export function createWorkflows(store) {
+  function settings(p) {
+    const row = p && store.all(p, 'workflow-settings')[0]
+    return { revision: row?.revision ?? 0, defaultId: row?.defaultId ?? null }
+  }
+
+  function snapshot(p) {
+    return {
+      workflowTemplates: p ? [...structuredClone(presets), ...store.all(space, 'workflow-template')] : [],
+      workflows: p ? store.all(p, 'workflow') : [],
+      workflowSettings: settings(p),
+    }
+  }
+
+  function verifyBindings(p, flow) {
+    check(!flow.disabled, '工作流已停用。', 409)
+    for (const step of flow.steps) {
+      const bot = store.get(p, 'bot', step.botId)
+      current(bot.revision, step.botRevision)
+      check(bot.deviceId, '请为每个步骤选择已绑定设备的智能体。', 409)
+      check(!store.get(p, 'device', bot.deviceId).revoked, '智能体的设备授权已撤销。', 409)
+    }
+    return flow
+  }
+
+  function resolve(p, input) {
+    // The default is a UI suggestion. A legacy single-agent request stays single-agent.
+    if (!Object.hasOwn(input, 'workflowId') && !Object.hasOwn(input, 'workflowRevision')) return null
+    const flow = store.get(p, 'workflow', field(input.workflowId, '工作流编号', 160))
+    current(flow.revision, input.workflowRevision)
+    return verifyBindings(p, flow)
+  }
+
+  function setDefault(p, revision, defaultId) {
+    current(settings(p).revision, revision)
+    if (defaultId !== null) verifyBindings(p, store.get(p, 'workflow', defaultId))
+    const next = { revision: revision + 1, defaultId }
+    store.put(p, 'workflow-settings', { id: 'settings', ...next })
+    return next
+  }
+
+  function disable(p, data) {
+    // A broken binding must never prevent an administrator from stopping a workflow.
+    fields(data, ['operationId', 'id', 'revision', 'disabled'])
+    const flow = store.get(p, 'workflow', data.id)
+    current(flow.revision, data.revision)
+    const selected = settings(p)
+    if (selected.defaultId === flow.id) setDefault(p, selected.revision, null)
+    return store.put(p, 'workflow', { ...flow, revision: flow.revision + 1, disabled: true })
+  }
+
+  function save(p, data, publish) {
+    fields(data, publish ? documentKeys : [...documentKeys, 'disabled'])
+    check(data.disabled === undefined || data.disabled === false, '停用设置无效。')
+    const kind = publish ? 'workflow-template' : 'workflow'
+    if (publish) check(!presets.some(t => t.id === data.id), '内置模板不可修改。', 409)
+    const prior = data.id === undefined ? null : store.get(p, kind, data.id)
+    current(prior?.revision, data.revision)
+    const name = nameOf(data.name)
+    const steps = list(data.steps, '步骤', 8).map(item => {
+      fields(item, publish ? stepKeys : [...stepKeys, 'botId', 'botRevision'])
+      const step = { name: nameOf(item.name), instructions: field(item.instructions, '步骤说明', 2000, true) }
+      return publish ? step : { ...step, botId: item.botId, botRevision: item.botRevision }
+    })
+    check(steps.length, '至少需要一个步骤。')
+    const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, name, steps }
+    if (publish) {
+      check(!resourceId.test(JSON.stringify({ name, steps })), '公开模板不能包含项目资源编号。')
+      return store.put(space, kind, { ...entry, builtin: false })
+    }
+    return store.put(p, kind, verifyBindings(p, { ...entry, disabled: false }))
+  }
+
+  function command({ projectId: p, user, permissions }, path, input) {
+    check(p, '未找到项目。', 404)
+    requireRole(permissions, 'manage')
+    const publish = path === 'workflows/templates'
+    if (publish) check(user.admin === true, '仅空间管理员可发布模板。', 403)
+    return store.once(p, user.id, path, input, () => {
+      if (path === 'workflows/default') {
+        fields(input, ['operationId', 'revision', 'defaultId'])
+        return setDefault(p, input.revision, input.defaultId)
+      }
+      check(path === 'workflows' || publish, '操作不存在。', 404)
+      if (!publish && input.disabled === true) return disable(p, input)
+      return save(publish ? space : p, input, publish)
+    })
+  }
+
+  return { snapshot, command, resolve }
+}
