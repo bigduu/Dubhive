@@ -108,41 +108,109 @@ function access({ board, dialog }) {
   ]
 }
 
-function devices({ board, can, dialog, closeModal }) {
-  const project = board.projects.find(p => p.id === board.projectId)
-  const download = () => board.cliAvailable
-    ? h("a", { className: "light", href: "/api/download/cli", download: "" },
+function download(board) {
+  return board.cliAvailable
+    ? h("a", { className: "light", href: "/api/download/cli", download: "dubhive" },
       icon("download"), "下载 CLI · " + board.cliPlatform)
-    : hint("请先在执行机上安装 Dubhive CLI。")
-  function command(text) {
-    const status = h("span", { role: "status" })
-    return h("div", "command", h("div", "grow", h("code", "", text), status), tool("复制命令", "copy", async () => {
-      try {
-        await navigator.clipboard.writeText(text)
-        status.textContent = "已复制命令"
-      } catch { status.textContent = "请选中命令后手动复制" }
-    }))
+    : hint("请先在执行机准备好本机版本的 Dubhive CLI。")
+}
+
+function command(text) {
+  const status = h("span", { role: "status" })
+  return h("div", "command", h("div", "grow", h("code", "", text), status), tool("复制命令", "copy", async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      status.textContent = "已复制命令"
+    } catch { status.textContent = "请选中命令后手动复制" }
+  }))
+}
+
+function step(number, title, done, ...contents) {
+  return h("section", "connect-step" + (done ? " done" : ""),
+    h("span", "step-count", done ? icon("check") : number),
+    h("div", "grow", h("h3", "", title), ...contents))
+}
+
+function pairRequest(ctx) {
+  return { path: "pair", data: {}, after: result => guide(ctx, result.pairingId, result) }
+}
+
+// Only the issuing project can associate a registration with this pairing.
+// After registration, follow the public ID alone and discard the setup command.
+function guide(ctx, pairingId, pending) {
+  const { board, closeModal, dialog, navigate } = ctx
+  const match = b => pairingId && b.devices.find(item => item.pairingId === pairingId)
+  const device = match(board)
+  const active = device?.online && !device.revoked
+  const expiry = pending && Date.parse(pending.expiresAt)
+  const waiting = !device && expiry > Date.now()
+  const clock = h("span")
+  const back = button("返回设备列表", null, closeModal)
+  const watch = b => {
+    const item = match(b)
+    return item && [item.id, item.online, item.revoked]
   }
+  const live = next => guide(next, pairingId)
+  if (!device && !waiting) {
+    return dialog({
+      title: "配对码已过期",
+      fields: [hint("尚未收到这次注册的回执。请重新生成配对码，用新命令在本机登记。")],
+      watch, live, actions: [submit("重新生成", "refresh")], onSubmit: () => pairRequest(ctx),
+    })
+  }
+  const register = waiting ? step(1, "登记设备和工作区", false,
+    hint("在下载目录打开终端，把 --workspace 后的示例改成已授权目录的绝对路径。"),
+    command("chmod +x ./dubhive\n" + pending.command.replace(/^(?:\.\/)?dubhive /, "./dubhive ").replace("--code ", "--code=")),
+    h("details", "", h("summary", "", "可选配置 · Skill 与 MCP"),
+      hint("在 setup 命令末尾追加 --config /absolute/path/config.json，指定本机已批准的 Skill 和受限 MCP 连接。")),
+    h("div", "pair-code", "配对码", h("code", "", pending.code), clock))
+    : step(1, "设备已注册", true, h("p", "connect-name", destination(device)))
+  const start = step(2, active ? "设备已在线" : "启动执行端", active,
+    active ? hint("设备已连接到当前项目。现在可以为它配置 Bot。") :
+      [hint("在同一目录运行并保持终端开启。连接后此页会自动更新。"), command("./dubhive daemon start")])
+  const configure = () => {
+    navigate("bots")
+    configureBot(ctx, null, device.id)
+  }
+  dialog({
+    eyebrow: board.projects.find(p => p.id === board.projectId).name, wide: true,
+    title: active ? "设备已就绪" : device?.revoked ? "设备授权已撤销" : "在本机完成注册",
+    fields: [h("div", "connect-flow", register,
+      device?.revoked ? warning("如需再次使用，请联系项目管理员重新登记。") : start)],
+    actions: [
+      !device?.revoked && h("span", { className: "connect-state" + (active ? " online" : ""), role: "status" },
+        active ? "已在线" : waiting ? "等待设备注册" : "已注册，等待上线"),
+      back, active && button("新建 Bot", "plus", configure, "primary", "paired-bot"),
+    ],
+    watch, live,
+    init(form) {
+      if (!waiting) return
+      const tick = () => {
+        if (!form.isConnected) return
+        const seconds = Math.ceil((expiry - Date.now()) / 1000)
+        if (seconds <= 0) return live(ctx)
+        const remaining = [Math.floor(seconds / 60), seconds % 60].map(x => String(x).padStart(2, "0")).join(":")
+        clock.textContent = "单次有效 · " + remaining
+        setTimeout(tick, 1000)
+      }
+      tick()
+    },
+  })
+}
+
+function devices(ctx) {
+  const { board, can, dialog } = ctx
+  const project = board.projects.find(p => p.id === board.projectId)
   const pair = () => dialog({
     title: "注册执行设备",
-    fields: [hint("为「" + project.name + "」生成一次性配对码，在可信设备上登记工作区和执行入口。"),
-      download(), hint("配对码仅限本项目使用，10 分钟内有效。请勿转发或写入脚本。")],
+    fields: [
+      h("div", "connect-intro", h("div", "glyph", icon("device")),
+        h("div", "grow", h("h3", "", "将本机接入「" + project.name + "」"), hint("下载 CLI，在本机登记工作区并启动接单。"))),
+      download(board),
+      hint("下一步生成本项目的一次性配对码，10 分钟内有效。只在可信设备上使用，请勿转发。"),
+    ],
     actions: [submit("生成配对码", "arrow")],
-    onSubmit: () => ({
-      path: "pair", data: {}, after: result => dialog({
-        title: "在执行机上完成注册", wide: true,
-        fields: [
-          h("div", "pair-code", h("code", "", result.code), hint(stamp(result.expiresAt) + " 前有效 · 仅可使用一次")),
-          h("h3", "", "1　配置本机工作区"),
-          hint("将示例路径替换为本机已授权的绝对路径。可追加 --config 指定本机 Skill 与 MCP 配置文件。"),
-          command(result.command),
-          h("h3", "", "2　启动执行端"),
-          hint("在同一设备上运行以下命令并保持进程在线。注册成功后，此页的设备列表会自动更新。"),
-          command("dubhive daemon start"),
-        ],
-        actions: [button("返回设备列表", "check", closeModal, "primary")],
-      }),
-    }),
+    onSubmit: () => pairRequest(ctx),
   })
   const revoke = item => dialog({
     title: "撤销设备授权", fields: [h("strong", "", destination(item)),
@@ -166,57 +234,60 @@ function devices({ board, can, dialog, closeModal }) {
       : empty("device", "还没有执行设备", can("manage") ? "在执行机登记已授权的工作区，即可为 Bot 选择执行位置。"
         : "请联系项目管理员登记执行设备。"),
     can("manage") && h("div", "install", h("div", "grow", h("h3", "", "Dubhive CLI"),
-      hint("通过 --config 提供本机已批准的 Skill 版本和受限 MCP 连接。")), download()),
+      hint("通过 --config 提供本机已批准的 Skill 版本和受限 MCP 连接。")), download(board)),
   ]
 }
 
-function bots({ board, can, dialog }) {
-  function configure(bot) {
-    const devices = board.devices.filter(d => !d.revoked)
-    const location = select("执行位置", "deviceId",
-      [["", "暂不绑定，保存为草稿"], ...devices.map(d => [d.id, destination(d) + (d.online ? "" : " · 离线")])],
-      bot?.deviceId, false)
-    const current = () => devices.find(d => d.id === location.querySelector("select").value)
-    const resources = h("div", "stack")
-    function capabilities() {
-      const device = current()
-      const prior = device && device.id === bot?.deviceId ? bot : null
-      if (!device) {
-        resources.replaceChildren(hint("先保存职责。绑定设备后可以选择 Skill 和 MCP。"))
-        return
-      }
-      const missing = hint("设备未提供可选项。通过 CLI 的 --config 登记已授权的本机配置。")
-      resources.replaceChildren(
-        h("h3", "", "Skill 指引"),
-        device.skills.length ? choices("按版本附加说明", device.skills.map((s, i) =>
-          choice("skill", i, !!prior?.skills.some(x => x.id === s.id && x.version === s.version),
-            s.name, s.id + " · v" + s.version))) : missing,
-        h("h3", "", "MCP 连接"),
-        !device.supportsMcp ? hint("此入口不支持附加 MCP。请改选已获授权的兼容执行端。")
-          : device.mcp.length ? choices("按连接选择，将开放列出的全部工具", device.mcp.map((m, i) =>
-            choice("mcp", i, !!prior?.mcp.some(entry => entry.id === m.id),
-              m.name, m.tools.join("、")))) : missing.cloneNode(true),
-      )
+function configureBot({ board, dialog }, bot, deviceId) {
+  const devices = board.devices.filter(d => !d.revoked)
+  const location = select("执行位置", "deviceId",
+    [["", "暂不绑定，保存为草稿"], ...devices.map(d => [d.id, destination(d) + (d.online ? "" : " · 离线")])],
+    bot?.deviceId ?? deviceId, false)
+  const current = () => devices.find(d => d.id === location.querySelector("select").value)
+  const resources = h("div", "stack")
+  function capabilities() {
+    const device = current()
+    const prior = device && device.id === bot?.deviceId ? bot : null
+    if (!device) {
+      resources.replaceChildren(hint("先保存职责。绑定设备后可以选择 Skill 和 MCP。"))
+      return
     }
-    location.onchange = capabilities
-    capabilities()
-    dialog({
-      title: bot ? "编辑 Bot" : "新建 Bot", wide: true,
-      fields: [field("Bot 名称", "name", { value: bot?.name, placeholder: "例如，发布验收员" }),
-        field("职责与工作指引", "instructions", { rows: 5, value: bot?.instructions, placeholder: "说明任务范围、工作方法和交付要求" }),
-        location, resources],
-      watch: b => [b.bots.find(item => item.id === bot?.id)?.revision, b.devices.map(d => [d.id, d.revoked, d.skills, d.mcp])],
-      actions: [submit(bot ? "保存新版本" : "创建 Bot")],
-      onSubmit: data => {
-        const device = current()
-        return { path: "bots", success: "Bot 已保存", data: {
-          ...ref(bot), name: data.get("name"), instructions: data.get("instructions"), deviceId: device?.id ?? null,
-          skills: data.getAll("skill").map(i => ({ id: device.skills[i].id, version: device.skills[i].version })),
-          mcp: data.getAll("mcp").map(i => ({ id: device.mcp[i].id, tools: device.mcp[i].tools })),
-        } }
-      },
-    })
+    const missing = hint("设备未提供可选项。通过 CLI 的 --config 登记已授权的本机配置。")
+    resources.replaceChildren(
+      h("h3", "", "Skill 指引"),
+      device.skills.length ? choices("按版本附加说明", device.skills.map((s, i) =>
+        choice("skill", i, !!prior?.skills.some(x => x.id === s.id && x.version === s.version),
+          s.name, s.id + " · v" + s.version))) : missing,
+      h("h3", "", "MCP 连接"),
+      !device.supportsMcp ? hint("此入口不支持附加 MCP。请改选已获授权的兼容执行端。")
+        : device.mcp.length ? choices("按连接选择，将开放列出的全部工具", device.mcp.map((m, i) =>
+          choice("mcp", i, !!prior?.mcp.some(entry => entry.id === m.id),
+            m.name, m.tools.join("、")))) : missing.cloneNode(true),
+    )
   }
+  location.onchange = capabilities
+  capabilities()
+  dialog({
+    title: bot ? "编辑 Bot" : "新建 Bot", wide: true,
+    fields: [field("Bot 名称", "name", { value: bot?.name, placeholder: "例如，发布验收员" }),
+      field("职责与工作指引", "instructions", { rows: 5, value: bot?.instructions, placeholder: "说明任务范围、工作方法和交付要求" }),
+      location, resources],
+    watch: b => [b.bots.find(item => item.id === bot?.id)?.revision, b.devices.map(d => [d.id, d.revoked, d.skills, d.mcp])],
+    actions: [submit(bot ? "保存新版本" : "创建 Bot")],
+    onSubmit: data => {
+      const device = current()
+      return { path: "bots", success: "Bot 已保存", data: {
+        ...ref(bot), name: data.get("name"), instructions: data.get("instructions"), deviceId: device?.id ?? null,
+        skills: data.getAll("skill").map(i => ({ id: device.skills[i].id, version: device.skills[i].version })),
+        mcp: data.getAll("mcp").map(i => ({ id: device.mcp[i].id, tools: device.mcp[i].tools })),
+      } }
+    },
+  })
+}
+
+function bots(ctx) {
+  const { board, can } = ctx
+  const configure = item => configureBot(ctx, item)
   return [
     block("项目 Bot", "定义协作者的职责和交付要求。绑定执行设备后即可派工。",
       can("manage") && button("新建 Bot", "plus", () => configure(), "primary", "new-bot")),
