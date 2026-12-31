@@ -1,4 +1,5 @@
 import { button, h, hint, icon, submit, tool } from "./ui.js"
+import { planSummary } from "./runs.js"
 import { dismiss } from "./popup.js"
 
 const rules = {
@@ -26,10 +27,10 @@ export function workflow(ctx, ticketId) {
   })
   ctx.dialog({
     drawer: true, title: "工作流", eyebrow: project.name, className: "workflow-dialog",
-    fields: [h("div", "row", h("span", "grow", "工单状态与交接"),
+    fields: [planSummary(ctx, ticketId), h("div", "row", h("span", "grow", "看板列与交接"),
       ctx.can("manage") && button("自定义列", "display", () => editColumns(ctx), "quiet", "workflow-settings")),
       h("ol", "workflow-steps", steps), hint("仅用于本项目。调整看板列的顺序不会改变派工和验收规则。")],
-    watch: next => [next.columnRevision, current(next)], live: next => workflow(next, ticketId),
+    watch: next => [next.columnRevision, current(next), next.workflowSettings, next.workflows, ticketId && next.tickets], live: next => workflow(next, ticketId),
   })
 }
 

@@ -1,11 +1,12 @@
 import { badge, block, button, choice, empty, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
+import { planPreview, runTimeline, stepLabel, workflowPicker } from "./runs.js"
 import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"
 import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
 
 export const phases = {
-  backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
+  handed_off: "已交接", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
   review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
 }
 const lanes = [
@@ -113,8 +114,21 @@ function bodyText(text) {
   })
 }
 
-// Render simple pipe tables from delivery text, keeping all cells as text nodes.
+// Keep code and agent output inert even when a delivery contains markup.
 function delivery(text) {
+  const parts = []
+  const fence = /^```([^\n`]*?)\r?\n([\s\S]*?)^```[ \t]*\r?$/gm
+  let start = 0
+  for (const match of text.matchAll(fence)) {
+    if (match.index > start) parts.push(prose(text.slice(start, match.index)))
+    parts.push(h("pre", "delivery-code", h("code", "", match[2].trimEnd())))
+    start = match.index + match[0].length
+  }
+  if (start < text.length) parts.push(prose(text.slice(start)))
+  return parts
+}
+
+function prose(text) {
   const lines = text.split(/\r?\n/)
   const cells = line => /^\|.*\|$/.test(line?.trim()) ? line.trim().slice(1, -1).split("|").map(s => s.trim()) : []
   const parts = []
@@ -149,7 +163,7 @@ function evidence(item) {
     hint("派工时间　" + stamp(item.createdAt)),
     item.runAt && hint("预约时间　" + stamp(item.runAt)))
   return h("article", "evidence",
-    h("div", "row", h("h3", "grow", "第 " + item.generation + " 轮"), status(item.status)),
+    h("div", "row", h("h3", "grow", item.workflow ? stepLabel(item.workflow) + " · 交付记录" : "第 " + item.generation + " 轮"), status(item.status)),
     h("p", "byline", source(item)), resources(item),
     item.notice && warning(item.notice), execution(item),
     item.summary && h("div", "delivery prose", delivery(item.summary)),
@@ -164,10 +178,13 @@ function prepare(ctx, previous, ticket, move) {
   const { board: b, navigate, can } = ctx
   const devices = b.devices.filter(d => !d.revoked)
   const bots = b.bots.filter(bot => find(devices, bot.deviceId))
+  const picker = workflowPicker(ctx)
   const makeAgent = can("manage") && button("新建智能体", "plus", () => ctx.newAgent((fresh, id) => {
     if (fresh.tab !== "ticket" || move) detail(fresh, ticket.id, move)
     const field = document.querySelector('#modal[open] [name=botId], #ticket-detail [name=botId]')
     if (field && fresh.board.bots.find(b => b.id === id)?.deviceId) {
+      const mode = field.form.elements.namedItem("workflowId")
+      if (mode) mode.value = ""
       field.value = id
       field.dispatchEvent(new Event("change", { bubbles: true }))
     }
@@ -194,12 +211,21 @@ function prepare(ctx, previous, ticket, move) {
   const send = submit("确认派工", "send", "dispatch")
   send.id = "dispatch"
   const update = () => {
-    const bot = find(bots, target.querySelector("select").value)
+    const flow = picker.selected()
+    const input = target.querySelector("select")
+    input.disabled = target.hidden = !!flow
+    const bot = find(bots, input.value)
     const later = scheduled.querySelector("input").checked
     date.hidden = date.querySelector("input").disabled = !later
-    send.disabled = !bot
-    send.replaceChildren(icon(later ? "clock" : "send"), later ? "确认预约" : "确认派工")
+    send.disabled = flow ? !picker.valid(flow) : !bot
+    const title = later ? "确认预约" : "确认派工"
+    send.replaceChildren(icon(later ? "clock" : "send"), flow ? title + " · " + flow.steps.length + " 步" : title)
     info.replaceChildren()
+    if (flow) {
+      info.append(planPreview(b, flow, resources))
+      if (previous) info.append(hint("本次仅附带上次退回意见，不转发上次交付。"))
+      return
+    }
     if (!bot) return
     const device = find(devices, bot.deviceId)
     info.append(h("div", "preview",
@@ -210,10 +236,10 @@ function prepare(ctx, previous, ticket, move) {
       previous && hint("将附带第 " + previous.generation + " 轮退回意见，不含该轮交付正文。"),
       hint("工单、指引和勾选的资料将发送至该设备。真实执行可能修改文件、调用模型并产生费用。")))
   }
-  scheduled.onchange = target.onchange = update
+  scheduled.onchange = target.onchange = picker.selector.onchange = update
   update()
   return {
-    fields: [h("div", "row", h("h3", "grow", "派工设置"), makeAgent), target, info,
+    fields: [h("div", "row", h("h3", "grow", "派工设置"), picker.manage, makeAgent), picker.field, target, info,
       b.overview && h("div", "note-choice",
         choice("overview", "yes", false, "附加项目概述"),
         h("details", "", h("summary", "", "查看"), h("p", "prose", b.overview))),
@@ -221,11 +247,15 @@ function prepare(ctx, previous, ticket, move) {
       hint("从派工或预约时间起，1 小时内未开始的工单将退回待办。")],
     actions: [send],
     payload: values => {
+      const flow = picker.selected()
       const bot = find(bots, values.get("botId"))
-      if (!bot) throw new Error("请选择智能体。")
+      if (!flow && !bot) throw new Error("请选择智能体。")
+      if (flow && !picker.valid(flow)) throw new Error("请更新工作流绑定。")
       const knowledgeIds = values.getAll("knowledgeIds")
       const knowledgeRevisions = Object.fromEntries(knowledgeIds.map(id => [id, find(b.knowledge, id).revision]))
-      const data = { botId: bot.id, botRevision: bot.revision, knowledgeIds, knowledgeRevisions }
+      const selection = flow ? { workflowId: flow.id, workflowRevision: flow.revision }
+        : { botId: bot.id, botRevision: bot.revision }
+      const data = { ...selection, knowledgeIds, knowledgeRevisions }
       if (values.has("overview")) data.overviewRevision = b.profiles[b.projectId].revision
       if (values.has("scheduled")) {
         const at = new Date(values.get("runAt"))
@@ -249,7 +279,9 @@ export function ticketActions(ctx, id, move) {
   const ticket = find(b.tickets, id)
   if (!ticket) return
   const history = b.assignments.filter(a => a.ticketId === id).reverse()
-  const [last, ...prior] = history
+  const [last, ...older] = history
+  const sameRun = a => last.workflow && a.workflow?.runId === last.workflow.runId
+  const prior = older.filter(a => !sameRun(a))
   const current = ticket.status
   const waiting = ["scheduled", "queued"].includes(current)
   const device = last && find(b.devices, last.deviceId)
@@ -259,6 +291,7 @@ export function ticketActions(ctx, id, move) {
   if (waiting) fields.push(hint((last.runAt ? "预约 " + stamp(last.runAt) : "等待设备接单") +
     (device?.online ? "" : " · 设备离线") + (last.expiresAt ? " · 最晚开始 " + stamp(last.expiresAt) : "")))
   if (current === "unknown") fields.push(warning("请在原执行端核对任务状态。确认前不会重复派工。"))
+  if (last?.workflow) fields.push(runTimeline(last, older.filter(sameRun), evidence, phases))
   if (last) fields.push(evidence(last))
   if (move?.columnId) fields.push(hint("确认后移至「" + move.label + "」。"))
   if (move?.action === "dispatch") fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
@@ -271,19 +304,25 @@ export function ticketActions(ctx, id, move) {
   } else if (waiting && can("dispatch")) {
     const cancel = current === "scheduled" ? "取消预约" : "取消派工"
     actions.push(submit(move ? "确认" + cancel : cancel, "cross", "cancel", "light"))
+  } else if (["running", "unknown"].includes(current) && can("dispatch") && last?.workflow &&
+    !last.handoffStopped && last.workflow.index + 1 < last.workflow.steps.length) {
+    actions.push(h("details", "stop-handoff", h("summary", "", "停止后续交接"),
+      hint("当前智能体会继续执行。收到交付后将转给人核对，不再启动后续步骤。"),
+      submit("确认停止交接", null, "stop", "light")))
   } else if (current === "review" && can("review")) {
-    fields.push(field(move?.action === "rework" ? "返工意见" : move ? "验收意见" : "验收意见（退回时必填）",
-      "note", { rows: 3, required: move?.action === "rework", maxLength: 2000, placeholder: "说明仍需改进的内容或验收结论" }))
+    if (last.handoffStopped) fields.push(warning("流程提前停止。若要人工验收通过，请在意见中说明原因。"))
+    fields.push(field(move?.action === "rework" ? "返工意见" : move ? "验收意见" : last.handoffStopped ? "处理意见（必填）" : "验收意见（退回时必填）",
+      "note", { rows: 3, required: move?.action === "rework" || !!last.handoffStopped, maxLength: 2000, placeholder: "说明仍需改进的内容或验收结论" }))
     if (move?.action !== "accept") actions.push(submit(move ? "确认退回返工" : "退回返工", "back", "rework", move ? "primary" : "light"))
     if (move?.action !== "rework") actions.push(submit(move ? "确认验收通过" : "验收通过", "check", "accept"))
   }
-  if (prior.length) fields.push(h("details", "history", h("summary", "", "前 " + prior.length + " 轮交付记录"),
+  if (prior.length) fields.push(h("details", "history", h("summary", "", "更早的交付记录 · " + prior.length),
     prior.map(evidence)))
   const command = receipt()
   return {
     title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
     watch: next => [find(next.tickets, id)?.version, latest(next, ticket),
-      prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.devices.map(item => [item.id, item.revoked])],
+      prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings, next.devices.map(item => [item.id, item.revoked])],
       waiting && find(next.devices, last.deviceId)?.online, (move?.columnId || current === "backlog") && next.boardColumns],
     live: !move && (waiting || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
     onSubmit: (data, action) => {
@@ -312,13 +351,14 @@ function ticketCard(ctx, item) {
     onclick: event => ctx.openTicket({ id: item.id, projectId: b.projectId }, "board", event) },
     h("div", "ticket-top", h("code", "", number(item)), badge(ticketState(b, item), item.status)),
     h("strong", "", item.title),
+    last?.workflow && h("div", "tag run-tag", icon("workflow"), h("span", "truncate", last.workflow.name + " · " + stepLabel(last.workflow))),
     goal && h("div", "tag", icon("flag"), h("span", "truncate", goal.title)),
     issue && h("div", "alert-text", [phases[last.status], last.notice || last.note].filter(Boolean).join(" · ")),
     item.status === "scheduled" && h("div", "attachment", icon("clock"), stamp(item.runAt)),
     last?.status === "running" && liveCard(last),
     h("div", "ticket-meta", icon(last ? "bot" : "clock"),
       h("span", "truncate", last?.botName || stamp(item.createdAt)),
-      last && h("span", "", "第 " + last.generation + " 轮")))
+      last && !last.workflow && h("span", "", "第 " + last.generation + " 轮")))
 }
 
 function boardView(ctx) {

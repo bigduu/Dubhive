@@ -209,3 +209,65 @@ test('project and revision checks apply to workflow steps, defaults and dispatch
   expect(await checker.poll()).toBeNull()
   expect(await foreign.poll()).toBeNull()
 })
+
+test('a confirmed run retains the original routing after edits, with the first and second outputs at QA', async () => {
+  await using server = localServer()
+  const { owner, project, agents: [author, checker, publisher], plan, flow, dispatch, board } = await fixture(server)
+  const first = await dispatch()
+  const original = await author.run(first)
+  await owner.project(project, 'workflows', { operationId: 'edit', id: flow.id, revision: flow.revision,
+    name: '新版本', steps: [plan.steps[0], plan.steps[2]] })
+  await original.complete('开发说明')
+  const second = (await board()).assignments[1]
+  expect(second.workflow.revision).toBe(1)
+  const next = await checker.run(second)
+  await next.complete('检查通过')
+  const job = await publisher.poll()
+  expect(job.prompt).toContain('开发说明')
+  expect(job.prompt).toContain('检查通过')
+  expect(job.prompt).not.toContain('新版本')
+})
+
+test('a stopped handoff lets the agent finish but does not advance after a restart', async () => {
+  await using server = localServer()
+  const { owner, project, agents: [author, checker], dispatch, board, review } = await fixture(server)
+  const first = await dispatch()
+  const executing = await author.run(first)
+  const [ticket] = (await board()).tickets
+  const request = { operationId: 'stop', version: ticket.version }
+  const stop = () => owner.project(project, 'tickets/' + ticket.id + '/stop', request)
+  expect((await stop()).status).toBe('running')
+  await server.restart()
+  await stop()
+  await executing.complete('记录保留')
+  const item = (await board()).tickets[0]
+  expect(item.status).toBe('review')
+  expect(await checker.poll()).toBeNull()
+  await owner.project(project, 'tickets/' + ticket.id + '/review',
+    { operationId: 'skip', version: item.version, decision: 'accept', note: '' }, 400)
+  expect((await review(item, 'accept', '已独立核验，允许提前完成')).status).toBe('accepted')
+  expect((await board()).assignments[0].summary).toBe('记录保留')
+})
+
+test('a brief disable stops pending handoffs and later changes do not revive them', async () => {
+  await using server = localServer()
+  const { owner, project, agents: [author, checker], plan, flow, dispatch, board } = await fixture(server)
+  const draft = await author.run(await dispatch())
+  const disabled = await owner.project(project, 'workflows', {
+    id: flow.id, revision: flow.revision, disabled: true, operationId: 'disable',
+  })
+  await owner.project(project, 'workflows', { ...plan, id: flow.id, revision: disabled.revision, operationId: 'restore' })
+  await draft.complete('停用后收到的结果')
+  expect((await board()).assignments[0]).toMatchObject({ status: 'review', handoffStopped: true })
+  expect(await checker.poll()).toBeNull()
+})
+
+test('oversized upstream delivery remains intact for human review and cannot be truncated into another prompt', async () => {
+  await using server = localServer()
+  const { agents: [author, checker], dispatch, board } = await fixture(server)
+  const draft = await author.run(await dispatch())
+  const text = '文'.repeat(45000)
+  await draft.complete(text)
+  expect((await board()).assignments[0]).toMatchObject({ status: 'review', handoffStopped: true, summary: text })
+  expect(await checker.poll()).toBeNull()
+})

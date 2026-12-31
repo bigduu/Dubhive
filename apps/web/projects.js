@@ -193,7 +193,7 @@ function events(ctx, limit) {
   const { board: b } = ctx
   const tickets = new Map(b.tickets.map(t => [t.id, t]))
   const activity = b.assignments.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const messages = { scheduled: "已预约", queued: "等待接单", running: "正在执行", unknown: "需要核对",
+  const messages = { handed_off: "已交接", scheduled: "已预约", queued: "等待接单", running: "正在执行", unknown: "需要核对",
     review: "提交了交付", accepted: "验收通过", rework: "已退回", cancelled: "已取消", failed: "未执行" }
   const symbols = { accepted: "check", rework: "back", unknown: "warning", failed: "warning", scheduled: "clock", review: "inbox" }
   return activity.length ? h("div", "event-stream", activity.slice(0, limit).map(a => {
@@ -201,7 +201,7 @@ function events(ctx, limit) {
     return button([
       h("span", "timeline-dot " + a.status, icon(symbols[a.status] || "bot")),
       h("span", "grow", h("strong", "", t.title),
-        h("small", "", a.botName + " · 第 " + a.generation + " 轮 · " + messages[a.status])),
+        h("small", "", a.botName + " · " + (a.workflow ? a.workflow.steps[a.workflow.index].name : "第 " + a.generation + " 轮") + " · " + messages[a.status])),
       h("time", { dateTime: a.updatedAt, className: "hint" }, stamp(a.updatedAt))],
     null, event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "activity", event), "activity")
   })) : hint("派工后，执行和验收记录会显示在这里。")
@@ -236,7 +236,8 @@ export function properties(ctx) {
   const field = key => projectField(ctx, key)
   const access = manage && button([icon("lock"), h("span", "grow", "成员与权限"), b.grants.length, icon("right")],
     null, () => navigate("access"), "resource")
-  const flow = button([icon("workflow"), h("span", "grow", "工作流"), b.boardColumns.length + " 列", icon("right")],
+  const flow = button([icon("workflow"), h("span", "grow", "工作流"), h("span", "truncate flow-name",
+      b.workflows.find(f => f.id === b.workflowSettings.defaultId)?.name ?? "单人派工"), icon("right")],
     null, () => workflow(ctx), "resource")
   const aside = h("div", "project-aside")
   if (compact) {

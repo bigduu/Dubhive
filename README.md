@@ -23,11 +23,22 @@ Expand a project in the sidebar to see its tickets. **全部工单** lists ticke
 
 ## Project workflow and board
 
-- Open **项目属性 → 工作流** on the overview or **… → 工作流** in the project header. Each row explains who handles a stage. In ticket properties, choose **工作流 → 跟随项目** to see the current stage. Click a column in the overview progress section to filter tickets. Switch between board and list in **工单看板**.
+- Open **项目属性 → 工作流** on the overview or **… → 工作流** in the project header. Each row explains who handles a stage. In ticket properties, click the workflow name to see the current stage. Click a column in the overview progress section to filter tickets. Switch between board and list in **工单看板**.
 - Project administrators can rename, hide, and reorder columns under **工作流 → 自定义列**. They can also add and remove manual columns for that project. Removing one returns its tickets to **待办**. Built-in columns cannot be deleted. The list includes hidden columns.
 - **待规划** is the backlog. **待办** is the default for new tickets. Dispatchers can sort in a column and move tickets between these columns, **已阻塞**, and custom columns. Use the move handle for keyboard access. A drop on **待执行** or **进行中** requires agent selection and confirmation. Only the device can start execution.
 - Drag scheduled or queued tickets back to a manual column to confirm cancellation. Reviewers can drag a delivery from **待验收** to **已验收** to confirm acceptance, or back to a manual column to request rework with a reason. Moving between manual columns never starts an agent.
 - Click a ticket to open its permanent page. Shift-click previews it on the right. Cmd/Ctrl-click opens a new tab. During execution, the project event stream updates elapsed time, tool activity, and partial response text. The page continues polling during a disconnect.
+
+### Run a sequence of agents
+
+1. Open **… → 工作流 → 工作流库** or use the board menu. Project administrators can start from a blank workflow or copy a delivery, content, or community template. Order one to eight steps, choose a bound project agent for each, and add instructions. An agent can serve more than one step.
+2. Optionally choose a default. On the ticket, check the agents, devices, Skills, MCP connections, and attachments before dispatching or scheduling. The default only preselects the form. Dispatchers can still explicitly select one agent.
+3. In the delivery preset, development hands off to Review, then QA, then a human reviewer. Expand earlier steps on the ticket to read the evidence. Each agent receives the selected project context and all prior text deliveries from this run. Devices do not synchronize files or repositories.
+4. **停止后续交接** stops future handoffs and lets the active agent finish. An exact first line of `DUBHIVE_REWORK`, lost authorization, a changed next binding, or serialized upstream deliveries over 128 KiB route the delivery to a human for inspection. Early acceptance requires a reason. A human return starts no work by itself. Redispatch starts a new run at step one with only the return note from the previous run.
+5. Editing the definition does not change the steps or input snapshot of an authorized run. Disabling the workflow clears its default selection, cancels unstarted work, and stops future handoffs. Reconfirm agent bindings after agent revisions change.
+6. A space administrator who also manages the project may review and publish generic workspace templates. Other projects can see the names and instructions. Remove private information before publishing. Bindings are excluded. Copies are independent of template updates.
+
+Link to the library with `/?project=<project-id>&view=workflows`. Dispatch takes either `workflowId` and `workflowRevision`, or `botId` and `botRevision`. Recording a delivery and enqueuing the next step share one SQLite transaction. Replaying the same receipt never enqueues another copy.
 
 ## Give people access
 
@@ -77,7 +88,7 @@ Registration sends device and agent labels, the workspace folder name, and resou
 ## Dispatch and review a ticket
 
 1. In **工单看板**, create a ticket with a title and acceptance criteria. Optionally create a goal in **目标** first and select it when creating the ticket.
-2. Open the ticket and select its agent. Check the device and workspace. Attach the project overview or entries from **知识库** only if needed. Dispatch captures the selected versions.
+2. Open the ticket and select a workflow or one agent. Check the device and workspace. Attach the project overview or entries from **知识库** only if needed. Dispatch captures the selected versions.
 3. Choose **确认派工** to queue the job now, or **指定时间派工** to schedule it once in your browser's time zone. You can cancel before execution starts. If the device misses the one-hour start window, the ticket returns to **待办**.
 4. Open the delivery in **待我验收** or the ticket. Check the text against the acceptance criteria. Choose **验收通过**, or enter a reason and choose **退回返工**. Dispatch the next attempt manually. The agent receives the latest rework note without the previous delivery text. Earlier attempts stay in the ticket history.
 

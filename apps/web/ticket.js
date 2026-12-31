@@ -1,6 +1,7 @@
 import { button, h, hint, icon, stamp, tool } from "./ui.js"
 import { ticketState, ticketActions } from "./work.js"
 import { agents } from "./live.js"
+import { projectPlan } from "./runs.js"
 import { workflow } from "./columns.js"
 
 export const issueCode = ticket => "D-" + String(ticket.number).padStart(3, "0")
@@ -36,7 +37,8 @@ export function ticketProperties(ctx, ticket) {
   const assign = () => {
     ctx.closeModal()
     const select = document.querySelector("#ticket-detail [name=botId]")
-    if (select) select.focus()
+    if (select?.disabled) document.querySelector("#ticket-detail [name=workflowId]")?.focus()
+    else if (select) select.focus()
     else document.querySelector("#dispatch-agent")?.click()
   }
   const canAssign = ctx.can("dispatch") && (ctx.can("manage") ||
@@ -48,7 +50,7 @@ export function ticketProperties(ctx, ticket) {
       button("未分配", "bot", assign, "resource unassigned")
       : "未分配"),
     item("项目", link(p.name, "folder", "overview")),
-    item("工作流", button("跟随项目", "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
+    item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
     item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),
     current && item("执行设备", link(current.deviceName, "device", "devices")),
     current && item("执行端", current.harness),

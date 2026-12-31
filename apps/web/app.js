@@ -8,6 +8,7 @@ import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from
 import { disconnect, subscribe, updateFeeds, agents } from "./live.js"
 import { isDragging, cancelDrag } from "./dnd.js"
 import { editColumns, workflow } from "./columns.js"
+import { workflowLibrary } from "./workflows.js"
 import { configureAgent, renderSettings } from "./settings.js"
 
 const $ = selector => document.querySelector(selector)
@@ -35,6 +36,7 @@ function toggleTheme() {
   $("#theme").focus()
 }
 const requested = new URL(location.href).searchParams.get("view")
+let libraryProject = requested === "workflows" ? projectId : null
 let tab = Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
@@ -406,6 +408,7 @@ function projectTabs(manage, ctx) {
         action.value = value
         modes.append(action)
       }
+      modes.append(toolLink("工作流库", "workflow", () => workflowLibrary(ctx), "board-workflows"))
       if (manage) modes.append(toolLink("自定义列", "display", () => editColumns(ctx), "board-settings"))
       tabsBar.append(popup(el, modes))
     } else (pin ? tabsBar : secondary).append(el)
@@ -574,6 +577,14 @@ async function refresh(force = false) {
     session.replaceChildren()
     watchDialog()
     display()
+    if (libraryProject) {
+      const open = libraryProject === board.projectId && tab === "overview"
+      libraryProject = null
+      if (open) {
+        chooseProject(projectId)
+        workflowLibrary(context())
+      }
+    }
   } catch (error) {
     if (serial !== mine) return
     if (error.status === 401 || (projectId && [403, 404].includes(error.status))) {

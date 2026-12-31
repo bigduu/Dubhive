@@ -73,3 +73,9 @@
   .wf-steps .field { gap: 6px; }
   .wf-editor .wf-return .icon { display: none; }
 }
+
+.wf-route, .wf-route > span { display: flex; align-items: center; gap: 5px; }
+.wf-route { margin-top: 5px; color: var(--muted); flex-wrap: wrap; font-size: 12px; font-weight: 400; }
+.wf-route > span { max-width: 100%; }
+.wf-route .icon { height: 11px; width: 11px; opacity: .7; }
+.wf-preview[open] .wf-route { display: none; }

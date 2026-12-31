@@ -8,6 +8,7 @@ import { createCatalog } from './catalog.js'
 import { createColumns } from './columns.js'
 import { createOrder } from './order.js'
 import { projectEvents } from './events.js'
+import { createWorkflows } from './workflows.js'
 import { createWork } from './work.js'
 
 const root = resolve(import.meta.dir, '../..')
@@ -39,7 +40,8 @@ export function createServer({
   })
   const store = records(db)
   const catalog = createCatalog(db, store, access)
-  const work = createWork(db, store, access)
+  const workflows = createWorkflows(store)
+  const work = createWork(db, store, access, workflows)
 
   const layout = createColumns(store)
   const order = createOrder(store, work)
@@ -52,7 +54,7 @@ export function createServer({
     const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return { ...state, ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
-      ...stateWork, ...work.portfolio(state), ...columns,
+      ...stateWork, ...work.portfolio(state), ...columns, ...workflows.snapshot(state.projectId),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
       cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch }
   })
@@ -70,13 +72,21 @@ export function createServer({
     const [, p, route] = project
     const scope = access.snapshot(req, p)
     check(scope.user, '请先登录。', 401)
+    Object.assign(event, { project: p, action: route })
+    if (route === 'workflows' || route.startsWith('workflows/')) {
+      const result = workflows.command(scope, route, b)
+      if (route === 'workflows' && result.disabled) work.recheck(p)
+      return result
+    }
     if (route === 'columns') return layout.save(scope, b)
     const move = /^tickets\/([^/]+)\/order$/.exec(route)
     if (move) return order.move(scope, move[1], b, layout.snapshot(p).boardColumns)
     if (route === 'goals' || route === 'tickets' || route.startsWith('tickets/')) {
       return work.command({ ...scope, ...layout.snapshot(p) }, route, b)
     }
-    return catalog.manage(scope, route, b, origin)
+    const result = catalog.manage(scope, route, b, origin)
+    if (route === 'bots' || route.endsWith('/revoke')) work.recheck(p)
+    return result
   })
 
   async function route(req, server) {

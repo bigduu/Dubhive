@@ -29,7 +29,10 @@ function writer() {
 
 function preview(flow, bots) {
   return h("details", "wf-preview",
-    h("summary", "", icon("right"), h("strong", "grow", flow.name), h("small", "", flow.steps.length + " 步")),
+    h("summary", "", icon("right"), h("span", "grow", h("strong", "", flow.name),
+      h("span", { className: "wf-route", "aria-hidden": "true" },
+        ...flow.steps.map(step => h("span", "", step.name, icon("right"))), "人工验收")),
+    h("small", "", flow.steps.length + " 步")),
     h("ol", "", flow.steps.map(step => {
       const bot = bots?.get(step.botId)
       const who = bot ? bot.name + " v" + step.botRevision : "原智能体不可用"
@@ -80,6 +83,16 @@ export function workflowLibrary(ctx) {
         admin && !preset.builtin && action(button("编辑模板", null, () => editor(ctx, preset, null, true), "quiet"), "edit"),
         manage && action(button("使用模板", "copy", () => editor(ctx, null, preset, false), "light"), "use"))))
   ctx.dialog({
+    expand: tool("复制工作流库链接", "copy", async () => {
+      const url = new URL(location.pathname, location.origin)
+      url.search = new URLSearchParams({ project: b.projectId, view: "workflows" })
+      try {
+        await navigator.clipboard.writeText(url.href)
+        ctx.toast("已复制工作流库链接")
+      } catch {
+        ctx.toast("无法复制链接，请检查浏览器权限。")
+      }
+    }),
     drawer: true, className: "wf-library", eyebrow: projectName(b), title: "工作流库",
     fields: [
       h("div", "wf-default", icon("workflow"), h("div", "grow",
@@ -194,7 +207,7 @@ function editor(ctx, existing, source, shared) {
       !shared && !bots.size && h("p", "wf-alert", "当前没有可用的智能体。请先在智能体设置中绑定执行设备。"),
       name, h("div", "wf-heading row", h("h3", "grow", "执行步骤"), count), list,
       h("div", "row wf-end", add, h("span", "", icon("person"), "人工验收")),
-      hint("派工需手动确认。每步成功后自动继续，若交付首行仅写 DUBHIVE_REWORK，流程会暂停并交由人工处理。"),
+      hint("每步收到交付后自动继续。智能体可在首行单独写 DUBHIVE_REWORK，停止后续交接并交给人核对。"),
       shared && h("label", "choice", approve, "已逐步复核，确认这些内容可在整个工作空间共享。"),
     ],
     actions: [button("返回工作流库", "back", () => workflowLibrary({ ...ctx, board: latest }), "quiet wf-return"), save],
