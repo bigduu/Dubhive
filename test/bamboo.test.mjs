@@ -60,6 +60,7 @@ async function fixture(t) {
       }
       if (route === 'POST /api/v1/chat') {
         assert.equal(body.session_id, session.id);
+        assert.equal(body.workspace_path, workspace);
         assert.ok(!('message_id' in body));
         assert.equal(headers['bamboo-output-scope'], 'activation-receipt');
         assert.equal(headers['bamboo-session-created-at'], birth);
@@ -78,11 +79,15 @@ async function fixture(t) {
         return reply(200, {
           session_id: session.id, run_id: turn.run_id, session_created_at: birth,
           input: { message_id: turn.message_id, ingress_seq: turn.ingress_seq },
-          output_scope: 'visible_messages', runner_status: 'completed', output_truncated: false,
+          output_scope: 'visible_messages', runner_status: 'completed', output_truncated: false, suspended: false,
           output: { version: 5, terminal: 'complete', history_committed: true,
-            messages: [{ id: randomUUID(), content: f.text, created_at: birth }], ...f.output },
+            messages: [{ id: 'answer', content: f.text, created_at: birth }], ...f.output },
           ...f.snapshot,
         });
+      }
+      if (route === 'GET /api/v1/sessions/' + session?.id + '/history') {
+        assert.ok(req.url.endsWith('?limit=1'));
+        return reply(200, { session_id: session.id, messages: [{ id: 'answer', role: 'assistant', phase: 'final_answer', ...f.history }] });
       }
       if (req.method === 'GET' && path.endsWith('/output') && !headers['bamboo-session-created-at']) {
         return reply(400, { error: { type: 'api_error', message: 'Exact output requires one Bamboo-Session-Created-At header' } });
@@ -210,7 +215,7 @@ test('mismatched or incomplete evidence and pending approvals cannot reach revie
   const f = await fixture(t);
   const running = await f.tick();
   for (const change of [
-    { gone: true }, { snapshot: { session_created_at: otherBirth } },
+    { gone: true }, { snapshot: { session_created_at: otherBirth } }, { snapshot: { suspended: true } },
     { snapshot: { run_id: 'other' } }, { snapshot: { session_id: 'other' } },
     { snapshot: { input: { message_id: 'other', ingress_seq: 1 } } },
     { snapshot: { input: { message_id: running.binding.messageId, ingress_seq: 2 } } },
@@ -242,4 +247,16 @@ test('one bound board rejects competing workspace dispatch until termination', a
   } finally {
     peer.close();
   }
+});
+
+test('an older host cannot pass an interrupted or superseded reply as the final answer', async t => {
+  const f = await fixture(t);
+  const running = await f.tick();
+  f.snapshot = { suspended: undefined };
+  for (const history of [{ id: 'newer-turn' }, { phase: 'commentary' }, { role: 'tool' }]) {
+    f.history = history;
+    assert.deepEqual(await f.tick(() => {}), running);
+  }
+  f.history = {};
+  assert.equal((await f.tick()).status, 'review');
 });

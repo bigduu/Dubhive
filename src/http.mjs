@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/platform.js', ['platform.js', 'text/javascript']],
   ['/styles.css', ['styles.css', 'text/css']],
 ]);
 const maxBody = 64 * 1024;

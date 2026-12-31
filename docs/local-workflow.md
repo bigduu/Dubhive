@@ -1,30 +1,45 @@
-# Local board and simulated execution
+# Local projects
 
-The browser talks exclusively to Dubhive on loopback. The following API is private to this build. The [host contract](execution-contract.md) remains a proposal for a future adapter.
+Start with `cargo run --locked`. The browser uses a private API on loopback. The Rust server owns project state in `$DUBHIVE_HOME/platform.sqlite` and creates `projects/<uuid>/project.json` and an empty `projects/<uuid>/workspace/`. Renaming a project preserves the workspace. Files already on the machine stay where they are. The client has its own [execution journal](execution-contract.md).
 
 ## Commands
 
-Send JSON with a fresh `operationId` for each user action. Retry an uncertain response with the original operation ID and fields. The service replays the original receipt. Refresh the board to learn the current state. Using the same key for another action or payload returns HTTP 409. The only principal in this demo is the local user.
+Send JSON with a fresh `operationId` for each action. Retrying the same path and payload with that ID replays the original receipt within the project. Conflicting reuse returns HTTP 409. Reload the board to see current state. The only principal is the local user.
 
-| Method and path | Additional fields | Response |
-| --- | --- | --- |
-| GET /api/board | None | Goals, tickets, assignments and events in creation order |
-| POST /api/goals | `title` | Goal |
-| POST /api/tickets | `goalId`, `title`, optional `description`, `acceptance` | Ticket at version 1 |
-| POST /api/tickets/{id}/dispatch | Current `version`, `hostId` set to `demo` | Queued assignment |
-| POST /api/tickets/{id}/review | Viewed `version`, `decision` of `accept` or `rework`, `note` required for rework | Updated ticket |
+Use `GET /api/board` for the initial project list and `GET /api/board?project=<id>` for a selected project. Create a project with `POST /api/projects` and `name`. The remaining commands are POST paths relative to `/api/projects/<id>/`.
 
-Each ticket has at most one active assignment. Every transition advances its version. While awaiting review, that version identifies exactly one immutable delivery. The UI pins the version the reviewer saw. A conflicting decision requires reopening the ticket. There is no browser endpoint to publish execution results.
+| Path | Fields in addition to operationId |
+| --- | --- |
+| `rename` | `name` |
+| `connections` | `connectionId` from `availableConnections`. Poll the board for the result |
+| `bots` | `name`, `instructions`, connected `connectionId` |
+| `knowledge` | `title`, `content`, existing `id` when editing |
+| `goals` | `title` |
+| `tickets` | `goalId`, `title`, optional `description`, `acceptance` |
+| `tickets/<ticket>/dispatch` | Ticket `version`, `botId`, array `knowledgeIds` |
+| `tickets/<ticket>/schedule` | Same fields as dispatch plus future RFC 3339 `runAt` with offset |
+| `schedules/<schedule>/cancel` | No extra fields. Only pending reservations can be cancelled |
+| `tickets/<ticket>/review` | Viewed ticket `version`, `decision` of `accept` or `rework`, `note` required for rework |
 
-## One dispatch, two durable records
+A ticket has at most one pending reservation. Each project allows one queued or running assignment at a time. A busy workspace returns HTTP 423 for immediate dispatch. Scheduled work waits while the project is busy or the selected connection is pending or offline. A missed date is checked on restart. Dispatch and the reservation transition commit together. Accepted tickets and prior deliveries remain available.
 
-1. The board commits the assignment, generation, event, command receipt and request snapshot together in `board.sqlite`. The snapshot includes the goal, task, criteria, version and prior feedback. A queued assignment doubles as the durable dispatch queue.
-2. The demo host commits its own binding in `demo-host.sqlite` before replying. Replaying a queued assignment after restart or a lost reply resolves to the same execution. Changed input under that binding conflicts.
-3. Once the board records the execution ID, it only inspects that binding. A missing or mismatched observation leaves the assignment active. Other tickets continue. A completed delivery requires a matching execution, generation, revision and termination evidence.
-4. The ticket moves to review. Acceptance closes it. Rework preserves the earlier delivery and returns it to the backlog. Only a new dispatch creates the next generation.
+Bot instructions and selected knowledge are frozen at booking or immediate dispatch. Up to eight entries and 24,000 serialized bytes can be selected. Rework starts a new generation with the most recent feedback. It attaches the prior delivery if it fits within 16,000 UTF-8 bytes, even if the reviewer switches Bots. Review the disclosure before sending work to a different provider. The board shows the active workspace and sender. Human acceptance binds to a single delivered version. A stale tab cannot accept a newer result.
 
-The reconciliation loop runs at startup and after dispatch. It sleeps when no queued or running assignments remain. Both components run in one process with separate SQLite files. Restore them together while stopped. An independent restore of the host file could discard bindings.
+## Live smoke test
 
-## Limits
+Use a new project and trusted execution host. Connect Bamboo, define a Bot instructed to use read-only tools and save the following as `deliveries.csv` in the displayed workspace.
 
-The demo host has no workspace or real side effects. Its result only demonstrates delivery mechanics. This implementation does not grant write authority, schedule across machines, approve tools, cancel runs, stream resumable host events, import projects or establish the safety of a real host integration. Before real delegation, verify the remaining [acceptance scenarios](execution-contract.md) against the owning execution host.
+```csv
+batch,accepted,rework
+L24,13,3
+N81,11,8
+P53,19,2
+K60,7,4
+T49,16,1
+```
+
+Add a note defining the rework rate as total rework divided by all items, rounded to two decimal places. Include a unique report label in the note. Schedule a ticket to calculate totals, identify the highest rework batch and return the label. Select that note only. Verify that dispatch waits until the chosen time and the result includes 66 accepted, 18 rework, N81 with 8, 21.43% and the label. Return it for a one-line revision, then compare both attempts and accept the second. Check the assignment IDs, run IDs and review history after a reload. A real run may consume provider credits.
+
+## Standalone board compatibility
+
+`npm start` keeps the earlier standalone Node board and its unscoped `/api/goals`, `/api/tickets`, `/api/tickets/<ticket>/dispatch` and `/api/tickets/<ticket>/review` endpoints. Dispatch uses `hostId` and the viewed `version`. With no host configured, data defaults to `~/.dubhive/local-demo`. Set **both** `DUBHIVE_BAMBOO_URL` and `DUBHIVE_BAMBOO_WORKSPACE` for real runs in a designated absolute directory. That board defaults to `~/.dubhive/local-bamboo`. Override the standalone storage with `DUBHIVE_DATA_DIR`. Keep the original directory and host binding together. Choose a different `DUBHIVE_PORT` when running both services.

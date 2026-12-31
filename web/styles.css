@@ -80,7 +80,7 @@ main { min-width: 0; padding: 28px clamp(20px, 2.5vw, 48px) 42px; }
 .running, .queued { --tone: #ac6a00; }
 .review { --tone: #4d63a2; }
 .accepted { --tone: #197657; }
-.rework { --tone: #ad4c2d; }
+.rework, .failed { --tone: #ad4c2d; }
 .lane h2::before, .status::before { content: ""; width: 11px; height: 11px; border: 2px solid var(--tone); border-radius: 50%; flex: none; }
 .backlog h2::before, .backlog.status::before { border-style: dotted; }
 .running h2::before, .running.status::before { background: linear-gradient(90deg, transparent 50%, var(--tone) 50%); }
@@ -162,3 +162,58 @@ details .row { margin-top: 8px; }
   label, #dispatch-note { margin-inline: 16px; }
 }
 @media (max-width: 359px) { .brand span { display: none; } }
+
+/* Project navigation remains outside the board and its goal filter. */
+body.no-project main, body:has(aside[hidden]) main { grid-column: 1 / -1; }
+main, .project-heading, .item-body { min-width: 0; }
+#project-bar { margin-bottom: 24px; }
+.project-heading { display: flex; align-items: center; gap: 12px; }
+#project-select { margin: 0; min-width: 0; width: auto; max-width: min(56%, 440px); font-size: 17px; font-weight: 650; }
+.quiet { color: var(--muted); padding: 6px; white-space: nowrap; }
+.quiet:hover, .ticket-link:hover { text-decoration: underline; }
+#new-project { margin-left: auto; flex: none; font-size: 13px; background: white; }
+#new-project:hover { background: #f0f3ef; }
+#project-path { display: block; margin-top: 7px; overflow-wrap: anywhere; }
+#views { display: flex; gap: 22px; border-bottom: 1px solid var(--line); margin: 14px 0 0; }
+#views button { font-weight: 550; padding: 9px 3px; border-radius: 0; color: var(--muted); border-bottom: 3px solid transparent; }
+#views button[aria-pressed=true] { color: var(--ink); border-color: #e4a225; }
+#views button:hover { color: var(--ink); }
+#panel-intro, .editor-hint { font-size: 13px; color: var(--muted); }
+#panel-intro { margin: 5px 0 22px; }
+#knowledge-search { max-width: 460px; margin-bottom: 16px; }
+#panel-items { display: grid; gap: 12px; }
+.project-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 0; padding: 18px;
+  min-width: 0; overflow-wrap: anywhere; border: 1px solid var(--line); background: white;
+}
+.project-item p { color: var(--muted); margin: 6px 0 0; white-space: pre-wrap; }
+.project-item details { margin-top: 8px; }
+.project-item details p { color: var(--ink); }
+.project-item .secondary { flex: none; font-weight: 500; font-size: 13px; }
+.project-item .excerpt { max-height: 12em; overflow: auto; }
+.item-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 15px; font-weight: 620; }
+.ticket-link { text-align: left; overflow-wrap: anywhere; }
+.badge { padding: 2px 8px; font-size: 12px; font-weight: 550; border-radius: 6px; color: #51635a; background: #eef1ed; }
+.badge.connected, .badge.dispatched { color: #165941; background: #e2f4eb; }
+.badge.offline, .badge.failed { color: #993f26; background: #fff0ea; }
+.badge.pending, .badge.scheduled { color: #86520b; background: #fff1d2; }
+.booking, .booking time { color: #8a5600; }
+.editor-hint { margin-inline: 24px; }
+#dispatch-note label { margin: 13px 0; }
+#dispatch-note select, #dispatch-note input { max-width: 100%; min-width: 0; }
+#dispatch-note .choice { display: flex; align-items: baseline; gap: 9px; cursor: pointer; overflow-wrap: anywhere; }
+#dispatch-note .choice input { margin: 0; width: 15px; height: 15px; flex: none; align-self: center; accent-color: var(--ink); }
+#dispatch-note .attach { max-height: 170px; overflow: auto; padding: 0 13px; border-radius: 9px; border: 1px solid var(--line); }
+.attach legend { padding-inline: 4px; font-size: 13px; color: var(--muted); }
+#dispatch-note .attach label { margin: 8px 0; font-weight: 400; }
+@media (max-width: 680px) {
+  body:has(#project-panel:not([hidden])) aside { display: none; }
+  .project-heading { gap: 6px; }
+  #project-select { flex: 1; width: 0; max-width: none; font-size: 16px; }
+  #new-project { padding: 6px 10px; }
+  #views { gap: 6px; justify-content: space-between; }
+  #views button { padding-inline: 2px; }
+  .project-item { padding: 14px; flex-wrap: wrap; }
+  .project-item .secondary { min-height: 35px; padding: 6px 12px; }
+  .editor-hint { margin-inline: 16px; }
+}

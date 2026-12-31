@@ -1,0 +1,48 @@
+[
+  {
+    "id": "codex",
+    "name": "Codex",
+    "command": "/absolute/path/to/codex-acp",
+    "args": []
+  },
+  {
+    "id": "claude",
+    "name": "Claude Code",
+    "command": "/absolute/path/to/claude-agent-acp",
+    "args": []
+  },
+  {
+    "id": "kimi",
+    "name": "Kimi Code",
+    "command": "/absolute/path/to/kimi",
+    "args": [
+      "acp"
+    ]
+  },
+  {
+    "id": "qoder",
+    "name": "Qoder",
+    "command": "/absolute/path/to/qoder",
+    "args": [
+      "--acp"
+    ]
+  },
+  {
+    "id": "zcode",
+    "name": "ZCode",
+    "command": "/absolute/path/to/your-trusted-zcode-acp-adapter",
+    "args": []
+  },
+  {
+    "id": "bamboo-acp",
+    "name": "Bamboo ACP",
+    "command": "/absolute/path/to/bamboo",
+    "args": [
+      "acp",
+      "--permission-mode",
+      "default",
+      "--timeout",
+      "180"
+    ]
+  }
+]
