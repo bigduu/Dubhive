@@ -1,4 +1,5 @@
 import { check, current, distinct, field, id, list, now, requireRole } from './data.js'
+import { progressSnapshot } from './progress.js'
 
 const pending = ['scheduled', 'queued']
 const active = ['running', 'unknown']
@@ -14,6 +15,7 @@ export function createWork(db, store, access) {
     check(t.assignmentId === a.id, '工单已切换至其他派工。', 409)
     const time = now()
     a.status = status
+    if (a.progress && !active.includes(status)) delete a.progress.preview
     a.updatedAt = time
     store.put(p, 'assignment', a)
     return store.put(p, 'ticket', { ...t, version: t.version + 1, updatedAt: time,
@@ -56,6 +58,17 @@ export function createWork(db, store, access) {
     if (p) reconcile(p)
     return { goals: store.all(p, 'goal'), tickets: store.all(p, 'ticket'),
       assignments: store.all(p, 'assignment').map(publicAssignment) }
+  }
+
+  // Match the partial busy index so a live refresh skips the project's history.
+  const running = db.query(`SELECT id, json_extract(body,'$.ticketId') ticketId,
+    json_extract(body,'$.status') status, json_extract(body,'$.startedAt') startedAt,
+    json_extract(body,'$.progress') progress FROM entities INDEXED BY busy
+    WHERE project=? AND kind='assignment' AND json_extract(body,'$.status') IN ('running','unknown')
+    AND json_extract(body,'$.status')='running'`)
+
+  function progress(p) {
+    return running.all(p).map(row => ({ ...row, progress: JSON.parse(row.progress) }))
   }
 
   const indexed = db.query(`SELECT t.project projectId,t.id, json_extract(t.body,'$.title') title,
@@ -185,15 +198,27 @@ export function createWork(db, store, access) {
 
   function client(operation, { project: p, device }, b) {
     if (operation === 'poll') return poll(p, device)
-    check(['start', 'report'].includes(operation), '操作不存在。', 404)
+    check(['start', 'progress', 'report'].includes(operation), '操作不存在。', 404)
     const a = store.get(p, 'assignment', b.id)
     check(a.deviceId === device.id, '没有此派工。', 404)
     current(a.generation, b.generation)
     const claimId = field(b.claimId, '启动编号', 160)
     if (a.claimId) current(a.claimId, claimId)
 
-    if (operation === 'start') {
+    if (operation !== 'report') {
       check(!device.revoked && !a.authorityLost && access.allowed(a.actor, p, 'dispatch'), '委派已失效。', 403)
+    }
+    if (operation === 'progress') {
+      check(a.status === 'running' && a.claimId === b.claimId && a.sessionId && a.sessionId === b.sessionId,
+        '当前会话无法上报活动。', 409)
+      const ticket = store.get(p, 'ticket', a.ticketId)
+      check(ticket.assignmentId === a.id && ticket.status === 'running', '工单已切换至其他派工。', 409)
+      const next = progressSnapshot(a.progress, b)
+      if (next !== a.progress) store.put(p, 'assignment', { ...a, progress: next })
+      return { ok: true }
+    }
+
+    if (operation === 'start') {
       if (a.status === 'running' && a.claimId === claimId) return { ok: true }
       check(a.status === 'queued' && Date.parse(a.expiresAt) > Date.now() && !a.claimId &&
         poll(p, device).job?.id === a.id, '该工作未轮到或已取消。', 409)
@@ -245,5 +270,5 @@ export function createWork(db, store, access) {
     return { ok: true }
   }
 
-  return { snapshot, command, client, recheck, portfolio }
+  return { snapshot, command, client, recheck, portfolio, progress }
 }

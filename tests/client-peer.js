@@ -30,6 +30,28 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
     chunk('other session', undefined, 'unrelated');
     chunk('private thought', 'agent_thought_chunk');
+    if (mode === 'progress') {
+      const update = (data, sid = sessionId) => send({ method: 'session/update', params: { sessionId: sid, update: data } });
+      chunk('private input', 'user_message_chunk');
+      update({ sessionUpdate: 'agent_message_chunk', content: {
+        type: 'text', text: 'private text', annotations: { audience: ['assistant'] },
+      } });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'private id', kind: 'execute', title: 'private command',
+        status: 'in_progress', rawInput: { args: ['private args'] }, _meta: { token: 'private token' } });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'private id', status: 'completed',
+        rawOutput: 'private output', content: [{ text: 'private result' }] });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'thought', kind: 'think', status: 'pending' });
+      update({ sessionUpdate: 'tool_call_update', toolCallId: 'thought', status: 'completed' });
+      update({ sessionUpdate: 'tool_call', toolCallId: 'wrong', kind: 'delete', status: 'completed' }, 'another');
+      chunk('第一段');
+      chunk('公开文字');
+      if (existsSync('pause')) {
+        while (!existsSync('resume')) await new Promise(resolve => setTimeout(resolve, 20));
+        for (let n = 0; n < 20; n++) update({ sessionUpdate: 'tool_call', toolCallId: String(n), kind: 'read' });
+        for (let n = 0; n < 300; n++) chunk('📋更新第' + n + '条内容');
+        while (!existsSync('finish')) await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    }
     chunk('第一行\n');
     chunk('第二行 ' + sessionId);
     send({ id, result: { stopReason: mode === 'partial' ? 'max_tokens' : 'end_turn' } });

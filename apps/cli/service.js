@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { runAcp } from '../../packages/acp/index.js';
 import { check, configure, label, metadata, preflight } from './local.js';
+import { progressReporter } from './progress.js';
 
 function serverOrigin(server) {
   if (URL.canParse(server)) {
@@ -15,7 +16,7 @@ function serverOrigin(server) {
 async function post({ server, token }, action, body, signal) {
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
-  const timeout = AbortSignal.timeout(10000);
+  const timeout = AbortSignal.timeout(action === 'progress' ? 1500 : 10000);
   const response = await fetch(server + '/api/client/' + action, {
     method: 'POST', headers, body: JSON.stringify(body), redirect: 'error',
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -80,10 +81,11 @@ export async function execute(journal, profile, job, signal) {
   // failure here must not be treated as an ACP failure or release the job.
   await post(profile, 'start', key, signal);
   let sessionId, refused = false;
+  const progress = progressReporter(batch => post(profile, 'progress', { ...key, sessionId, ...batch }, signal));
   try {
     preflight(profile, job);
     const { text } = await runAcp(profile.harness, profile.workspace.real, selected.prompt, {
-      signal, mcpServers: selected.mcpServers,
+      signal, mcpServers: selected.mcpServers, onProgress: progress.add,
       async onSession(sid) {
         journal.bind(id, sid);
         sessionId = sid;
@@ -103,6 +105,8 @@ export async function execute(journal, profile, job, signal) {
     if (refused) return finish({ status: 'not_started', notice: '服务端拒绝绑定执行会话，任务尚未发送。' });
     const notice = error.notice ?? '本机或服务端回执不完整，请核对执行状态。';
     return finish(sessionId ? { sessionId, status: 'unknown', notice } : { status: 'not_started', notice });
+  } finally {
+    progress.stop();
   }
 }
 

@@ -176,6 +176,24 @@ test('a lost start receipt reuses the claim, sends local Skill text and only sel
   assert.deepEqual(reports().map(r => r.status), ['running', 'completed']);
 });
 
+test('failed progress requests do not replace, block or retry delivery and unknown receipts', async () => {
+  const { config, options, job, state, mode, byAction, reports, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  const journal = reopen();
+  await setup(journal, options);
+  for (const id of ['progress', 'partial']) {
+    mode(id);
+    state.nextFailure = 'progress';
+    await execute(journal, journal.profile(), { ...job, id, started: false });
+    await until(() => state.nextFailure === null);
+  }
+  assert.deepEqual(reports().map(r => r.status), ['running', 'completed', 'running', 'unknown']);
+  const sent = byAction('progress');
+  assert.deepEqual(sent.map(frame => frame.id), ['progress', 'partial']);
+  assert(!JSON.stringify(sent).match(/private|other session|任务正文/));
+  assert.deepEqual(journal.pending(), []);
+});
+
 test('preflight refuses changed bindings, skills, partial MCP, unsupported Bamboo and absent claims', async () => {
   const { config, workspace, options, job, calls, byAction, reports, reopen } = fixture();
   writeFileSync(config, JSON.stringify(localConfig()));

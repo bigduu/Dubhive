@@ -48,7 +48,7 @@ export function createServer({
   })
 
   const mutate = db.transaction((req, path, b, origin) => {
-    const client = /^\/api\/client\/(register|poll|start|report)$/.exec(path)
+    const client = /^\/api\/client\/(register|poll|start|progress|report)$/.exec(path)
     if (client) {
       if (client[1] === 'register') return catalog.register(b)
       return work.client(client[1], catalog.authenticate(req.headers.get('authorization'), client[1]), b)

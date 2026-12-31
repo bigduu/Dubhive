@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { basename, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { toolActivity } from './progress.js';
 
 const maxFrame = 2 * 1024 * 1024;
 const maxStream = 32 * 1024 * 1024;
@@ -19,6 +20,11 @@ const timedOut = () => failure('TIMEOUT', 'ACP 响应超时，请核对原客户
 const disconnected = () => failure('DISCONNECTED', 'ACP 客户端已断开，未收到完整回执。');
 const tooLarge = () => failure('LIMIT', 'ACP 消息超过大小限制，未送验。');
 const login = () => failure('AUTH', '请先在本机客户端完成登录或更新授权。');
+
+function visible(item) {
+  const audience = item?.annotations?.audience;
+  return audience == null || (Array.isArray(audience) && audience.includes('user'));
+}
 
 function rpcError(error) {
   if (!Number.isInteger(error?.code) || typeof error.message !== 'string') return invalid();
@@ -57,7 +63,7 @@ async function release(child, closed) {
 
 // Only the local client supplies the trusted executable and fixed argv. A workspace
 // is a working directory, not a sandbox for the agent's own local permissions.
-async function exchange({ command, args = [] }, workspace, prompt, { onSession, signal, timeoutMs, mcpServers = [] } = {}) {
+async function exchange({ command, args = [] }, workspace, prompt, { onSession, onProgress, signal, timeoutMs, mcpServers = [] } = {}) {
   const probe = prompt === undefined;
   if (typeof workspace !== 'string' || !isAbsolute(workspace) || workspace.includes('\0') ||
       !command || typeof command !== 'string' || command.includes('\0') ||
@@ -78,6 +84,12 @@ async function exchange({ command, args = [] }, workspace, prompt, { onSession, 
   const closed = new Promise(resolve => child.once('close', () => resolve(true)));
   const broken = Promise.withResolvers();
   let stopped = false, pending, sessionId, sequence = 0, total = 0, text = '';
+  const tool = toolActivity();
+  function publish(event) {
+    if (!event || !onProgress) return;
+    // A progress listener must never fail the ACP turn.
+    try { onProgress(event)?.catch?.(() => {}); } catch {}
+  }
   const stop = error => {
     stopped = true;
     broken.reject(error);
@@ -119,13 +131,18 @@ async function exchange({ command, args = [] }, workspace, prompt, { onSession, 
       if (method === 'auth/status_update' && params?.state === 'unauthenticated') throw login();
       if (method !== 'session/update' || pending?.method !== 'session/prompt' || params?.sessionId !== sessionId) return;
       const update = params.update;
+      if (!visible(update)) return;
+      if (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update') {
+        publish(tool(update));
+        return;
+      }
       const content = update?.content;
       if (update?.sessionUpdate !== 'agent_message_chunk' || content?.type !== 'text') return;
-      const audience = content.annotations?.audience;
-      if (audience != null && (!Array.isArray(audience) || !audience.includes('user'))) return;
+      if (!visible(content)) return;
       if (typeof content.text !== 'string') throw invalid();
       text += content.text;
       if (text.length > maxText * 2) throw tooLarge();
+      if (content.text) publish({ type: 'message', text: content.text });
       return;
     }
     if (!pending || id !== pending.id || method !== undefined) throw invalid();
