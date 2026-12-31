@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createProjectProfiles } from "./projects.js";
 
 const roles = new Map([
   ["owner", ["view", "manage", "dispatch", "review"]],
@@ -93,6 +94,13 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     ) STRICT;
   `);
 
+  const projectProfiles = createProjectProfiles(db);
+
+  function permissionsChanged() {
+    projectProfiles.clearDepartedLeads();
+    onPermissionsChanged();
+  }
+
   function record(user, action, targetId, details = {}) {
     db.query("INSERT INTO access_changes(at,actorId,action,targetId,details) VALUES(?,?,?,?,?)")
       .run(new Date().toISOString(), user.id, action, targetId, JSON.stringify(details));
@@ -168,8 +176,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
   function snapshot(request, selected = null) {
     const user = current(request);
     if (!user) return { setup: needsSetup(), user: null };
-    const projects = db.query(`SELECT id,name FROM access_projects
-      WHERE id IN (SELECT projectId FROM access_effective_roles WHERE userId=?) ORDER BY rowid`).all(user.id);
+    const { projects, profiles } = projectProfiles.list(user.id);
     const projectId = selected ?? projects[0]?.id ?? null;
     const permissions = permissionsFor(user.id, projectId);
     if (projectId !== null && !permissions.length) fail(404, "未找到项目");
@@ -192,7 +199,8 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       if (!teams.has(id)) teams.set(id, { id, name, memberIds: [] });
       if (userId) teams.get(id).memberIds.push(userId);
     }
-    return { setup: false, user, users, teams: [...teams.values()], projects, projectId, permissions, grants };
+    return { setup: false, user, users, teams: [...teams.values()], projects, projectId, permissions, grants,
+      profiles, ...projectProfiles.details(projectId, manager) };
   }
 
   function team(user, data) {
@@ -213,7 +221,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       db.query("INSERT INTO access_members VALUES(?,?)").run(id, member);
     }
     record(user, creating ? "team.created" : "team.updated", id, { memberIds });
-    if (!creating) onPermissionsChanged();
+    if (!creating) permissionsChanged();
     return { id, name, memberIds };
   }
 
@@ -221,7 +229,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     const { subjectType, subjectId, role } = data;
     if (!["user", "team"].includes(subjectType) || typeof subjectId !== "string" ||
         (role !== null && !roles.has(role))) fail(400, "授权对象或角色无效");
-    if (subjectType === "team" && role === "owner") fail(400, "项目负责人只能直接授予个人");
+    if (subjectType === "team" && role === "owner") fail(400, "项目管理员权限只能直接授予个人");
     const table = subjectType === "user" ? "access_users" : "access_teams";
     if (!db.query("SELECT 1 FROM " + table + " WHERE id=?").get(subjectId)) fail(404, "未找到授权对象");
     if (role === null) {
@@ -234,15 +242,15 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     }
     // A space admin can change team membership independently of project owners.
     if (!db.query("SELECT 1 FROM access_grants WHERE projectId=? AND subjectType='user' AND role='owner'")
-      .get(projectId)) fail(409, "项目至少需要保留一名直接授权的个人负责人");
+      .get(projectId)) fail(409, "项目至少需要保留一名直接授权的项目管理员");
     const result = { subjectType, subjectId, role };
     record(user, "project.grant", projectId, result);
-    onPermissionsChanged();
+    permissionsChanged();
     return result;
   }
 
   async function auth(request, path, data) {
-    const route = /^\/api\/projects\/([^/]+)\/(grants|rename)$/.exec(path);
+    const route = /^\/api\/projects\/([^/]+)\/(grants|rename|profile)$/.exec(path);
     if (!route && !routes.has(path)) return undefined;
     if (!data || typeof data !== "object" || Array.isArray(data)) fail(400, "请提交 JSON 对象");
     if (path === "/api/logout") {
@@ -257,16 +265,23 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
         const id = randomUUID();
         const name = nameOf(data.name);
         db.query("INSERT INTO access_projects VALUES(?,?)").run(id, name);
+        projectProfiles.create(id, user.id, data);
         grant(user, id, { subjectType: "user", subjectId: user.id, role: "owner" });
         return Response.json({ id, name });
       }
       const [, id, action] = route;
       const rights = permissionsFor(user.id, id);
       if (!rights.length) fail(404, "未找到项目");
-      if (!rights.includes("manage")) fail(403, "仅项目负责人可以修改项目或授权");
+      if (!rights.includes("manage")) fail(403, "仅项目管理员可以修改项目或授权");
       if (action === "grants") return Response.json(grant(user, id, data));
       const name = nameOf(data.name);
       db.query("UPDATE access_projects SET name=? WHERE id=?").run(name, id);
+      if (action === "profile") {
+        const revision = projectProfiles.replace(id, data);
+        record(user, "project.updated", id, { revision });
+        return Response.json({ id, name, revision });
+      }
+      projectProfiles.renamed(id);
       record(user, "project.renamed", id);
       return Response.json({ id, name });
     }).immediate();
