@@ -1,0 +1,125 @@
+// Only text nodes receive values from the server.
+export function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag)
+  if (typeof props === "string") el.className = props
+  else for (const [key, value] of Object.entries(props)) {
+    if (value == null) continue
+    if (key.includes("-") || key === "role") el.setAttribute(key, String(value))
+    else el[key] = value
+  }
+  el.append(...children.flat(Infinity).filter(item => item != null && item !== false))
+  return el
+}
+
+const paths = {
+  plus: "M12 5v14M5 12h14",
+  cross: "m6 6 12 12M18 6 6 18",
+  arrow: "M4 12h16m-6-6 6 6-6 6",
+  right: "m9 6 6 6-6 6",
+  check: "m4 12 5 5L20 6",
+  accept: "M21 12a9 9 0 1 1-5-8M8 12l3 3 10-10",
+  refresh: "M20 10a8 8 0 1 0-.5 6M20 4v6h-6",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2",
+  group: "M3 20v-2a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v2M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M17 4a3.5 3.5 0 0 1 0 7m1 3q4 1 3 6",
+  person: "M4 20v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0",
+  projects: "M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z",
+  board: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16m6-16v16",
+  list: "M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11",
+  device: "M5 4h14q2 0 2 2v9q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M12 17v3m-4 0h8",
+  bot: "M12 3v4M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2M9 12v3m6-3v3M1 12v3m22-3v3",
+  book: "M12 6c-4-3-7-2-10-2v15c3 0 6-1 10 2 4-3 7-2 10-2V4c-3 0-6-1-10 2Zm0 0v15",
+  target: "M20 12a8 8 0 1 1-8-8m4 8a4 4 0 1 1-4-4m0 4 9-9m-4 0v4h4",
+  flag: "M5 21V4q4-2 8 0t7 0v10q-3 2-7 0t-8 0",
+  lock: "M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 4v3",
+  exit: "M10 4H5q-2 0-2 2v12q0 2 2 2h5m5-13 5 5-5 5m-7-5h12",
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6",
+  edit: "M4 15 16 3l5 5L9 20l-6 1ZM13 6l5 5",
+  back: "m9 5-6 6 6 6M4 11h10q7 0 7 8",
+  send: "M3 10 21 3l-7 18-4-8-7-3Zm7 3L21 3",
+  copy: "M8 8h12v13H8Zm-4 8V3h12",
+  download: "M12 3v12m-5-5 5 5 5-5M3 15v4q0 2 2 2h14q2 0 2-2v-4",
+  warning: "M12 3 2 20h20ZM12 9v4m0 3v.3",
+  hex: "M12 2 21 7v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10",
+  menu: "M3 6h18M3 12h18M3 18h18",
+}
+
+export function icon(key) {
+  const svg = tag => document.createElementNS("http://www.w3.org/2000/svg", tag)
+  const root = svg("svg")
+  const symbol = ["logo", "hive"].includes(key)
+  root.setAttribute("class", symbol ? key : "icon")
+  root.setAttribute("aria-hidden", "true")
+  if (symbol) {
+    const use = svg("use")
+    use.setAttribute("href", "#" + key)
+    root.append(use)
+  } else {
+    root.setAttribute("viewBox", "0 0 24 24")
+    const path = svg("path")
+    path.setAttribute("d", paths[key])
+    root.append(path)
+  }
+  return root
+}
+
+export function button(text, glyph, onclick, style = "light", id) {
+  return h("button", { type: "button", className: style, id, onclick }, glyph && icon(glyph), text)
+}
+export function tool(label, glyph, onclick, id) {
+  const el = button(null, glyph, onclick, "tool", id)
+  el.title = label
+  el.setAttribute("aria-label", label)
+  return el
+}
+export const submit = (text, glyph, value = "", style = "primary") =>
+  h("button", { type: "submit", className: style, value }, glyph && icon(glyph), text)
+
+export function field(label, name, options = {}) {
+  const { rows, optional, ...attrs } = options
+  const input = h(rows ? "textarea" : "input", { name, rows, required: !optional, ...attrs })
+  return h("label", "field", h("span", "", label, optional && h("small", "", "选填")), input)
+}
+export function select(label, name, options, value, required = true) {
+  const box = h("select", { name, required },
+    options.map(([id, text]) => new Option(text, id, false, id === value)))
+  return h("label", "field", label, box)
+}
+export function choice(name, value, checked, label, detail) {
+  return h("label", "choice", h("input", { type: "checkbox", name, value, checked }),
+    h("span", "", label, detail && h("small", "", detail)))
+}
+export function block(title, description, ...actions) {
+  return h("div", "section-head", h("div", "", h("h2", "", title), description && h("p", "hint", description)),
+    actions.length && actions.some(Boolean) ? h("div", "actions", ...actions) : null)
+}
+export function empty(glyph, title, note, ...actions) {
+  return h("div", "empty", h("div", "glyph", icon(glyph)), h("h3", "", title),
+    note && h("p", "hint", note), ...actions)
+}
+export function listRow(glyph, title, description, ...actions) {
+  return h("div", "list-row", glyph && h("div", "glyph", icon(glyph)),
+    h("div", "grow", h("h3", "", title), description && h("div", "hint", description)), ...actions)
+}
+export function avatar(item, className = "") {
+  let hash = 0
+  for (const char of item.id) hash = (hash * 31 + char.codePointAt(0)) % 6
+  return h("span", { className: "avatar hue-" + hash + " " + className, "aria-hidden": true },
+    Array.from(item.name.trim())[0]?.toUpperCase())
+}
+export const badge = (text, color = "") => h("span", "badge " + color, text)
+export const hint = text => h("p", "hint", text)
+export const warning = text => h("div", "warning", icon("warning"), h("span", "", text))
+export const stamp = value => value && new Intl.DateTimeFormat("zh-CN", {
+  month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+}).format(new Date(value))
+
+export function filterBox(placeholder, parent) {
+  const input = h("input", { type: "search", placeholder, "aria-label": placeholder })
+  const noMatch = h("p", { className: "no-match", hidden: true }, "没有匹配的结果")
+  input.oninput = () => {
+    const term = input.value.trim().toLocaleLowerCase()
+    for (const row of parent.children) row.hidden = !row.textContent.toLocaleLowerCase().includes(term)
+    noMatch.hidden = [...parent.children].some(row => !row.hidden)
+  }
+  return [h("label", "search", icon("search"), input), parent, noMatch]
+}
