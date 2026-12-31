@@ -1,43 +1,107 @@
 # Dubhive · 枢巢
 
-[简体中文](README.zh-CN.md) · [Product design · 中文](docs/design/README.md) · [Execution contract](docs/execution-contract.md)
+[简体中文](README.zh-CN.md)
 
-Dubhive is a project coordination platform for autonomous agent teams. The first local board lets you define goals, dispatch tickets to one simulated host, compare deliveries and record a review.
+Dubhive manages private projects on one computer. Plan goals and tickets in the browser, send work to a local agent through the Dubhive CLI, and review each delivery. You can plan work before connecting an agent.
 
-The [Bun and JavaScript design](docs/design/development.md) covers the next server and standalone CLI. The commands below run the existing demo.
+## Start the project center
 
-## Run the local board
-
-Use Node.js 22.13 or later with built-in SQLite. There are no runtime packages to install.
+Use Bun 1.3.14 or later. Run these commands from the repository root. Bun includes SQLite, so you can start without installing packages.
 
 ```sh
-npm start
+bun run build:cli
+bun run start
 ```
 
-Open [127.0.0.1:4317](http://127.0.0.1:4317/). The UI is in Simplified Chinese. Create a goal and a ticket with acceptance criteria. Open the ticket and choose **派工**. The host returns a simulated result after about four seconds. Enter a reason and choose **退回返工**, then **重新派工**. Compare both versions and choose **验收通过** to finish.
+The build produces `dist/dubhive` for the current platform and enables the browser download. Skip the build if you only need project management. The compiled CLI runs without a separate Bun installation.
 
-**Local demo only.** This single-user service listens on IPv4 loopback without authentication. Keep it private to a trusted machine. The demo host records requests and simulates completion. It cannot run commands, verify acceptance criteria, read Bamboo data or modify a workspace.
+Open [http://127.0.0.1:4317](http://127.0.0.1:4317). On first launch, create the space administrator with a password of 8 to 128 characters. One server data directory holds one space. Keep the server running.
 
-Set `DUBHIVE_PORT` to change the port and `DUBHIVE_DATA_DIR` to change the data directory (default `~/.dubhive/local-demo`). Use a fresh directory for an empty board. Restart with the same directory to reconcile pending work. Keep the board and host databases together.
+The interface uses Simplified Chinese. Choose **新建项目** to create a private project. Add an overview, priority, and dates. You start as the project lead and can change the lead later in **概览**.
 
-## Ownership
+Expand a project in the sidebar to see its tickets. **全部工单** lists tickets across your projects. Search by project, ticket title, number, or Bot. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
 
-| Component | Responsibility |
+## Give people access
+
+The space administrator manages accounts and teams in **成员与团队**. Space administration grants no automatic access to private projects. Each project creator becomes its first project administrator.
+
+In **项目权限**, grant roles to people or teams. A person's direct and team permissions combine within each project. Removing one grant leaves other grants in effect.
+
+| Project role | Access |
 | --- | --- |
-| Dubhive | Goals, tickets, the board, dispatch, acceptance and rework |
-| Execution host | Workspace access, permissions, skills, memory, planning, local agent teams, recovery and execution evidence |
-| Client | Conversation, progress and local approvals, with an optional entry point for project management |
+| Viewer · 只读成员 | Read project content and delivery history. |
+| Dispatcher · 派工人 | View the project, create goals and tickets, dispatch work, and cancel work before it starts. |
+| Reviewer · 验收人 | View the project, accept deliveries, and return them for rework. |
+| Project administrator · 项目管理员 | Dispatch and review work. Manage project settings, permissions, devices, bots, and knowledge. Only individuals can hold this role. |
 
-[Bamboo](https://github.com/bigduu/Bamboo-agent) is the first planned real host. It must be able to work independently. Existing projects and approvals stay on their original hosts. Multi-host scheduling, live migration and remote access remain future work.
+The project lead is a planning field and grants no permissions. Marking a project as paused does not stop its queue.
 
-## Verification
+## Connect a local agent
 
-Run `npm test` for the store, host, reconciliation and HTTP tests. To exercise the full workflow with two browser tabs and a mobile viewport, install the development dependencies and Chromium.
+Only connect trusted projects and workspaces. A job can modify files, use tools, and incur model charges under your local account. The workspace sets the working directory. It does not confine the agent's access.
+
+1. Install and authenticate Bamboo locally. The CLI's built-in Bamboo integration runs `bamboo acp`. It looks up `bamboo` on `PATH`. To specify the executable, add `--bamboo` with its absolute path to `setup`. For a different agent, see [Local configuration](#local-configuration).
+2. As a project administrator, open **执行设备**, choose **注册设备**, then **生成配对码**. Keep the single-use code private. It expires after 10 minutes.
+3. Open a terminal in `dist` or the download directory. On Unix, make the downloaded file executable with `chmod +x ./dubhive`. Run the `./dubhive setup` command shown in the browser. Keep the generated `--server` and `--code` values. Set `--workspace` to the absolute path of an existing, approved directory. Use `--name` to set a device label instead of sharing the hostname.
+4. In the same directory, check the registration and start the foreground process. Leave this terminal open while the device accepts work.
+
+```sh
+./dubhive status
+./dubhive daemon start
+```
+
+When the device appears online, create a **Bot**, write its instructions, and bind it to the device. Each device runs one assignment at a time.
+
+### Local configuration
+
+To configure local resources, add `--config` with the absolute path of a JSON file to the initial `setup` command. The file can be up to 1 MiB. All three top-level fields are optional.
+
+| Field | Value |
+| --- | --- |
+| `harness` | An ACP v1 program using standard input and output. Specify `name`, an absolute executable path in `command`, and optional `args` as an array of strings. Use either `harness` or `--bamboo`. |
+| `skills` | An array of objects with `id`, `name`, `version`, and `text`. The CLI adds selected Skill text to the prompt locally. |
+| `mcp` | An array of objects with `id`, `name`, `tools`, `command`, and optional `args`. Use an absolute executable path. Set `tools` to an array of all tool names authorized for this connection. |
+
+Select registered resources when editing a Bot. Bamboo ACP does not accept per-session MCP connections. A compatible custom agent receives each selected MCP server in full. Enforce tool restrictions on that server. The CLI cancels interactive ACP permission requests.
+
+Registration sends device and agent labels, the workspace folder name, and resource metadata to Dubhive. Executable paths, arguments, and Skill text stay in the local configuration. The agent can include sensitive content in its response. Project members can read delivery text.
+
+## Dispatch and review a ticket
+
+1. In **工单**, create a ticket with a title and acceptance criteria. Optionally create a goal in **目标** first and select it when creating the ticket.
+2. Open the ticket and select its Bot. Check the device and workspace. Attach the project overview or entries from **知识库** only if needed. Dispatch captures the selected versions.
+3. Choose **确认派工** to queue the job now, or **指定时间派工** to schedule it once in your browser's time zone. You can cancel before execution starts. If the device misses the one-hour start window, the ticket returns to **待安排**.
+4. Open the delivery in **待我验收** or the ticket. Check the text against the acceptance criteria. Choose **验收通过**, or enter a reason and choose **退回返工**. Dispatch the next attempt manually. The agent receives the latest rework note without the previous delivery text. Earlier attempts stay in the ticket history.
+
+## Local data and recovery
+
+The server listens on IPv4 loopback only. Keep it on a trusted computer. Remote workers and multi-machine scheduling are outside this version.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `DUBHIVE_PORT` | `4317` | Server port |
+| `DUBHIVE_HOME` | `~/.dubhive/server` | Space data in `space.sqlite` |
+| `DUBHIVE_CLIENT_HOME` | `~/.dubhive/client` | Device registration, credentials, and receipts in `client.sqlite` |
+
+Protect both data directories. Each client directory holds one registration. Use a separate absolute directory for another project or configuration. Set the same directory for `setup`, `status`, and `daemon start`. Only one daemon per OS user can hold a given workspace at a time.
+
+After a disconnect, restart the daemon with its original data. It retries saved receipts. If you see **待核对**, check the original agent session. Dubhive does not automatically repeat a bound run. Revoking access can prevent pending work from starting, but cannot guarantee that a running agent stops.
+
+## Run tests
+
+Run `bun test` for the Bun platform or `npm test` for both the Bun and older Node.js suites. The combined suite and browser tests require Node.js 22.13 or later.
+
+Run the browser tests with Playwright, Chromium, and the compiled CLI.
 
 ```sh
 npm ci
+bun run build:cli
 npx playwright install --only-shell chromium
 npm run test:browser
 ```
 
-See [the local workflow](docs/local-workflow.md) and [the proposed host contract](docs/execution-contract.md).
+The platform browser test uses a scripted ACP agent. It checks registration, dispatch, delivery, and review without a live model.
+
+## Earlier versions and proposals
+
+`npm run start:demo` runs the [older Node.js board](docs/local-workflow.md) with simulated execution, separate storage, and no login. Both servers default to the same port. The Bun platform does not import that board's data. The [product design](docs/design/README.md) and [execution contract](docs/execution-contract.md) describe proposals beyond this release.
