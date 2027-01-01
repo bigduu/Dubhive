@@ -105,6 +105,7 @@ async function api(path, data) {
 
 function closeModal() {
   if (saving) return
+  edit?.dispose?.()
   modal.close()
   modal.replaceChildren()
   edit = null
@@ -123,6 +124,7 @@ function dialog(config) {
     h("footer", { className: "dialog-foot", hidden: !actions?.length }, fail,
       h("div", "actions", !drawer && onSubmit && cancel, actions)))
   const form = h("form", {}, fieldset)
+  edit?.dispose?.()
   edit = { ...config, key: watch && JSON.stringify(watch(board)), fail, fieldset }
   modal.className = [drawer ? "drawer" : wide ? "wide" : "", config.className].filter(Boolean).join(" ")
   modal.replaceChildren(form)
@@ -238,6 +240,7 @@ async function mutate(command, error, fields) {
     if (board?.user || !board) await refresh()
     return
   }
+  if (command.clearDraft) await command.clearDraft()
   saving = false
   fields.disabled = false
   closeModal()

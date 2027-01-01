@@ -37,8 +37,6 @@ test("private draft recovery and personal detail panels respect the current scop
   const project = await post("projects",{ name:"客户端" })
   const local = await post("projects/"+project.id+"/tickets",{title:"调整安装步骤",operationId:crypto.randomUUID()})
   const shared = await post("workspace/tickets",{title:"准备发布说明",operationId:crypto.randomUUID()})
-  const peer = {name:"张清", password}
-  await post("users",peer)
   const open = async ticket => {
     await page.goto(url + "/?view=ticket&ticket=" + ticket.id)
     await el("#customize-sidebar").waitFor()
@@ -80,7 +78,12 @@ test("private draft recovery and personal detail panels respect the current scop
   await sidebar.getByRole("switch",{name:"智能体与工作流"}).click()
   const row = k=>sidebar.locator('[data-key="'+k+'"]')
   await row("metadata").dragTo(row("properties"))
-  await el("#save-sidebar").click()
+  const saveLayout = async () => {
+    const result = page.waitForResponse(r => r.url().endsWith("/account/preferences"))
+    await el("#save-sidebar").click()
+    assert.equal((await result).status(),200)
+  }
+  await saveLayout()
   await sidebar.locator('[data-section="metadata"]:first-child').waitFor()
   await open(shared)
   const sections = await layout()
@@ -88,7 +91,7 @@ test("private draft recovery and personal detail panels respect the current scop
   assert.ok(!sections.includes("workflow"))
   await controls.click()
   await sidebar.getByRole("button",{name:"恢复默认"}).click()
-  await el("#save-sidebar").click()
+  await saveLayout()
   await sidebar.locator('[data-section="properties"]:first-child').waitFor()
   await page.reload()
   await controls.waitFor()

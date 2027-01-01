@@ -211,14 +211,14 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
       })
       queueMicrotask(() => text.description.lastChild.focus({ preventScroll: true }))
     },
-    watch: next => next.user.id, sync,
+    watch: next => next.user.id, sync, dispose:draft.stop,
     onSubmit(data) {
       if (!target || !form.isConnected || select.value !== valueFor(target.projectId)) throw Error("请先确认工单的可见范围。")
       data.delete("projectId")
       const result = editor.onSubmit(data)
       const nextTicket = { repeat:true, priority:data.get("priority"), columnId:data.get("columnId"),
         parentId:defaults.parentId, goalId:data.get("goalId") }
-      return { ...result, after:draft.clear, createdTicket: true, path: contextRoot(target.projectId) + "/" + result.path,
+      return { ...result, clearDraft:draft.clear, createdTicket: true, path: contextRoot(target.projectId) + "/" + result.path,
         reopen: createAnother.checked ? next => workspaceTicket(next, target.projectId, nextTicket) : undefined }
     },
   })

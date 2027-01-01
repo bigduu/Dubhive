@@ -89,7 +89,7 @@ export function batchChildren(ctx, parent) {
     title:"批量添加子工单", eyebrow:ticketDestination(board).name + " · " + code(parent),
     className:"child-dialog", fields:[h("strong","",parent.title), draft.prompt, children.field],
     actions:[save],
-    init() { children.bind(board); draft.bind(board) },
+    init() { children.bind(board); draft.bind(board) }, dispose:draft.stop,
     watch:next => [next.projectId, next.tickets.find(t => t.id === parent.id)?.version,
       next.triageSettings?.revision, next.triageSettings?.inherited],
     onSubmit() {
@@ -98,7 +98,7 @@ export function batchChildren(ctx, parent) {
       return { ...command("tickets/" + encodeURIComponent(parent.id) + "/children",
         {version:parent.version, routingRevision:board.triageSettings?.revision, children:rows}),
         success:"已添加 " + rows.length + " 张子工单",
-        after() { ctx.filters.collapsedChildren?.delete(parent.id); draft.clear() } }
+        clearDraft:draft.clear, after() { ctx.filters.collapsedChildren?.delete(parent.id) } }
     },
   })
 }

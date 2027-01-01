@@ -70,7 +70,10 @@ export function ticketSidebar(ctx, groups) {
     layout = {order:[...sidebarOrder], hidden:[]}
     draw()
   },"quiet")
-  const save = button("保存", "check", () => ctx.preference("ticketSidebar",layout,save),"primary","save-sidebar")
+  const save = button("保存", "check", () => {
+    dismiss()
+    ctx.preference("ticketSidebar",layout,save)
+  },"primary","save-sidebar")
   const menu = h("div","sidebar-settings",
     h("div","row",h("strong","grow","侧边栏"),reset),rows,
     hint("拖动或用 ↑ ↓ 调整顺序。仅影响你在所有工单中的显示。"),

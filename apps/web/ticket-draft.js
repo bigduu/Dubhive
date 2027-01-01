@@ -7,6 +7,7 @@ function enqueue(key, task) {
   const done = (pending.get(key) ?? Promise.resolve()).then(task)
   pending.set(key,done)
   done.finally(() => { if (pending.get(key) === done) pending.delete(key) })
+  return done
 }
 
 export function ticketDraft(ctx, text, defaults, children) {
@@ -19,7 +20,7 @@ export function ticketDraft(ctx, text, defaults, children) {
   let slot, timer, writingWhileLoading = false
 
   function request(s, action, body, apply) {
-    enqueue(s.key, async () => {
+    return enqueue(s.key, async () => {
       if (s.failed) return
       try {
         const result = await ctx.api("/account/ticket-drafts", {...s.scope, action, revision:s.revision, text:body})
@@ -101,10 +102,10 @@ export function ticketDraft(ctx, text, defaults, children) {
     window.removeEventListener("pagehide",flush)
   }
   window.addEventListener("pagehide",flush)
-  document.querySelector("#modal").addEventListener("close",stop,{once:true})
   function clear() {
-    stop()
-    for (const s of active) request(s, "delete")
+    clearTimeout(timer)
+    slot = null
+    return Promise.all([...active].map(s => request(s, "delete")))
   }
-  return {prompt, bind, clear}
+  return {prompt, bind, clear, stop}
 }
