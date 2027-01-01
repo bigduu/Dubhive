@@ -54,3 +54,16 @@ test('registered sources remain readable after appending to exactly 128 KiB incl
   expect(content).toBe(files.original + after);
   expect(Buffer.byteLength(content, 'utf8')).toBe(128 * 1024);
 });
+
+test('registered sources reject all edits exceeding 128 KiB by one UTF-8 byte', async () => {
+  using files = await fixture();
+  const replaced = files.original.replace('b', '汉');
+  const after = 'x'.repeat(128 * 1024 + 1 - Buffer.byteLength(replaced, 'utf8'));
+  const edits = [
+    { path: 'notes.txt', before: 'b', after: '汉' },
+    { path: 'notes.txt', before: '', after },
+  ];
+  expect(Buffer.byteLength(replaced + after, 'utf8')).toBe(128 * 1024 + 1);
+  expect(await files.apply(JSON.stringify({ edits, summary: '交付' }))).toStartWith('DUBHIVE_REWORK\n');
+  expect(files.read()).toBe(files.original);
+});
