@@ -48,18 +48,7 @@
 .skill-select .choice { margin:0; }
 .skill-select + .skill-select { border-top:1px solid var(--line); }
 .skill-select select { width:115px; flex:none; }
-.cli-layout { max-width:880px; margin:0 auto; }
-.cli-guide-step,.cli-command { display:flex; gap:15px; align-items:flex-start; padding:19px 0; border-top:1px solid var(--line); }
-.cli-guide-step .step-count { color:var(--copy); background:var(--active); border:1px solid var(--border); }
-.cli-guide-step .grow { display:grid; justify-items:start; gap:10px; }
-.cli-guide-step h3,.cli-layout > h3 { font-size:14px; }
-.cli-guide-step details { margin-top:3px; width:100%; }
-.cli-guide-step summary { color:var(--muted); font-weight:450; }
-.cli-guide-step details > .hint { margin:10px 0; }
-.cli-layout > h3 { margin:18px 0 10px; }
-.cli-command { padding:11px 0; align-items:center; }
-.cli-command code { display:block; margin-top:3px; line-height:1.6; overflow-wrap:anywhere; font-size:13px; }
-.skill-body .cli-command { margin:17px 0; }
+.skill-body .guide-command { margin:17px 0; }
 @container resources (max-width:650px) {
   .skill-split { grid-template-columns:minmax(0,1fr); }
   .skill-aside { border:0; padding-left:0; }

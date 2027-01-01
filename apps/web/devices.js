@@ -11,7 +11,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
   const { board } = ctx
   const manage = ctx.can("manage")
   const id = new URL(location.href).searchParams.get("device")
-  const cli = () => button("CLI 接入指南","terminal",()=>ctx.navigate("cli"),"light")
+  const cli = () => button("设备接入指南","terminal",()=>ctx.navigate("cli"),"light")
   const back = () => button("全部设备","back",()=>history.state?.fromResource?history.back():(()=>{
     const url=new URL(location.href)
     url.searchParams.delete("device")

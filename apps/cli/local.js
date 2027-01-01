@@ -3,6 +3,7 @@ import { hostname } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
 import { identifyLauncher, scanLocations } from './discovery.js';
 import { configureGit } from './git.js';
+import { HARNESS_IDS } from '../../packages/harness-wire.js';
 import { probeAcp } from '../../packages/acp/index.js';
 
 export function check(ok, notice) {
@@ -124,7 +125,7 @@ export async function configure(options) {
     ? { name: 'Bamboo ACP', command: options.bamboo, args: ['acp', '--isolated'] }
     : config.harness;
   check(label(local?.name), '请为本机 ACP 入口指定名称。');
-  check(local.id === undefined || ['bamboo', 'claude', 'codex', 'qoder', 'zcode', 'kimi', 'custom'].includes(local.id),
+  check(local.id === undefined || HARNESS_IDS.includes(local.id),
     '不支持此本地执行端类型。');
   const harness = explicit({ name: local.name, id: local.id, ...program(local) });
   const agent = await probeAcp(harness, workspace.real);

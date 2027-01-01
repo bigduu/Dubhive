@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
-import { projectLink } from '../manage/index.js'
+import { projectLink } from '../../packages/project-link.js'
 
 function ticket(source,id,text){
   if(typeof text!=='string'||!text.trim()||text.includes('\0')||[...text].length>4000) throw Error('需要 1 至 4000 个字符。')

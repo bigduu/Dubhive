@@ -98,6 +98,7 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
 
   await page.locator('#pair-device').click();
   await page.setViewportSize({ width: 360, height: 740 });
+  assert.match(await modal.locator('a[href="/api/download/cli"]').innerText(),/下载 DubHive 客户端/)
   const [download] = await Promise.all([
     page.waitForEvent('download'),
     modal.locator('a[href="/api/download/cli"]').click(),

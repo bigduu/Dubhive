@@ -212,6 +212,7 @@ test('legacy defaults survive an in-place upgrade, polls refresh only their own 
   await old.client('poll', inventory(codex), 409)
   expect(await old.poll(local)).toEqual(legacy)
   await old.client('poll', inventory({ ...codex, name: 'Bamboo' }, bamboo), 409)
+  await old.client('poll', inventory(bamboo, { ...codex, id: 'unknown' }), 400)
   await old.client('poll', { ...local, harnesses: [bamboo, { ...codex, args: [] }] }, 400)
   await (await run(old, legacy))()
   expect(await f.dispatch(ref(bot))).toMatchObject({ harnessId: 'bamboo', harness: 'Bamboo' })

@@ -37,7 +37,7 @@ const tabs = {
   overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["智能体", "bot"],
   chat: ["项目对话", "chat"],
   automations: ["自动化", "clock"], usage: ["运行统计","pulse"], repositories: ["Git 仓库","git"], connections: ["项目连接","workflow"],
-  skills: ["Skill", "skill"], knowledge: ["知识库", "book"], devices: ["执行设备", "device"], cli: ["Client CLI", "terminal"], access: ["项目权限", "lock"],
+  skills: ["Skill", "skill"], knowledge: ["知识库", "book"], devices: ["执行设备", "device"], cli: ["设备接入", "terminal"], access: ["项目权限", "lock"],
 }
 let board, edit, timer, toastTimer
 let projectId = new URL(location.href).searchParams.get("project")

@@ -1,5 +1,5 @@
-import { h, button, hint } from "./ui.js"
-import { agentForm, download, registerDevice } from "./settings.js"
+import { agentForm, registerDevice } from "./device-pairing.js"
+import { workspaceGuide } from "./device-guide.js"
 import { editor } from "./skills.js"
 import { openAgent, personalChat, showResource } from "./library.js"
 import { receipt } from "./ticket-edit.js"
@@ -90,15 +90,5 @@ export function libraryCreate(ctx,kind,item,focus) {
     return editor(scope,skill,skill?.versions.find(v=>v.revision===skill.revision),kind==="import")
   }
   if (kind==="runtime") return registerDevice(scope)
-  const mcp=kind==="mcp"
-  ctx.dialog({title:mcp ? "接入 MCP" : "Client CLI 接入指南",eyebrow:"工作空间 · 执行环境",
-    fields:[download(scope.board),
-      h("p","","在要运行任务的电脑或服务器上执行一次连接命令。DubHive Client 会检测本机已安装的 Bamboo、Codex 等执行端。"),
-      hint("创建智能体时选择设备和执行端。连接设备不会自动授权给项目，你可以把同一台设备分别授权给多个项目。"),
-      h("div","lib-scope",h("div","",
-        h("strong","",mcp ? "登记 MCP 服务" : "附加本机能力"),
-        hint("在连接命令末尾加 --config /path/to/config.json，指定本机 MCP 服务与允许的工具。地址和凭据保存在本机。"),
-        !mcp && hint("如果只需登记本机 Skill，可改用 --skill ./SKILL.md。"))),
-      !mcp && hint("可在项目的 Git 仓库设置中复制项目 ID 并查看多仓库配置示例。")],
-    actions:[button("连接设备","plus",()=>registerDevice(scope),"primary")]})
+  return workspaceGuide(scope,kind==="mcp")
 }

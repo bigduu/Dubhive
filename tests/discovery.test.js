@@ -5,6 +5,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
+import { HARNESS_IDS } from '../packages/harness-wire.js';
 import { discoverHarnesses } from '../apps/cli/discovery.js';
 
 const cleanup = [];
@@ -56,7 +57,7 @@ test('discovery only initializes six fixed ACP commands in disposable directorie
     [peer('qodercli'), '--acp'], [peer('zcode-acp')], [peer('kimi', join(home, '.kimi-code/bin')), 'acp'],
   ];
   const result = await discover();
-  assert.deepEqual(result.map(row => row.id), ['bamboo', 'codex', 'claude', 'qoder', 'zcode', 'kimi']);
+  assert.deepEqual(result.map(row => row.id), HARNESS_IDS.filter(id => id !== 'custom'));
   assert.deepEqual(result.map(row => [row.command, ...row.args]), commands);
   assert.equal(calls().length, 6);
   for (const row of result) {

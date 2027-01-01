@@ -60,7 +60,7 @@
 
 执行 `npm ci --ignore-scripts`、`bun run build:manage`，或从项目连接页下载当前服务器平台的管理 CLI。它与执行任务的 `dubhive` 分开运行，不读取 Client 登记或会话。将页面提供的地址和密钥分别注入调用进程的 `DUBHIVE_LINK_URL`、`DUBHIVE_LINK_TOKEN`，使用 HTTPS 或本机回环地址。密钥请存入调用端的秘密管理工具。
 
-使用「管理 CLI / MCP」查询连接。MCP 宿主的 command 填管理程序绝对路径，args 填 `["mcp"]`，通过宿主传入上述两个环境变量。stdio 仅提供 `list_tickets`、`get_ticket`。
+使用「项目查询工具 / MCP」查询连接。MCP 宿主的 command 填管理程序绝对路径，args 填 `["mcp"]`，通过宿主传入上述两个环境变量。stdio 仅提供 `list_tickets`、`get_ticket`。
 
 ```sh
 ./dubhive-manage list

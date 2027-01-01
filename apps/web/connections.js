@@ -2,7 +2,7 @@ import { button, empty, field, h, hint, icon, select, stamp, submit, warning } f
 import { repositoryList } from "./repositories.js"
 import { showHook } from "./ticket-wait.js"
 
-const kinds = { github:"GitHub", read:"管理 CLI / MCP", intake:"外部建单" }
+const kinds = { github:"GitHub", read:"项目查询工具 / MCP", intake:"外部建单" }
 const descriptions = {
   github:"为同一仓库的工单共用一个 GitHub Actions 回调。接入签名验证服务后，在工单 CI 等待中选择此仓库。",
   read:"只允许列出工单和读取单张工单正文、验收标准和待检查的 Git 引用。不提供会话、配置和附件。",
@@ -41,7 +41,7 @@ export function connectionsPage(ctx) {
       button("添加"+title,"plus",()=>edit(ctx,kind), "quiet")),
       hint(descriptions[kind]),
       kind==="read" && ctx.board.manageAvailable && h("div","row",
-        h("a",{className:"light",href:"/api/download/manage",download:"dubhive-manage"},"下载管理 CLI · "+ctx.board.cliPlatform),
+        h("a",{className:"light",href:"/api/download/manage",download:"dubhive-manage"},"下载项目管理工具 · "+ctx.board.cliPlatform),
         hint("在调用端配置连接地址和密钥后，运行 dubhive-manage list 或 dubhive-manage mcp。")),
       kind==="intake" && hint("为每个消息渠道单独建连接。接入服务只接收 /dubhive 命令。"),
       items.map(c=>h("div","auto-row",icon(kind==="github"?"workflow":"terminal"),

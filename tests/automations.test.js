@@ -145,7 +145,8 @@ test('a temporary loss of membership invalidates active rules and project dispat
   expect((await f.board()).assignments).toHaveLength(0)
 })
 
-import { projectLink, rpc } from '../apps/manage/index.js'
+import { rpc } from '../apps/manage/index.js'
+import { projectLink } from '../packages/project-link.js'
 
 test('manual runs preserve the cron cadence, stale edits fail and changes apply to future runs only',async()=>{
   await using f=await fixture()

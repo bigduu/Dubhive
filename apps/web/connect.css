@@ -5,30 +5,30 @@ dialog.connect-dialog { width: min(508px, 95vw); }
 .connect-dialog .dialog-head h2 { font-size: 19px; font-weight: 640; }
 .connect-dialog .dialog-foot { padding-block: 13px; }
 .connect-dialog .dialog-body { gap: 16px; padding-block: 18px; }
-.connect-step, .connect-receipt { display: flex; align-items: flex-start; gap: 12px; position: relative; }
-.connect-step + .connect-step { margin-top: 18px; }
-.connect-step:first-child::before {
+.guide-step, .connect-receipt { display: flex; align-items: flex-start; gap: 12px; position: relative; }
+.connect-flow .guide-step + .guide-step { margin-top: 18px; }
+.connect-flow .guide-step:first-child::before {
   content: ""; position: absolute; width: 1px; left: 11px; top: 29px; bottom: -13px; background: var(--line);
 }
 .step-count {
   flex: none; display: grid; place-items: center; width: 23px; height: 23px; border-radius: 50%;
   background: var(--active); color: var(--copy); font-size: 12px; font-weight: 580;
 }
-.connect-step h3 { margin: 2px 0 6px; font-size: 14px; }
+.guide-step h3 { margin: 2px 0 6px; font-size: 14px; }
 .connect-download, .connect-expiry, .connect-state {
   display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; color: var(--muted); font-size: 12px;
 }
 .connect-download a { padding: 6px 10px; font-size: 13px; }
 .connect-download .hint { font-size: 12px; }
-.connect-step .field {
+.guide-step .field {
   display: flex; flex-flow: row wrap; align-items: center; gap: 8px; margin: 8px 0;
   font-size: 12px; color: var(--muted); font-weight: 450;
 }
-.connect-step .field select { width: auto; min-height: 31px; padding: 3px 8px; color: var(--ink); font-size: 13px; }
-.connect-step .command {
+.guide-step .field select { width: auto; min-height: 31px; padding: 3px 8px; color: var(--ink); font-size: 13px; }
+.guide-step .command {
   border: 1px solid var(--line); color: var(--ink); border-radius: 7px; padding: 10px 12px; margin-top: 8px;
 }
-.connect-step .command code { white-space: pre-wrap; min-width: 0; font-size: 12px; line-height: 1.65; }
+.guide-step .command code { white-space: pre-wrap; min-width: 0; font-size: 12px; line-height: 1.65; }
 .connect-expiry { margin: 7px 0 12px; gap: 4px 6px; font-variant-numeric: tabular-nums; }
 .connect-expiry .icon { width: 13px; height: 13px; }
 .connect-clock { margin-right: 3px; }
@@ -57,7 +57,24 @@ dialog.connect-dialog { width: min(508px, 95vw); }
 #copy-connect { min-width: 108px; }
 @media (max-width: 520px) {
   .connect-dialog .dialog-body { padding-block: 14px; }
-  .connect-step { gap: 9px; }
+  .guide-step { gap: 9px; }
   .connect-dialog .dialog-foot { padding-bottom: max(13px, env(safe-area-inset-bottom)); }
   .connect-state.online { flex-basis: 100%; }
+}
+
+.cli-layout { max-width:880px; margin:0 auto; }
+.cli-layout .guide-step,.guide-command { display:flex; gap:15px; align-items:flex-start; padding:19px 0; border-top:1px solid var(--line); }
+.cli-layout .guide-step .step-count { color:var(--copy); background:var(--active); border:1px solid var(--border); }
+.cli-layout .guide-step > .grow { display:grid; justify-items:start; gap:10px; }
+.cli-layout .guide-step h3,.cli-layout > h3 { font-size:14px; }
+.cli-layout .guide-step details { margin-top:3px; width:100%; }
+.cli-layout .guide-step summary { color:var(--muted); font-weight:450; }
+.cli-layout .guide-step details > .hint { margin:10px 0; }
+.cli-layout > h3 { margin:18px 0 10px; }
+.guide-command { padding:11px 0; align-items:center; }
+.guide-command code { display:block; margin-top:3px; line-height:1.6; overflow-wrap:anywhere; font-size:13px; }
+.guide-copy { position: relative; }
+.copy-feedback {
+  position: absolute; right: 100%; top: 50%; transform: translateY(-50%); white-space: nowrap;
+  color: var(--on-control); background: var(--control); padding: 5px 9px; font-size: 12px; border-radius: 6px;
 }

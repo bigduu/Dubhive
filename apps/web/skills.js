@@ -1,4 +1,4 @@
-import { activeClients } from "./client-groups.js"
+import { command } from "./guide-kit.js"
 import { packageFiles, lengthOf, downloadPack } from "./skill-package.js"
 import { badge, block, button, empty, field, h, hint, icon, stamp, submit, tool } from "./ui.js"
 
@@ -152,8 +152,8 @@ function detail(ctx, item, studio, back) {
         version.files?.length && h("section","",h("h3","","参考文件 · "+version.files.length),
           version.files.map(f=>h("details","skill-reference",h("summary","",f.path),h("pre","kb-text",f.text))))] : [
         h("h3","","本地指引"), hint("正文保留在 "+device.name+"，只在派工时由该设备读取。"),
-        command(ctx,"核对本机登记信息","./dubhive skills inspect "+item.id),
-        button("查看 CLI 用法","terminal",()=>ctx.navigate("cli"),"light")]),
+        command("核对本机登记信息","./dubhive skills inspect "+item.id),
+        button("查看设备接入指南","terminal",()=>ctx.navigate("cli"),"light")]),
     h("aside","skill-aside",
       device ? [h("h3","","来源"),button(device.name,"device",()=>ctx.openResource("devices","device",device.id),"quiet"),hint(device.online?"在线":"离线")] :
       [h("h3","","版本历史"), item.versions.toReversed().map(v=>h("button",{
@@ -207,8 +207,8 @@ export function skills(ctx, studio) {
   function noResults() {
     if (state.term) return empty("search","没有匹配的 Skill","试试其他名称或切换来源。",
       button("清除搜索","cross",()=>{search.value=state.term=""; draw()},"light"))
-    if (state.source==="local") return empty("device","还没有登记本地 Skill","连接 CLI 时指定 SKILL.md，正文保留在执行设备上。",
-      button("查看 CLI 接入","terminal",()=>ctx.navigate("cli"),"light"))
+    if (state.source==="local") return empty("device","还没有登记本地 Skill","连接设备时指定 SKILL.md，正文保留在执行设备上。",
+      button("查看设备接入指南","terminal",()=>ctx.navigate("cli"),"light"))
     if (state.source==="workspace") return empty("skill","还没有工作空间授权的 Skill","工作空间 Skill 需授权到本项目，项目只能使用指定版本。",
       manage && button("查看工作空间 Skill","skill",()=>ctx.navigate("librarySkills"),"light"))
     return empty("skill","让智能体复用工作方法",
@@ -271,43 +271,4 @@ export function projectGrants(ctx, pins) {
       return checked()
     },
   }
-}
-
-function command(ctx,help,code) {
-  return h("div","cli-command",h("div","grow",hint(help),h("code","",code)),tool("复制命令","copy",async()=>{
-    try { await navigator.clipboard.writeText(code); ctx.toast("已复制命令") }
-    catch { ctx.toast("请选中命令手动复制。") }
-  }))
-}
-
-export function cliGuide(ctx, download, connect) {
-  const devices=activeClients(ctx.board.devices)
-  const online=devices.filter(d=>d.online).length
-  const manage=ctx.can("manage")
-  const step=(number,title,...body)=>h("section","cli-guide-step",h("span","step-count",number),h("div","grow",h("h3","",title),body))
-  return [h("div","cli-layout",
-    block("Client CLI","项目可以复用已授权的工作空间执行环境，也可以单独配对一台设备。",button("设备列表 · "+online+" / "+devices.length+" 在线","device",()=>ctx.navigate("devices"),"light")),
-    manage && block("复用工作空间执行环境","在执行环境详情中授权给本项目即可。各项目使用独立工作目录，无需重复配对。",
-      button("工作空间执行环境","device",()=>ctx.navigate("runtimes"),"primary","cli-runtimes")),
-    step(1,"仅为本项目配对 · 下载 CLI",hint("请核对目标设备的系统与架构。以下命令只为当前项目登记设备。"),
-      manage ? download(ctx.board) : hint("请联系项目管理员下载并配对设备。")),
-    step(2,"在下载目录运行一条命令",hint("本机和远程连接都使用一次性配对码。命令 10 分钟内有效，连接后尝试设置登录自启，断线自动重连。"),
-      manage && button("生成连接命令","terminal",()=>connect(ctx),"light","cli-connect"),
-      h("details","",h("summary","","在同一台机器连接多个项目"),
-        hint("推荐在工作空间登记一次，分别授权给各项目。如需独立登记，为另一个项目生成配对命令，在末尾加 --profile qa。每个名称独立保存登记、默认工作区、会话和自启服务。指定目录时请为各项目选择不同的工作区。"),
-        command(ctx,"查看 qa 设备","./dubhive --profile qa status"),
-        command(ctx,"核对 qa 登录自启","./dubhive --profile qa service status")),
-      h("details","",h("summary","","同时登记本地 Skill"),
-        hint("配对前核对文件。在连接命令末尾添加 --skill ./SKILL.md，与 --config 二选一。"),
-        command(ctx,"预览登记信息","./dubhive skills inspect --file ./SKILL.md"),
-        command(ctx,"将指引写入新的本机配置文件","./dubhive skills import --file ./SKILL.md --out ./client.json"),
-        hint("使用新配置时在配对命令末尾加 --config \"$PWD/client.json\"。已登记设备不会自动更新。"))),
-    step(3,"选择执行端，创建智能体",hint("设备上线后选择本机可用的执行端，按需授权 MCP 和 Skill。"),
-      h("div","row",manage && button("新建智能体","bot",()=>ctx.newAgent(),"light"),
-        button("查看 Skill","skill",()=>ctx.navigate("skills"),"quiet"))),
-    h("h3","","常用命令"),
-    command(ctx,"查看最近派工与设备状态","./dubhive status"),
-    command(ctx,"核对后台自启","./dubhive service status"),
-    command(ctx,"重新发现执行端","./dubhive harnesses --refresh"),
-    command(ctx,"列出已登记的本地指引","./dubhive skills list"))]
 }

@@ -1,7 +1,8 @@
-import { button, choice, field, h, hint, icon, submit, tool } from "./ui.js"
+import { button, choice, field, h, hint, icon, submit } from "./ui.js"
 import { picker } from "./triage-picker.js"
 import { receipt } from "./ticket-edit.js"
-import { copyRepositoryText, repositoryGuide } from "./repository-guide.js"
+import { copyButton } from "./guide-kit.js"
+import { repositoryGuide } from "./repository-guide.js"
 
 const selected = (repo,d) => repo ? repo.deviceIds.includes(d.id) : !!d.git && !d.repositoryKey
 const short = sha => sha.slice(0,10)
@@ -161,6 +162,7 @@ function repository(ctx,row) {
 export function repositoryList(ctx) {
   const rows=catalog(ctx.board)
   const dedicated=ctx.tab==="repositories"
+  const projectId=h("code","truncate",ctx.board.projectId)
   return h("section",{className:"repo-list",id:"project-repositories"},
     h("header","row",h("h2","grow","Git 仓库"),
       !dedicated && button("项目仓库设置","arrow",()=>ctx.navigate("repositories"),"quiet"),
@@ -170,7 +172,7 @@ export function repositoryList(ctx) {
       h("section","repo-empty",icon("git"),h("h3","","还没有可用的仓库"),
         hint("授权执行环境或智能体后，在执行机器上同步仓库列表。"),
         button("查看工作空间执行环境","device",()=>ctx.navigate("runtimes"),"light","repo-runtimes")),
-    dedicated && h("footer","row",h("span","hint","项目 ID"),h("code","truncate",ctx.board.projectId),
-      tool("复制项目 ID","copy",event=>copyRepositoryText(ctx,ctx.board.projectId,event.currentTarget),"copy-project-id"),
+    dedicated && h("footer","row",h("span","hint","项目 ID"),projectId,
+      copyButton("复制项目 ID",projectId,"copy-project-id"),
       h("span","grow"),button("项目连接","workflow",()=>ctx.navigate("connections"),"quiet")))
 }

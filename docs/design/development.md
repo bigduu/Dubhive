@@ -2,6 +2,8 @@
 
 [产品与功能](README.md)　·　[系统架构](architecture.md)　·　[独立 CLI](client.md)
 
+以下保留初期技术提案。当前实现、可复用模块和新增功能的检查项见[代码结构与扩展入口](kits.md)。
+
 ## 交付目标
 
 **高速开发阶段使用 Bun 与 JavaScript。** 一套仓库维护 Web、Server、CLI 和协议，交付时可分别下载 Server 与 CLI。使用者只需要在执行机安装 CLI 和自己选择的 Harness。安装客户端无需下载平台仓库或本机运行项目数据库服务。

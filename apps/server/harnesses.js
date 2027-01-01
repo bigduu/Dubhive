@@ -1,6 +1,6 @@
 import { check, current, distinct, field, list } from './data.js'
+import { HARNESS_IDS } from '../../packages/harness-wire.js'
 
-const ids = ['bamboo', 'codex', 'claude', 'qoder', 'zcode', 'kimi', 'custom']
 const statuses = ['ready', 'login_required', 'missing_adapter', 'unavailable', 'missing']
 const keys = ['id', 'name', 'status', 'version', 'supportsMcp']
 
@@ -8,9 +8,9 @@ const keys = ['id', 'name', 'status', 'version', 'supportsMcp']
 export function inventory(data, device) {
   const { defaultHarnessId } = data
   if (defaultHarnessId === undefined && data.harnesses === undefined) return null
-  check(ids.includes(defaultHarnessId), '默认执行端无效。')
-  const entries = list(data.harnesses, '执行端', ids.length).map(item => {
-    check(ids.includes(item?.id) && statuses.includes(item.status) && typeof item.supportsMcp === 'boolean' &&
+  check(HARNESS_IDS.includes(defaultHarnessId), '默认执行端无效。')
+  const entries = list(data.harnesses, '执行端', HARNESS_IDS.length).map(item => {
+    check(HARNESS_IDS.includes(item?.id) && statuses.includes(item.status) && typeof item.supportsMcp === 'boolean' &&
       Object.keys(item).every(key => keys.includes(key)), '执行端清单无效。')
     const name = field(item.name, '执行端名称')
     const version = item.version === undefined ? null : field(item.version, '执行端版本', 128)

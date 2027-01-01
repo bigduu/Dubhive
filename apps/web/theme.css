@@ -165,12 +165,12 @@ dialog, .dialog-head, .dialog-foot { background: var(--panel); color: var(--ink)
 dialog { border-radius: 17px; box-shadow: 0 0 0 1px var(--border), 0 16px 55px #0003; }
 dialog::backdrop { background: var(--overlay); backdrop-filter: none; }
 .choices, .choice + .choice, .note-choice + .note-choice, .ids, .decision, .evidence { border-color: var(--border); }
-.preview, .evidence, .connect-step .command { background: var(--layer); }
+.preview, .evidence, .guide-step .command { background: var(--layer); }
 .delivery { background: var(--panel); }
 .requirements { border-color: var(--focus); background: var(--wash); }
 .requirements h3 { color: var(--accent); }
 .connect-flow { --tint: var(--wash); }
-.connect-step.done .step-count { color: var(--on-control); background: var(--control); }
+.guide-step.done .step-count { color: var(--on-control); background: var(--control); }
 .connect-state::before { background: var(--amber); }
 .connect-state.online::before { background: var(--blue); }
 
