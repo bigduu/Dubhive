@@ -1,9 +1,12 @@
 import { expect, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from '../apps/server/index.js'
 import { connection } from './http.js'
+
+const native = { sessions: true, nativeSessions: true }
 
 async function fixture(git) {
   const home = mkdtempSync(join(tmpdir(), 'dubhive-threads-'))
@@ -26,32 +29,50 @@ async function fixture(git) {
   const route = 'tickets/' + ticket.id + '/'
   const send = async (operation, data, status) =>
     post(route + operation, { version: (await board()).tickets[0].version, ...data }, status)
-  const poll = async (sessions = true) => (await client('poll', { sessions })).job
-  async function begin(job, sessionId, sessionMode = 'new') {
+  const poll = async (sessions = true) => (await client('poll', sessions ? native : {})).job
+  async function begin(job, sessionId, sessionMode = 'new', resumable = true) {
     const claim = { id: job.id, generation: job.generation, claimId: crypto.randomUUID() }
-    const sessions = !!job.thread
+    const sessions = !!job.nativeSessions
     if (job.thread?.previousId) {
       expect(await poll(false)).toBeNull()
+      expect((await client('poll', { sessions: true })).job).toBeNull()
       await client('start', claim, 409)
+      await client('start', { ...claim, sessions: true }, 409)
+      await client('start', { ...claim, nativeSessions: true }, 409)
     }
-    await client('start', { ...claim, sessions })
+    await client('start', { ...claim, ...(sessions && native) })
     const running = (mode, sid = sessionId, status) =>
-      client('report', { ...claim, status: 'running', sessionMode: mode, sessionId: sid }, status)
+      client('report', { ...claim, status: 'running', sessionMode: mode, sessionId: sid, ...(sessions && { resumable }) }, status)
     if (sessions) {
       await client('start', claim, 409)
+      await client('start', { ...claim, sessions: true }, 409)
+      expect((await client('poll', { sessions: true })).job).toBeNull()
+      await client('report', { ...claim, status: 'running', sessionMode, sessionId }, 409)
       await running(undefined, sessionId, 409)
-      await running(job.thread.previousId ? 'new' : 'restored', sessionId, 409)
-      if (job.thread.previousId) await running('resumed', 'wrong-session', 409)
+      await running('restored', sessionId, 409)
+      await running(job.thread.previousId ? 'new' : 'loaded', sessionId, 409)
+      if (job.thread.previousId) {
+        await running('resumed', 'wrong-session', 409)
+        await running('loaded', 'wrong-session', 409)
+        if (!resumable) await running('loaded', sessionId, 409)
+      }
     }
     await running(sessions ? sessionMode : undefined)
     await running(sessions ? sessionMode : undefined)
-    if (sessions) await running(sessionMode === 'restored' ? 'resumed' : 'restored', sessionId, 409)
+    if (sessions) {
+      await running(sessionMode === 'loaded' ? 'resumed' : 'loaded', sessionId, 409)
+      await client('report', { ...claim, status: 'running', sessionMode, sessionId, resumable: !resumable }, 409)
+    }
     return (summary, git) => client('report', { ...claim, sessionId, status: 'completed', summary, git })
   }
   return {
     server, owner, project, bot, ref, ticket, route, send, post, poll, board, begin, client,
-    async restart() {
+    async restart(seed) {
       await app.stop()
+      if (seed) {
+        const db = new Database(join(home, 'space.sqlite'))
+        try { seed(db) } finally { db.close() }
+      }
       app = start()
     },
     async [Symbol.asyncDispose]() {
@@ -61,7 +82,7 @@ async function fixture(git) {
   }
 }
 
-test('only a dispatcher can continue a delivered session with the original brief and pinned knowledge', async () => {
+test('only a dispatcher can continue a native session, with new input and no prior brief or knowledge replay', async () => {
   await using f = await fixture()
   const { post, send, ref, board, ticket, begin, poll, owner, project } = f
   const doc = await post('knowledge', { title: '规范', content: '保留表头' })
@@ -69,12 +90,13 @@ test('only a dispatcher can continue a delivered session with the original brief
   const root = { id: first.id, previousId: null, ticketId: ticket.id, ...ref, runId: null, step: null }
   expect(first.thread).toEqual(root)
   const origin = await poll()
-  expect(origin).toMatchObject({ thread: root, retainSession: true })
+  expect(origin).toMatchObject({ thread: root, retainSession: true, nativeSessions: true })
+  expect(origin.prompt).toContain('保留表头')
   await (await begin(origin, 'native-first'))('完成初稿')
   await post('knowledge', { ...doc, content: '无关的新版本' })
   const { assignments, tickets } = await board()
-  expect(assignments[0]).toMatchObject({ sessionMode: 'new', canContinue: true })
-  for (const key of ['sessionId', 'claimId', 'prompt', 'sessions']) expect(assignments[0]).not.toHaveProperty(key)
+  expect(assignments[0]).toMatchObject({ sessionMode: 'new', resumable: true, canContinue: true })
+  for (const key of ['sessionId', 'claimId', 'prompt', 'sessions', 'nativeSessions']) expect(assignments[0]).not.toHaveProperty(key)
   const input = { operationId: crypto.randomUUID(), version: tickets[0].version, assignmentId: first.id, instruction: '添加示例' }
   const login = { name: '验收人', password: 'review-test-only' }
   const user = await owner.request('users', login)
@@ -94,10 +116,12 @@ test('only a dispatcher can continue a delivered session with the original brief
   const update = await poll()
   expect(update).toMatchObject({ thread: { ...root, previousId: first.id }, instruction: input.instruction })
   expect(JSON.stringify(update)).not.toContain('native-first')
-  expect(update.prompt).toContain(origin.prompt)
+  for (const text of [ticket.title, ticket.description, ticket.acceptance, doc.content, '完成初稿', '按步骤执行']) {
+    expect(update.prompt).not.toContain(text)
+  }
   expect(update.prompt).toContain(input.instruction)
   expect(update.prompt).not.toContain('无关的新版本')
-  await (await begin(update, 'native-second', 'restored'))('已添加示例')
+  await (await begin(update, 'native-first', 'loaded'))('已添加示例')
   await send('review', { decision: 'rework', note: '处理空表' })
   await send('continue', { assignmentId: first.id, instruction: '旧交付' }, 409)
   await send('continue', { assignmentId: next.id, instruction: '再补测试' })
@@ -105,12 +129,79 @@ test('only a dispatcher can continue a delivered session with the original brief
   expect(retry.thread).toEqual({ ...root, previousId: next.id })
   expect(retry.prompt).toContain('处理空表')
   expect(retry.prompt).not.toContain(input.instruction)
-  await (await begin(retry, 'native-second', 'resumed'))('测试通过')
+  await (await begin(retry, 'native-first', 'resumed'))('测试通过')
   await send('review', { decision: 'accept' })
   await send('continue', { assignmentId: retry.id, instruction: '重复请求' }, 409)
   const history = (await board()).assignments
-  expect(history[1]).toMatchObject({ status: 'rework', note: '处理空表', instruction: input.instruction, sessionMode: 'restored' })
+  expect(history[1]).toMatchObject({ status: 'rework', note: '处理空表', instruction: input.instruction, sessionMode: 'loaded' })
   expect(history.some(a => a.canContinue)).toBe(false)
+})
+
+test('live-only sessions allow the same process, never native load, new sessions, or an old client retry', async () => {
+  await using f = await fixture()
+  const { send, ref, poll, board, begin, client } = f
+  const first = await send('dispatch', ref)
+  await (await begin(await poll(), 'live', 'new', false))('第一轮')
+  expect((await board()).assignments[0]).toMatchObject({ resumable: false, canContinue: true })
+  const second = await send('continue', { assignmentId: first.id, instruction: '修订' })
+  await (await begin(await poll(), 'live', 'resumed', false))('第二轮')
+  const third = await send('continue', { assignmentId: second.id, instruction: '再改一处' })
+  const refusal = { id: third.id, generation: third.generation, claimId: crypto.randomUUID(), status: 'not_started',
+    notice: '原会话进程已退出，请重新派工。' }
+  await client('report', { ...refusal, sessions: true }, 409)
+  await client('report', { ...refusal, ...native })
+  expect((await board()).assignments.at(-1)).toMatchObject({ status: 'failed', notice: refusal.notice })
+  expect((await board()).tickets[0].status).toBe('backlog')
+})
+
+test('a session-aware legacy first turn stays readable but its return path stops for human review', async () => {
+  await using f = await fixture()
+  const { post, send, ref, poll, board, begin, client } = f
+  const flow = await post('workflows', { name: '校对流程', steps: [
+    { ...ref, name: '撰写' }, { ...ref, name: '复核', onFailure: 0 },
+  ] })
+  await send('dispatch', { workflowId: flow.id, workflowRevision: flow.revision })
+  const { job } = await client('poll', { sessions: true })
+  expect(job.nativeSessions).toBeUndefined()
+  const claim = { id: job.id, generation: job.generation, claimId: crypto.randomUUID() }
+  await client('start', { ...claim, sessions: true })
+  const running = { ...claim, sessionId: 'legacy-v1', sessionMode: 'new', status: 'running' }
+  await client('report', { ...running, resumable: true }, 409)
+  await client('report', running)
+  await client('report', { ...running, status: 'completed', summary: '历史记录' })
+  await (await begin(await poll(), 'reviewer'))('DUBHIVE_REWORK\n请修订')
+  expect(await poll()).toBeNull()
+  expect(await poll(false)).toBeNull()
+  const { assignments } = await board()
+  expect(assignments[0]).toMatchObject({ summary: '历史记录', sessionMode: 'new' })
+  expect(assignments[0].resumable).toBeUndefined()
+  expect(assignments.some(a => a.canContinue)).toBe(false)
+  expect(assignments[1]).toMatchObject({ status: 'review', handoffStopped: true })
+  expect(assignments[1].notice).toContain('旧版')
+  await send('continue', { assignmentId: job.id, instruction: '请修订' }, 409)
+})
+
+test('upgrading preserves historical replays but retires any queued replay before a client can see it', async () => {
+  await using f = await fixture()
+  const { send, ref, poll, board, begin, client } = f
+  const first = await send('dispatch', ref)
+  await (await begin(await poll(), 'old'))('原交付')
+  const second = await send('continue', { assignmentId: first.id, instruction: '修正' })
+  await (await begin(await poll(), 'old', 'resumed'))('旧版修正')
+  await send('continue', { assignmentId: second.id, instruction: '补充' })
+  await f.restart(db => {
+    db.exec(`UPDATE entities SET body=json_remove(body,'$.nativeSessions','$.resumable') WHERE kind='assignment';
+      UPDATE entities SET body=json_set(body,'$.sessionMode','restored','$.sessionId','replayed')
+      WHERE kind='assignment' AND json_extract(body,'$.sessionMode')='resumed'`)
+  })
+  expect(await poll()).toBeNull()
+  expect((await client('poll', { sessions: true })).job).toBeNull()
+  const { assignments, tickets } = await board()
+  expect(assignments[1]).toMatchObject({ sessionMode: 'restored', summary: '旧版修正' })
+  expect(assignments[1]).not.toHaveProperty('sessionId')
+  expect(assignments[2]).toMatchObject({ status: 'failed' })
+  expect(tickets[0].status).toBe('backlog')
+  expect(assignments.some(a => a.canContinue)).toBe(false)
 })
 
 test('review and QA return to the last write of the exact run, preserving Git evidence and rework budget', async () => {
@@ -129,7 +220,13 @@ test('review and QA return to the last write of the exact run, preserving Git ev
     expect(job.thread).toEqual({ ...first.thread, previousId })
     expect(job.retainSession).toBe(true)
     expect(job.git).toMatchObject({ input: head, sourceId: previousId, mode: 'write', runId: run })
-    if (reason) expect(job.prompt).toContain(reason)
+    if (reason) {
+      expect(job.prompt).toContain(reason)
+      expect(job.prompt).toContain(head)
+      expect(job.prompt).not.toContain('开发交付')
+      expect(job.prompt).not.toContain('按日期导出')
+      if (char !== 'c') expect(job.prompt).not.toContain('修订格式')
+    }
     const complete = await begin(job, 'dev', previousId ? 'resumed' : 'new')
     previousId = job.id
     head = char.repeat(40)
@@ -219,12 +316,12 @@ test('text workflows resume only the configured step of this run and recheck the
     expect(job.thread.id).not.toBe(previous.thread.id)
     expect(job.prompt).toContain('增加示例')
     const claim = { id: job.id, generation: job.generation, claimId: crypto.randomUUID() }
-    await client('start', { ...claim, sessions: true })
+    await client('start', { ...claim, ...native })
     await post('bots', { ...bot, instructions: '新指引' })
     const stale = await poll()
     expect(stale).toMatchObject({ started: true, revoked: true, prompt: '' })
     expect(stale.thread).toBeUndefined()
-    await client('report', { ...claim, status: 'running', sessionId: 'author', sessionMode: 'resumed' }, 409)
+    await client('report', { ...claim, status: 'running', sessionId: 'author', sessionMode: 'resumed', resumable: true }, 409)
     await client('report', { ...claim, status: 'not_started', notice: '绑定变化' })
     expect(await poll()).toBeNull()
   }

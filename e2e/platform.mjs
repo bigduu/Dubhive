@@ -210,6 +210,7 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   assert.equal(delivery.thread.id, delivery.id);
   assert.equal(delivery.thread.previousId, null);
   assert.equal(delivery.sessionMode, 'new');
+  assert.equal(typeof delivery.resumable, 'boolean');
   assert.equal(delivery.summary, summary);
   assert.equal(delivery.decision, 'accept');
   assert.equal(delivery.reviewer, 'Owner');

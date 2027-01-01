@@ -5,7 +5,7 @@ import { laneControls } from "./columns.js"
 import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
 import { bindings } from "./harnesses.js"
-import { ticketThreads } from "./threads.js"
+import { sessionLabel, ticketThreads } from "./threads.js"
 
 export const phases = {
   handed_off: "已交接", returned: "自动打回", continued: "已继续", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
@@ -166,7 +166,7 @@ function evidence(item) {
     item.runAt && hint("预约时间　" + stamp(item.runAt)))
   return h("article", "evidence",
     h("div", "row", h("h3", "grow", item.workflow ? stepLabel(item.workflow) + " · 交付记录" : "第 " + item.generation + " 轮"), status(item.status)),
-    h("p", "byline", source(item), executionLocation(item)), resources(item),
+    h("p", "byline", [source(item), sessionLabel(item)].filter(Boolean).join(" · "), executionLocation(item)), resources(item),
     item.instruction && h("div", "decision", h("strong", "", "追加消息"), h("p", "prose", item.instruction)),
     item.notice && warning(item.notice), gitRecord(item), execution(item),
     item.summary && h("div", "delivery prose", delivery(item.summary)),

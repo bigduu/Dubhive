@@ -8,8 +8,9 @@ import { progressSnapshot } from './progress.js'
 
 const pending = ['scheduled', 'queued']
 const active = ['running', 'unknown']
+const requiresNative = a => a.nativeSessions || a.thread?.previousId
 const hasRoute = flow => flow.index + 1 < flow.steps.length || flow.steps[flow.index].onFailure != null
-const publicAssignment = ({ prompt, claimId, actor, sessions, sessionId, ...visible }) =>
+const publicAssignment = ({ prompt, claimId, actor, sessions, nativeSessions, sessionId, ...visible }) =>
   !sessions && sessionId ? { ...visible, sessionId } : visible
 
 export function createWork(db, store, access, workflows) {
@@ -196,18 +197,19 @@ export function createWork(db, store, access, workflows) {
     return a.thread?.previousId ? !!dispatch.blocked(p, a, device) : harnessChanged(device, a)
   }
 
-  function poll(p, device, advertised, sessions) {
+  function poll(p, device, advertised, sessions, native) {
     const items = reconcile(p, device.id)
     // Keep an active claim exclusive, including across a client downgrade.
     // Legacy clients can take the oldest queued default job only.
     const eligible = a => (advertised || !a.harnessId || a.harnessId === device.defaultHarnessId) &&
-      (sessions || (!a.thread?.previousId && !a.sessions))
+      (sessions || !a.sessions) && (native || !requiresNative(a))
     const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued' && eligible(x))
     if (!a || !eligible(a)) return { job: null }
     const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || launchBlocked(p, a, device)
     return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
       ...(!revoked && sessions && (!a.claimId || a.sessions) && {
         thread: a.thread ?? threadFor(a), retainSession: retainSession(a.workflow),
+        ...(native && (!a.claimId || a.nativeSessions) && { nativeSessions: true }),
         ...(a.instruction && { instruction: a.instruction }),
       }),
       ...(!revoked && a.harnessId && { harnessId: a.harnessId }),
@@ -215,7 +217,9 @@ export function createWork(db, store, access, workflows) {
   }
 
   function client(operation, { project: p, device }, b) {
-    if (operation === 'poll') return poll(p, device, !!b.harnesses, b.sessions === true)
+    const sessions = b.sessions === true
+    const native = sessions && b.nativeSessions === true
+    if (operation === 'poll') return poll(p, device, !!b.harnesses, sessions, native)
     check(['start', 'progress', 'report'].includes(operation), '操作不存在。', 404)
     const a = store.get(p, 'assignment', b.id)
     check(a.deviceId === device.id, '没有此派工。', 404)
@@ -237,20 +241,21 @@ export function createWork(db, store, access, workflows) {
     }
 
     if (operation === 'start') {
-      const sessions = b.sessions === true
-      check(sessions || !a.thread?.previousId, '请使用支持会话续接的客户端。', 409)
+      check(native || !requiresNative(a), '请使用支持原生续接的客户端。', 409)
       check(!launchBlocked(p, a, device), '执行端已变化，请重新确认。', 409)
       if (a.status === 'running' && a.claimId === claimId) {
         current(!!a.sessions, sessions)
+        current(!!a.nativeSessions, native)
         return { ok: true }
       }
       check(a.status === 'queued' && Date.parse(a.expiresAt) > Date.now() && !a.claimId &&
-        (poll(p, device, true, sessions).job?.id === a.id ||
-          (a.harnessId === device.defaultHarnessId && !b.harnessId && poll(p, device, false, sessions).job?.id === a.id)),
+        (poll(p, device, true, sessions, native).job?.id === a.id ||
+          (a.harnessId === device.defaultHarnessId && !b.harnessId && poll(p, device, false, sessions, native).job?.id === a.id)),
       '该工作未轮到或已取消。', 409)
       if (b.harnessId !== undefined) current(b.harnessId, a.harnessId)
       if (sessions) {
         a.sessions = true
+        if (native) a.nativeSessions = true
         a.thread ??= threadFor(a)
       }
       Object.assign(a, { claimId, startedAt: now() })
@@ -260,6 +265,9 @@ export function createWork(db, store, access, workflows) {
 
     if (b.status === 'not_started') {
       if (a.status === 'failed' && a.claimId === claimId) return { ok: true }
+      // A revoked poll redacts the protocol along with the thread. The
+      // original, already verified claim can still confirm it never launched.
+      check(a.claimId || native || !requiresNative(a), '原生会话需要新版客户端确认。', 409)
       check((['queued', 'running'].includes(a.status) || a.authorityLost) && !a.sessionId,
         '已绑定原执行，无法释放。', 409)
       a.claimId = claimId
@@ -289,6 +297,7 @@ export function createWork(db, store, access, workflows) {
     check(b.status === 'completed', '状态不正确。')
     current(a.sessionId, sessionId)
     if (b.sessionMode !== undefined) current(a.sessionMode, b.sessionMode)
+    if (b.resumable !== undefined) current(a.resumable, b.resumable)
     const summary = field(b.summary, '交付正文', 262144)
     const git = evidence(device, a, b.git)
     if (a.summary) {

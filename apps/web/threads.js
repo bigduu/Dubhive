@@ -2,7 +2,13 @@ import { button, h, hint, icon, stamp, warning } from "./ui.js"
 import { execution } from "./live.js"
 import { gitRecord } from "./runs.js"
 
-const modes = { new: "新会话", resumed: "原会话续接", restored: "从本地历史恢复" }
+const modes = { new: "新会话", resumed: "原会话续接", loaded: "原生会话恢复", restored: "从本地历史恢复（旧版）" }
+function storage(item) {
+  if (item?.resumable === true) return "原生持久化"
+  if (item?.resumable === false) return "仅进程内可用"
+  if (item?.sessionMode || item?.sessionId) return "旧记录，不支持原生恢复"
+}
+export const sessionLabel = item => [modes[item.sessionMode], storage(item)].filter(Boolean).join(" · ")
 const threadId = item => item.thread?.id ?? item.id
 const stage = item => item.workflow?.steps[item.workflow.index]
 function label(item) {
@@ -61,8 +67,9 @@ function readOnly(ctx, ticket, item) {
   if (!ctx.can("dispatch")) return "需要项目派工权限才能发送消息。"
   if (ticket.status === "accepted") return "工单已验收。"
   if (["queued", "scheduled", "running", "unknown"].includes(ticket.status)) return "请等当前任务结束后再继续。"
+  if (item.status === "failed") return "请检查本机执行端状态，再从详情重新派工。"
   if (check(item)) return "自动检查不接收消息。"
-  if (!item.sessionMode) return "本轮未提供可续接的会话。"
+  if (item.resumable == null) return ticket.status === "review" ? "如需继续，请先退回再重新派工。" : "请从详情重新派工。"
   return "此会话暂不可继续，请核对最新交付和智能体绑定。"
 }
 
@@ -103,7 +110,8 @@ function composer(ctx, ticket, form, target, refresh) {
     }
   }
   return h("div", "thread-compose", error, input,
-    h("div", "row", hint("发送即再次派工" + (rest ? "，后续步骤将重跑" : "") + "，可能产生费用。"), send))
+    h("div", "row", hint((target.resumable === false ? "仅原进程仍在运行时可续接。" : "") +
+      "发送即再次派工" + (rest ? "，后续步骤将重跑" : "") + "，可能产生费用。"), send))
 }
 
 // Keep state on this ticket's form, not in browser storage. A board redraw
@@ -165,6 +173,7 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
     address(state.selected)
     const items = groups.get(state.selected)
     const { item } = items.at(-1)
+    const session = items.findLast(row => row.item.sessionMode || row.item.sessionId)?.item
     const active = item === target
     const options = Array.from(groups, ([id, rows], i) => new Option(
       (groups.size > 1 ? (i + 1) + ". " : "") + [label(rows[0].item), rows.length + " 轮",
@@ -178,7 +187,8 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
     if (active && item !== latest) log.append(...feedback(latest, render).filter(Boolean))
     panel.replaceChildren(
       h("div", "thread-head", h("div", "row", picker, viewCurrent),
-        h("div", "thread-meta", icon("lock"), [item.thread ? "工单内隔离" : "历史记录", item.harness, item.machine || item.deviceName].filter(Boolean).join(" · "))),
+        h("div", "thread-meta", icon("lock"), [item.thread ? "工单内隔离" : "历史记录",
+          item.harness, item.machine || item.deviceName, storage(session)].filter(Boolean).join(" · "))),
       log,
       active || original ? composer(ctx, ticket, form, active && item, draw) :
         h("div", "thread-readonly", icon("lock"), "只读 · " + (viewCurrent ? "请选择最新会话。" : readOnly(ctx, ticket, item))))

@@ -53,12 +53,14 @@ test("follow isolated ticket sessions, inspect returns and safely continue the a
   await post(path + "dispatch", { operationId: crypto.randomUUID(), version: ticket.version,
     workflowId: flow.id, workflowRevision: flow.revision })
   const send = (action, body) => post("client/" + action, body, token)
+  const native = { sessions: true, nativeSessions: true }
   async function execute(sessionMode, summary, live) {
-    const { job } = await send("poll", { sessions: true })
+    const { job } = await send("poll", native)
+    assert.equal(job.nativeSessions, true)
     const claim = { id: job.id, generation: job.generation, claimId: crypto.randomUUID() }
-    await send("start", { ...claim, sessions: true })
-    const binding = { ...claim, sessionId: sessionMode === "restored" ? crypto.randomUUID() : "peer-" + job.thread.id }
-    await send("report", { ...binding, status: "running", sessionMode })
+    await send("start", { ...claim, ...native })
+    const binding = { ...claim, sessionId: "peer-" + job.thread.id }
+    await send("report", { ...binding, status: "running", sessionMode, resumable: job.thread.step === 0 })
     if (live) await live(binding)
     await send("report", { ...binding, status: "completed", summary })
     return job
@@ -82,10 +84,12 @@ test("follow isolated ticket sessions, inspect returns and safely continue the a
   assert.equal(await select.inputValue(), author.id)
   assert.equal(await select.locator("option").count(), 3)
   assert.match(await panel.innerText(), /原会话续接/)
+  assert.match(await panel.innerText(), /原生持久化/)
   await panel.getByText("请补充 Windows 回归用例。", { exact: true }).waitFor()
   const note = "请在说明中附上测试环境和版本。"
   await input.fill(note)
   await select.selectOption(review.id)
+  assert.match(await panel.innerText(), /仅进程内可用/)
   const threadUrl = page.url()
   assert.equal(new URL(threadUrl).searchParams.get("thread"), review.id)
   assert.equal(await input.count(), 0)
@@ -103,6 +107,19 @@ test("follow isolated ticket sessions, inspect returns and safely continue the a
   assert.equal(await viewer.locator("#thread-select").inputValue(), review.id)
   await viewer.locator(".thread-readonly").waitFor()
   assert.equal(await viewer.locator("#continue-thread, #open-continue:visible").count(), 0)
+  // Render a pre-upgrade replay in a read-only board snapshot. Its mode
+  // must remain visibly distinct from native load on the live board.
+  const legacy = await (await viewer.request.get(url + "/api/board?project=" + project.id)).json()
+  for (const item of legacy.assignments) {
+    delete item.resumable
+    if (item.id === repair.id) item.sessionMode = "restored"
+  }
+  await viewer.route("**/api/board?*", route => route.fulfill({ json: legacy }))
+  await viewer.goto(link + "&thread=" + author.id)
+  const old = viewer.locator("#thread-panel")
+  await old.getByText(/从本地历史恢复（旧版）/).waitFor()
+  assert.match(await old.innerText(), /旧记录，不支持原生恢复/)
+  assert.doesNotMatch(await old.innerText(), /原生会话恢复|原生持久化/)
   await viewer.close()
   await page.setViewportSize({ width: 360, height: 780 })
   assert.ok(await page.locator("#page").evaluate(el => el.scrollWidth <= el.clientWidth))
@@ -120,12 +137,13 @@ test("follow isolated ticket sessions, inspect returns and safely continue the a
   await submit.click()
   assert.deepEqual((await request).postDataJSON(), attempt)
   await panel.getByText(note).waitFor()
-  const continued = await execute("restored", "已记录测试环境。")
+  const continued = await execute("loaded", "已记录测试环境。")
   assert.equal(continued.thread.previousId, repair.id)
   await execute("new", "复核通过。")
   await input.waitFor()
   assert.equal(await input.inputValue(), "")
-  assert.match(await panel.innerText(), /从本地历史恢复/)
+  assert.match(await panel.innerText(), /原生会话恢复/)
+  assert.doesNotMatch(await panel.innerText(), /历史恢复/)
   assert.equal(await select.inputValue(), author.id)
   // A second window decides before this draft is sent. Never retarget it.
   await input.fill("原版本的草稿")
@@ -137,5 +155,15 @@ test("follow isolated ticket sessions, inspect returns and safely continue the a
   assert.equal(await submit.count(), 0)
   await panel.getByText("清除原草稿").click()
   assert.equal(await input.inputValue(), "")
+  await input.fill("请写出详细操作顺序。")
+  await submit.click()
+  await panel.getByText("请写出详细操作顺序。", { exact: true }).waitFor()
+  const { job } = await send("poll", native)
+  const notice = "执行端找不到原生会话，本轮没有启动。"
+  await send("report", { id: job.id, generation: job.generation, claimId: crypto.randomUUID(), ...native,
+    status: "not_started", notice })
+  await panel.getByText(notice).waitFor()
+  await panel.getByText(/请检查本机执行端状态/).waitFor()
+  assert.equal(await submit.count(), 0)
   assert.deepEqual(errors, [])
 })
