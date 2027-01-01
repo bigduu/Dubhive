@@ -17,15 +17,23 @@ bun run start
 
 The build produces `dist/dubhive` for the current platform and enables the browser download. Skip the build if you only need project management. The compiled CLI runs without a separate Bun installation.
 
-Open [http://127.0.0.1:4317](http://127.0.0.1:4317). On first launch, create the space administrator with a password of 8 to 128 characters. One server data directory holds one space. Keep the server running.
+Open [http://127.0.0.1:4317](http://127.0.0.1:4317). On first launch, create the workspace owner with a password of 8 to 128 characters. One server data directory holds one space. Keep the server running.
 
 No project is required to create a ticket, start a private conversation or write a document. Choose **新建项目** to create a private project. Add an overview, priority, and dates. You start as the project lead and can change the lead later in **概览**.
 
-Expand a project in the sidebar to see its tickets. **全部工单** lists workspace tickets and tickets from projects you can access. Search by project, ticket title, number, or agent. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
+Expand a project in the sidebar to see its tickets. **全部工单** lists workspace tickets and tickets from projects you can access. Use **无项目** to view and create unfiled tickets. Search by project, ticket number, title, description, criteria, comment, assignee, agent or document title. Results follow current permissions. A comment match opens that activity directly. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
 
 Each workspace has one ticket sequence. A ticket's number and `?view=ticket&ticket=<uuid>` link stay the same when its project changes. The link checks current access before showing the ticket. In **Triage**, creating a ticket uses the selected project, or **无项目** when browsing all projects.
 
 Use the project field in ticket details to move a backlog ticket. A project manager can move it out of a project. For **无项目**, its creator, assignee or a workspace admin can move it. The destination requires dispatch permission. Comments, attachments, dependencies, pending waits, active routing and execution history block moves. Moving retains the description, criteria, labels, priority and dates, clears the assignment and project-specific fields, and cancels pending routing. Start Triage again explicitly in the new context.
+
+## Workspace and project boundaries
+
+- **工作空间成员** shares a saved filter. Each member sees only their accessible rows, including unfiled tickets. Choose **共同项目成员** for a fixed set of projects where every recipient must have access to all of them. Names, search words and filter values are shared, so review them before publishing.
+- In **全部工单 → 显示设置 → 工单目录**, administrators define reusable fields, labels and manual states. Each project can opt into them and choose a default manual state. Running and review states still require a real transition.
+- In **新建工单**, choose the initial state and paste screenshots or attach up to four files totaling 1 MiB. A destination change requires renewed attachment confirmation. Attachments and ticket creation commit together. For requests that may need to move, confirm the destination before adding files.
+- Workspace Triage may suggest a project you can dispatch into. Review the project, labels and priority before moving. Opt in to fresh analysis under the destination rules to allow dispatch. Cross-project blockers require dispatch access on both sides. Readers without access to a prerequisite see only a blocking indicator. Parent and child tickets stay in the same context.
+- **智能体小队** stores a reusable workspace roster. A project run resolves each member against the project's own grants. Unfiled squads support text agents. **自动化** lists authorized rules and execution history across contexts. Workspace administrators may create unfiled schedules and webhooks. **已预约** lists one-time assignments. Repository and ticket-wait rules still use project settings.
 
 ## Workspace resources
 
@@ -35,10 +43,12 @@ A grant does not give anyone project access. Calling an agent in a project requi
 
 The MVP initializes the current SQLite schema directly. There is no automatic import or conversion of earlier development schemas.
 
+A resource owner can grant a member permission to use a runtime, Skill or MCP capability in their own private agent. Local capabilities require a corresponding runtime grant. The member cannot edit the resource or share it onward. Revoking permission invalidates the binding.
+
 ## Workspace shortcuts
 
-- **个人对话** opens your private history. Start with your own workspace agent on a Client that supports isolated working directories. Selecting an authorized project starts a separate conversation with its own native session and directory. Other members cannot read the chat. Turning a reply into a ticket shares only the fields you confirm.
-- **知识库** lets you share documents with all active workspace members, keep them private or restrict them to a project. Workspace documents can be edited by their creator or a workspace administrator. Project documents follow project permissions.
+- **个人对话** opens your private history. Use your own agent or one whose owner explicitly permits personal chat and whose invocation policy includes you. Chat consent and ticket dispatch are independent. Revocation prevents resuming the old thread. Selecting an authorized project starts a separate conversation with its own native session and directory. Other members cannot read the chat. Turning a reply into a ticket shares only the fields you confirm.
+- **知识库** lets you share documents with all active workspace members, keep them private or restrict them to a project. Workspace documents can be edited by their creator or a workspace administrator. Project documents follow project permissions. Confirm publication of a private draft to create a separate workspace copy of the current revision. History, comments and subsequent edits stay private. Document directories return metadata. Opening an entry loads its contents after checking access.
 
 - **新建工单** defaults to **无项目** from the workspace and to the current project from a project page. All active workspace members except guests can see, edit, assign, submit and review workspace tickets. You can dispatch to your own agent or an agent shared with you, or select a workspace workflow. Only the initiating dispatcher can resume a workspace ticket session. Private chats never become ticket history. Switching the destination keeps text, dates, labels and priority and clears the assignee, dispatch confirmation and project-specific fields.
 
@@ -199,6 +209,8 @@ bun run start
 ```
 
 In **成员与团队 → 邀请成员**, choose an optional team or a project you manage and a role. Share the one-time invitation link or code privately. It expires after 24 hours and can be revoked before use. Team and direct permissions combine.
+
+In **成员与团队**, open a member's management menu to add their existing account to a team or a project. Only the current workspace owner can change administrator roles or transfer ownership. Transfer preserves one owner, keeps the former owner as an administrator, and requires the recipient to sign in again. Project grants and private chats stay with their original accounts.
 
 Choose **访客 · 项目只读** when inviting or creating a project-only guest. A guest needs a direct project grant, cannot join teams and can view and follow tickets only in explicitly granted projects. Workspace tickets, shared resources, runtime configuration, native sessions and live tool output stay private. Guests cannot dispatch or review.
 

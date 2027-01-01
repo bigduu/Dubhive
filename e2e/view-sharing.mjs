@@ -86,7 +86,8 @@ test("shared board links, independent copies and fallback after loss of access",
   await owner.locator(".ticket-list").waitFor()
   await owner.goto(url + "/?view=issues")
   await menu(owner, "保存为新视图")
-  await save(owner, "空间私有")
+  assert.equal(await owner.locator("#modal [name=visibility]").inputValue(),"private")
+  await save(owner, "空间私有", "private")
   await active(owner, "空间私有").waitFor()
 
   await reader.goto(board(other))

@@ -12,6 +12,16 @@ function encode(db, value) {
   return text
 }
 
+// References to a specific entity cannot be shared with a wider audience.
+// Filters like "unassigned" or "no project" resolve locally on every board.
+const entityKeys = new Set(['project','assignee','creator','bot','workflow','goal','parent','leadId'])
+function portable(node,depth=0) {
+  if (!node) return true
+  if (depth>4) return false
+  if (Array.isArray(node.nodes)) return node.nodes.every(child=>portable(child,depth+1))
+  return !entityKeys.has(node.key) || (Array.isArray(node.values) && node.values.every(v=>v==='without'))
+}
+
 export function createViews(db, access) {
   db.exec(`CREATE TABLE IF NOT EXISTS saved_views (
     id TEXT PRIMARY KEY, scope TEXT NOT NULL, projectId TEXT REFERENCES access_projects,
@@ -116,8 +126,7 @@ export function createViews(db, access) {
       const definition = previous && input.definition === undefined ? previous.definition : encode(db, input.definition)
       if (visibility==='workspace') {
         check(!projectId,'项目看板只能向本项目共享。')
-        // Hidden lanes and entity filters can carry IDs that belong to the author's private projects.
-        check(!/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(definition),
+        check(portable(JSON.parse(definition).tree),
           '请移除指定项目、人员或资源的筛选和隐藏项，或改为共同项目成员共享。')
       }
       if (previous) {
