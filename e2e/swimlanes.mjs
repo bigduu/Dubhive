@@ -103,7 +103,11 @@ test("group project tickets into aligned swimlanes, filter and move with confirm
   assert.equal((await board()).tickets.find(item => item.id === free.id).columnId, "planning")
   await page.setViewportSize({ width: 390, height: 844 })
   await member.locator(card(task)).waitFor()
-  assert.ok(await page.locator(".swimlanes").evaluate(el => el.scrollWidth > el.clientWidth))
+  // Breakpoint changes redraw the board. Check the mounted grid after layout.
+  await page.waitForFunction(() => {
+    const grid = document.querySelector(".swimlanes")
+    return innerWidth === 390 && grid?.clientWidth > 0 && grid.scrollWidth > grid.clientWidth
+  })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await member.locator(card(task)).click()
   await page.locator("#ticket-detail").waitFor()

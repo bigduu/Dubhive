@@ -1,3 +1,4 @@
+import { ticketTags } from "./ticket-fields.js"
 import { ticketChoice, ticketContent, ticketDate } from "./ticket-content.js"
 import { workspaceTicket } from "./ticket-entry.js"
 import { button, executionLocation, h, hint, icon, stamp, submit, tool } from "./ui.js"
@@ -121,6 +122,21 @@ function projectPicker(ctx, ticket, source, fallback) {
   return choice
 }
 
+function editLabels(ctx, ticket) {
+  const tags = ticketTags(ctx.board, ticket)
+  const command = receipt()
+  ctx.dialog({
+    title:"编辑标签", eyebrow:code(ticket), fields:[tags.field], actions:[submit("保存标签","check")],
+    watch: board => [board.projectId, board.tickets.find(t => t.id === ticket.id)?.version, board.ticketLabels],
+    onSubmit() {
+      const labels = tags.values()
+      if (JSON.stringify(labels) === JSON.stringify(ticket.labels ?? [])) return ctx.closeModal()
+      return { ...command("tickets/" + encodeURIComponent(ticket.id) + "/edit", { version:ticket.version, labels }),
+        success:"已更新标签" }
+    },
+  })
+}
+
 export function ticketProperties(ctx, ticket) {
   const { board: b } = ctx
   const shared = unscoped(b.projectId)
@@ -176,15 +192,14 @@ export function ticketProperties(ctx, ticket) {
     item(label, ticket.canEdit ? ticketDate(ctx,ticket,key,label,display) : display))
   date("startDate","开始日期",ticket.startDate)
   date("dueDate","截止日期",due(ticket))
-  optional(ticket.labels?.length, edit("标签","labels",h("span",{ className:"truncate", title:ticket.labels?.join("，") },
-    ticket.labels?.join("，") || "添加标签")))
-  if (!shared) {
-    optional(goal, ticket.canEdit ? edit("目标","goalId",h("span","truncate",goal?.title || "关联目标"))
-      : goal && item("目标",link(goal.title,"target","goals")))
-    for (const f of b.ticketFields || []) {
-      const value = ticket.attributes?.[f.id]
-      optional(value,edit(f.name,f.id,h("span",{className:"truncate", title:value},value || "设置")))
-    }
+  const labels = h("span",{className:"truncate", title:ticket.labels?.join("，")},ticket.labels?.join("，") || "添加标签")
+  optional(ticket.labels?.length, item("标签", ticket.canEdit
+    ? button(labels, "tag", () => editLabels(ctx,ticket), "resource", "change-labels") : labels))
+  if (!shared) optional(goal, ticket.canEdit ? edit("目标","goalId",h("span","truncate",goal?.title || "关联目标"))
+    : goal && item("目标",link(goal.title,"target","goals")))
+  for (const f of b.ticketFields || []) {
+    const value = ticket.attributes?.[f.id]
+    optional(value,edit(f.name,f.id,h("span",{className:"truncate", title:value},value || "设置")))
   }
   const detail = document.querySelector("#ticket-detail")
   return h("aside", "properties issue-side",

@@ -1,5 +1,42 @@
-import { button, field, h, hint, select, submit } from "./ui.js"
+import { button, field, h, hint, icon, select, submit } from "./ui.js"
 import { dismiss } from "./popup.js"
+
+// The catalog and suggested labels must come from the same authorized board.
+export function ticketTags(board, ticket, changed = () => {}) {
+  const selected = new Set(ticket.labels ?? [])
+  const known = [...new Set([...(board.ticketLabels ?? []), ...board.tickets.flatMap(t => t.labels ?? [])])].sort()
+  const chips = h("div", "triage-tags")
+  const suggestions = h("div", "triage-suggestions")
+  const input = h("input", { placeholder: "添加标签，按回车确认", "aria-label": "添加标签" })
+  const values = () => [...new Set([...selected, ...input.value.split(/[,，]/).map(s => s.trim()).filter(Boolean)])]
+  function suggest() {
+    suggestions.replaceChildren(...known.filter(s => !selected.has(s) &&
+      s.toLowerCase().includes(input.value.trim().toLowerCase())).slice(0, 6).map(s =>
+      button(s, "plus", () => { selected.add(s); draw() }, "quiet")))
+  }
+  function draw(initial = false) {
+    input.value = ""
+    chips.replaceChildren(...[...selected].map(s => {
+      const remove = button([s, icon("cross")], null, () => { selected.delete(s); draw() }, "triage-chip")
+      remove.setAttribute("aria-label", "移除标签 " + s)
+      return remove
+    }))
+    suggest()
+    if (!initial) { input.focus(); changed() }
+  }
+  input.oninput = () => { suggest(); changed() }
+  input.onkeydown = event => {
+    if (event.isComposing) return
+    if (["Enter", ",", "，"].includes(event.key)) {
+      event.preventDefault()
+      for (const label of values()) selected.add(label)
+      draw()
+    }
+  }
+  draw(true)
+  return { values, field:h("div","field", h("span","","标签"),
+    h("div","triage-tag-editor",chips,input),suggestions) }
+}
 
 export function fieldSettings(ctx, current, workspace=false) {
   dismiss()

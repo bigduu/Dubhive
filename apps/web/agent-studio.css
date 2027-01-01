@@ -5,6 +5,7 @@
   border-radius: 0; background: var(--surface); color: var(--ink); box-shadow: none;
   font-size: 13px; --studio-padding: clamp(16px, 3vw, 36px);
 }
+#modal.agent-studio[open] + #toast { visibility: hidden; }
 #modal.agent-studio::backdrop { background: color-mix(in srgb, var(--canvas) 23%, transparent); }
 @supports (left: anchor(left)) {
   @media (min-width: 761px) {

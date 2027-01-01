@@ -257,7 +257,7 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   await page.locator('#return-ticket').click();
   await page.locator('.work-index').waitFor();
   await page.locator('#hamburger').click();
-  await page.locator('.tree-row [data-project]').click();
+  await page.locator('#projects').getByRole('button', { name:'Release', exact:true }).click();
   await tab('board');
   const lanes = page.locator("#page .lanes");
   assert.equal(await lanes.locator('.lane').count(), 7);
