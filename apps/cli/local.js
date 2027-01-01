@@ -30,7 +30,7 @@ function file(path, directory = false) {
   }
 }
 
-function verify(ref, directory) {
+export function verify(ref, directory) {
   const current = file(ref.path, directory);
   check(current.real === ref.real && current.identity === ref.identity,
     '工作区或本机执行程序已变更，请在设备上重新核对绑定。');
@@ -66,7 +66,7 @@ export function configFile(path) {
     if (stat && stat.isFile() && stat.size <= 1048576) {
       const config = JSON.parse(readFileSync(path, 'utf8'));
       if (config && typeof config === 'object' && !Array.isArray(config) &&
-          Object.keys(config).every(k => ['harness', 'skills', 'mcp', 'git', 'machine'].includes(k))) return config;
+          Object.keys(config).every(k => ['harness', 'skills', 'mcp', 'git', 'machine', 'repositories'].includes(k))) return config;
     }
   } catch {}
   check(false, '请用 --config 指定有效的本机 JSON 配置文件绝对路径，最大 1 MiB。');
@@ -80,8 +80,26 @@ export function skillEntries(list) {
   });
 }
 
+export const workspaceRef = path => file(path, true);
+
+export async function gitConfiguration(config, workspace) {
+  const { check: test, files, ...repo } = config ?? {};
+  const git = await configureGit(repo, workspace.real);
+  if (test !== undefined) {
+    check(label(test?.name), '请提供本机测试命令的显示名称。');
+    git.check = { name: test.name, ...program(test) };
+  }
+  if (files !== undefined) {
+    git.files = unique(files, name => name, '指定的源码文件不能重复。');
+    check(files.length && files.length <= 16 && files.every(name => label(name, 240) &&
+      name.split('/').every(part => !['', '.', '..', '.git'].includes(part.toLowerCase()) && !/[\\:]/.test(part))),
+      '请指定最多 16 个仓库内的相对文件路径。');
+  }
+  return git;
+}
+
 export async function configure(options) {
-  const config = configFile(options.config);
+  const config = options.settings ?? configFile(options.config);
   const workspace = file(options.workspace, true);
   const name = options.name ?? hostname();
   const { machine } = config;
@@ -95,21 +113,7 @@ export async function configure(options) {
     check(tools.length && tools.every(tool => label(tool, 160)), '请声明每个本地 MCP 连接预先限定的工具集。');
     return { id, name, tools, ...program(entry) };
   });
-  let git;
-  if (config.git !== undefined) {
-    const { check: test, files, ...repo } = config.git ?? {};
-    git = await configureGit(repo, workspace.real);
-    if (test !== undefined) {
-      check(label(test?.name), '请提供本机测试命令的显示名称。');
-      git.check = { name: test.name, ...program(test) };
-    }
-    if (files !== undefined) {
-      git.files = unique(files, name => name, '指定的源码文件不能重复。');
-      check(files.length && files.length <= 16 && files.every(name => label(name, 240) &&
-        name.split('/').every(part => !['', '.', '..', '.git'].includes(part.toLowerCase()) && !/[\\:]/.test(part))),
-        '请指定最多 16 个仓库内的相对文件路径。');
-    }
-  }
+  const git = config.git === undefined ? undefined : await gitConfiguration(config.git, workspace);
   const profile = { name, ...(machine && { machine }), workspace, skills, mcp, ...(git && { git }) };
   // An explicit launcher is a narrow authorization. Do not add other
   // programs to these profiles when the daemon restarts.
@@ -189,14 +193,18 @@ export function inventory(profile) {
 
 // Only registration metadata crosses the network. Keep command lines, paths and
 // Skill bodies in the local snapshot authorized at setup time.
+export function publicGit(git) {
+  const { repository, base, branch, publish, transport } = git;
+  return { repository, base, ...(branch && { branch }),
+    ...(publish && { publish: { repo: publish.repo, prefix: publish.prefix, transport: publish.transport } }),
+    ...(transport && { transport }), check: git.check?.name ?? null };
+}
+
 export function metadata(profile) {
   return {
     name: profile.name, workspace: basename(profile.workspace.real),
     ...(profile.machine && { machine: profile.machine }),
-    ...(profile.git && { git: { repository: profile.git.repository, base: profile.git.base,
-      ...(profile.git.branch && {branch:profile.git.branch}),
-      ...(profile.git.publish && {publish:{repo:profile.git.publish.repo,prefix:profile.git.publish.prefix,transport:profile.git.publish.transport}}),
-      ...(profile.git.transport && { transport: profile.git.transport }), check: profile.git.check?.name ?? null } }),
+    ...(profile.git && { git: publicGit(profile.git) }),
     harness: profile.harness.name, supportsMcp: profile.supportsMcp, ...inventory(profile),
     skills: profile.skills.map(({ id, name, version }) => ({ id, name, version })),
     mcp: profile.mcp.map(({ id, name, tools }) => ({ id, name, tools })),

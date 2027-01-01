@@ -201,12 +201,14 @@ export function properties(ctx) {
   const field = key => projectField(ctx, key)
   const access = manage && button([icon("lock"), h("span", "grow", "成员与权限"), b.grants.length, icon("right")],
     null, () => navigate("access"), "resource")
+  const repos = manage && button([icon("git"),h("span","grow","Git 仓库"),b.repositories.length,icon("right")],
+    null,()=>navigate("repositories"),"resource","project-git")
   const flow = button([icon("workflow"), h("span", "grow", "工作流"), h("span", "truncate flow-name",
       b.workflows.find(f => f.id === b.workflowSettings.defaultId)?.name ?? "单人派工"), icon("right")],
     null, () => workflow(ctx), "resource")
   const aside = h("div", "project-aside")
   if (compact) {
-    const extra = h("div", "more-fields", field("priority"), field("startDate"), flow, access)
+    const extra = h("div", "more-fields", field("priority"), field("startDate"), flow, repos, access)
     const more = button(["更多属性", icon("right")], null, () => {
       filters.moreProperties = !filters.moreProperties
       sync()
@@ -223,7 +225,7 @@ export function properties(ctx) {
         h("small", "", "v" + b.profiles[b.projectId].revision + " · 派工时可附加项目概述")), resources(ctx, true), metrics(ctx))
   } else {
     aside.append(section(ctx, "properties", "项目属性",
-      [...["status", "priority", "leadId", "startDate", "targetDate"].map(field), flow, access], edit), metrics(ctx))
+      [...["status", "priority", "leadId", "startDate", "targetDate"].map(field), flow, repos, access], edit), metrics(ctx))
   }
   return h("aside", "properties", aside)
 }

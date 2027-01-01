@@ -28,8 +28,15 @@ export function mayInvoke(board, target) {
   return steps.every(step => !blocked.has(step.botId))
 }
 
+// A checkout changes even when the same alias and SHA are approved again.
+export function boundStep(bots,step) {
+  const bot=bots.get(step.botId)
+  return bot && bot.revision===step.botRevision && bot.device.checkoutId===step.checkoutId &&
+    !bot.device.repositoryUnavailable ? bot : null
+}
+
 export function bindings(board, { includeRestricted = false } = {}) {
-  const devices = new Map(board.devices.filter(d => !d.revoked).map(d => [d.id, d]))
+  const devices = new Map(board.devices.filter(d => !d.revoked && !d.repositoryUnavailable).map(d => [d.id, d]))
   const result = new Map()
   for (const bot of board.bots) {
     if (bot.missingBinding || (!includeRestricted && bot.canInvoke === false)) continue

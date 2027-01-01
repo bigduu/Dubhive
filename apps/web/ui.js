@@ -12,6 +12,7 @@ export function h(tag, props = {}, ...children) {
 }
 
 const paths = {
+  git: "M6 3v12m12-6a9 9 0 0 1-9 9m0 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Zm12-12a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
   skill: "M12 3l2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6ZM19 2v4m-2-2h4",
   terminal: "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM6 9l3 3-3 3m6 0h5",
   bell: "M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20q2 3 4 0",

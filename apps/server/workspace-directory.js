@@ -3,11 +3,10 @@ import { canInvoke } from './bot-access.js'
 export function describe(resource, read) {
   const {kind,body:r}=resource
   const d=kind==='runtime' ? r : read(r.deviceId)?.body
-  // An older or Git-bound Client can still use its explicit, direct runtime
-  // permission. It must never receive a new cross-project binding.
-  const localOnly = !!d && kind!=='runtime' && (!!d.git || !d.sharedProjects)
+  // A pre-pool Client may still use its explicitly approved direct binding.
+  const localOnly = !!d && kind!=='runtime' && !d.sharedProjects
   const reason = !d && kind!=='skill' ? '请先绑定工作空间运行时。' :
-    d?.revoked ? '运行时已停用。' : localOnly ? '' : d?.git ? 'Git 工作区仅限已绑定的项目。' :
+    d?.revoked ? '运行时已停用。' : localOnly ? '' :
     d && !d.sharedProjects ? '请先连接支持会话隔离的新版 Client。' : ''
   const item={id:r.id,kind,resourceId:resource.id,name:r.name,ownerId:resource.owner,
     revision:r.revision ?? 1,projectId:null,canEdit:true,imported:false,

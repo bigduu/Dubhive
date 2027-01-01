@@ -83,7 +83,7 @@ function authorize(ctx,item) {
   }
   ctx.dialog({title:"授权到项目",eyebrow:kinds[item.kind][0],className:"lib-modal",
     fields:[summary(board,item),to,h("div","lib-scope",icon("lock"),
-      h("div","",h("p","",policy[item.kind]),hint(item.localOnly ? "不会向其他项目开放会话、工作目录或 Git 仓库。" : "项目之间隔离会话和工作目录。授权不包含 Git 仓库。")))],
+      h("div","",h("p","",policy[item.kind]),hint(item.localOnly ? "不会向其他项目开放会话、工作目录或 Git 仓库。" : "项目之间隔离会话和工作目录。授权不包含 Git 仓库，可在项目中单独绑定。")))],
     actions:[confirm], watch: next=>watchEntry(next,item),
     onSubmit:form=>{
       const targetId=form.get("targetId")
@@ -123,6 +123,7 @@ function configuration(ctx,item,device) {
   const {library}=ctx.board
   if (device && !device.revoked) return h("section","lib-config",
     inventory(device),hint("工作区 · "+device.workspace),
+    !device.legacyGit && hint("需要处理代码任务时，先授权给项目，再从下方项目授权进入 Git 仓库设置。"),
     h("div","row",device.harnesses && (!device.supportsRefresh ? hint("升级 Client 后可远程刷新。") :
       device.refreshId ? hint("等待 Client 空闲时刷新。") : submit("重新发现执行端","refresh","","light")),
       button("断开连接",null,()=>disconnect(ctx,item),"quiet","library-disconnect")))
@@ -144,6 +145,10 @@ function detail(ctx,item) {
   const projectRows=grants(item).map(grant=>h("div","lib-project",icon("folder"),
     h("span","grow",projectName(board,grant.projectId)),
     item.kind==="skill" && grant.revision && h("span","hint","固定 v"+grant.revision),
+    ["runtime","bot"].includes(item.kind) && board.library.managers.includes(grant.projectId) &&
+      h("button",{type:"button",className:"quiet","data-git-project":grant.projectId,
+        "aria-label":"配置「"+projectName(board,grant.projectId)+"」的 Git 仓库",
+        onclick:()=>{ctx.closeModal();ctx.activate(grant.projectId,"repositories")}},icon("git"),"仓库"),
     grant.targetResourceId && h("button",{
       type:"button",className:"light","data-open-project":grant.projectId,
       "aria-label":"在「"+projectName(board,grant.projectId)+"」中打开",

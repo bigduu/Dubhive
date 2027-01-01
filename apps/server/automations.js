@@ -49,7 +49,8 @@ export function createAutomations(db, store, access, work, layout, rules) {
     check(access.allowed(r.actor,p,'dispatch') && (!recurring(r) || access.allowed(r.actor,p,'manage')),
       '规则创建者的项目权限已变化。',403)
     if (r.publisher) {
-      check(access.allowed(r.actor,p,'manage') && !store.get(p,'device',r.publisher.deviceId).revoked,
+      const writer=store.get(p,'device',r.publisher.deviceId)
+      check(access.allowed(r.actor,p,'manage') && !writer.revoked && !writer.repositoryUnavailable,
         '自动发布的管理权限或开发机授权已失效。',409)
     }
     if (r.dispatch) work.previewDispatch(p,r.actor,r.dispatch)

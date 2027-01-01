@@ -21,6 +21,7 @@ export function threadBinding(journal, profile, job, { harness, mcpServers }) {
     profile.projectId, profile.deviceId, profile.workspace, ticketId, botId, botRevision, runId, step,
     harness.id, harness.command, harness.args, harness.cli?.real, job.skills, job.mcp, mcpServers,
     profile.git?.repository, profile.git?.base, job.git?.mode, profile.git?.files,
+    ...(job.repositoryKey ? [job.bindingId, job.repositoryKey] : []),
   ])).digest('hex');
   const key = localKey(job.bindingId, id);
   const last = journal.previous(key);

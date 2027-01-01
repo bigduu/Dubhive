@@ -48,12 +48,14 @@ export function createDispatch(db, store, access, workflows) {
       deviceId: device.id, deviceName: device.name, harness: selected.name,
       ...(selected.id && { harnessId: selected.id }),
       ...(device.machine && { machine: device.machine }),
+      ...(device.checkoutId && {checkoutId:device.checkoutId}),
       ...(device.git && { gitTransport: device.git.transport ?? 'local' }) }
   }
 
   function frozenTarget(p, step, actor, repo) {
     const target = binding(p, step, actor, repo)
     current(target.deviceId, step.deviceId)
+    current(target.checkoutId,step.checkoutId)
     current(target.harness, step.harness)
     if (step.harnessId) current(target.harnessId, step.harnessId)
     return target
@@ -159,6 +161,10 @@ export function createDispatch(db, store, access, workflows) {
     // the whole reservation even if the operator later restores access.
     if (a.workflow?.steps.some(step => step.humanStep && !access.allowed(step.humanStep.memberId,p,'review')))
       return '人工处理人已失去验收权限，请重新确认工作流。'
+    if ((a.workflow?.steps ?? [a]).some(step=>{
+      const bound=step.deviceId===device.id ? device : store.get(p,'device',step.deviceId)
+      return bound.repositoryUnavailable || step.checkoutId!==bound.checkoutId
+    })) return '项目仓库授权已变化，请重新确认工作流。'
     if (!permitted(p, a, a.actor)) return '派工人已失去智能体调用权限。'
     if (a.thread?.previousId && !a.nativeSessions) return '旧版续接任务无法原生恢复，请重新派工。'
     if (harnessChanged(device, a)) return '绑定的执行端不可用或能力已变化，请重新确认。'

@@ -176,11 +176,12 @@ async function recordUnconfirmed(cwd, home, id, input, error) {
   throw new GitError(reason + ' 开发机 Client 数据目录已保留 recovery-' + id + '/delivery.bundle，请人工核对远端分支。');
 }
 
-export async function checkoutGit(profile, workspace, job, home, retained, stable) {
+export async function checkoutGit(profile, workspace, job, home, retained, stable, authorize) {
   return safe(async () => {
     const { input, base, source, ref } = plan(profile, job);
     async function revalidate() {
       const current = await binding(workspace, profile.remote, profile.transport);
+      authorize?.();
       check(Object.keys(current).every(key => current[key] === profile[key]), changed);
       return current;
     }
@@ -250,7 +251,7 @@ export async function checkoutGit(profile, workspace, job, home, retained, stabl
 
 // Rehydrate a single, acknowledged writer delivery in a new checkout. Do not
 // push from the user's working tree, from an ACP session, or from a URL in a job.
-export async function publishDelivery(profile, request, receipt) {
+export async function publishDelivery(profile, request, receipt, authorize) {
   return safe(async()=>{
     const source=profile.git, target=source?.publish;
     const {runId,assignmentId,ref,sha:head,branch,repository,projectId,repo}=request;
@@ -263,6 +264,7 @@ export async function publishDelivery(profile, request, receipt) {
         const live=await binding(profile.workspace.real,record.remote,record.transport);
         check(Object.keys(live).every(k=>live[k]===record[k]),changed);
       }
+      authorize?.();
     }
     await validate();
     const {cwd,close}=await temporary(source);

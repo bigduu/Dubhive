@@ -223,6 +223,7 @@ export function createWait(ctx, ticket) {
         [target.field, target.preview]],
     actions: [confirm],
     watch: next => [next.tickets.find(t => t.id === ticket.id)?.version, rules(next, ticket).filter(active),
+      next.devices.map(d=>[d.id,d.checkoutId,d.repositoryUnavailable]),
       next.connections, next.repositories, next.waitMembers, next.bots.map(bot => [bot.id, bot.revision, bot.canInvoke]),
       next.workflows.map(w => [w.id, w.revision, w.disabled]),
       next.tickets.filter(t => t.parentId === ticket.id).map(t => [t.id,t.status])],

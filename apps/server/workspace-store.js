@@ -24,7 +24,8 @@ export function workspaceStore(db, store) {
     return key
   }
   function addDevice(owner,target,d) {
-    save('runtime',owner,d)
+    const {git,...runtime}=d
+    save('runtime',owner,git ? {...runtime,legacyGit:true} : runtime)
     const grant = {target,actor:owner,device:d.id,binding:d.id,direct:true,createdAt:d.createdAt,revokedAt:d.revoked ? d.revokedAt ?? now() : null}
     if (target) link({...grant,kind:'runtime',resource:d.id})
     for (const [kind,items] of [['localSkill',d.skills],['mcp',d.mcp]]) {

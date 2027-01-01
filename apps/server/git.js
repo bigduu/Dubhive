@@ -38,6 +38,7 @@ export function registration(git) {
 }
 
 export function compatible(device, step, repo) {
+  check(!device.repositoryUnavailable,'本机仓库授权已变化，请在项目中重新确认。',409)
   const { git } = device
   check(!!git === ((step.mode ?? 'text') !== 'text'), 'Git 设备仅可用于 Git 工作流，文本步骤请使用普通设备。', 409)
   if (repo) check(git.repository === repo.repository && git.base === repo.base, '步骤必须使用同一仓库和基准提交。', 409)

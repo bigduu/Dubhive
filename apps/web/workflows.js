@@ -1,12 +1,13 @@
 import { badge, button, executionLocation, field, gitTransportName, h, hint, icon, select, submit, tool } from "./ui.js"
 import { impactPreview } from "./workflow-impact.js"
 import { dismiss } from "./popup.js"
-import { bindings, mayInvoke } from "./harnesses.js"
+import { bindings, boundStep, mayInvoke } from "./harnesses.js"
 
 const projectName = b => b.projects.find(p => p.id === b.projectId)?.name
 const canPublish = ctx => ctx.can("manage") && ctx.board.user.admin
-const versions = b => [...bindings(b).values()].map(bot => [bot.id, bot.revision, bot.deviceId, bot.harness, bot.device.machine, bot.device.git])
-const invalid = (bots, step) => bots.get(step.botId)?.revision !== step.botRevision
+const versions = b => [...bindings(b).values()].map(bot => [bot.id, bot.revision, bot.deviceId, bot.harness, bot.device.machine, bot.device.git, bot.device.checkoutId])
+const invalid = (bots, step) => !boundStep(bots,step)
+const changedRepo = (bots,step) => bots.get(step.botId)?.device.checkoutId !== step.checkoutId
 const modes = { text: "文本", write: "Git 写入", read: "只读审查", test: "自动测试" }
 const isGit = flow => flow?.steps[0]?.mode === "write"
 const rule = flow => (isGit(flow) ? "Git" : "文本") + " · " + (flow.steps.some(s => s.onFailure != null)
@@ -15,7 +16,7 @@ function capability(mode, bot, first) {
   if (!bot) return ""
   const git = bot.device.git
   if (!mode || mode === "text") return git ? "此设备仅支持 Git 交付，请更换智能体或切换执行方式。" : ""
-  if (!git) return "此设备未登记 Git 仓库，请更换智能体。"
+  if (!git) return "请先在项目的 Git 仓库中绑定此运行时，或更换智能体。"
   if (first && (first.repository !== git.repository || first.base !== git.base)) return "请使用与第一步相同的仓库和基线。"
   if (mode === "test" && !git.check) return "此设备未登记自动测试，请更换智能体或调整步骤。"
   return ""
@@ -54,7 +55,7 @@ function preview(flow, bots) {
       return h("li", "", h("strong", "", step.name),
         h("span", "", modes[step.mode ?? "text"], bots && " · " + who,
           devices[index] && " · " + bot.harness.name,
-          bot && invalid(bots, step) && " · 已更新至 v" + bot.revision),
+          bots && changedRepo(bots,step) ? " · 仓库绑定已变更，请重新保存工作流" : bot && invalid(bots, step) && " · 已更新至 v" + bot.revision),
         executionLocation(devices[index], devices[index - 1]?.machine),
         step.boardStage && h("div", "wf-failure", icon("board"), "流程阶段 · " + step.boardStage),
         step.reviewRequired && h("div", "wf-failure", icon("person"), step.humanStep
@@ -94,7 +95,7 @@ export function workflowLibrary(ctx) {
       preview(flow, bots),
       h("div", "wf-tools",
         h("span", "wf-state grow", "v" + flow.revision, current === flow && badge("项目默认", "running"),
-          inactive && badge("已停用"), stale && badge("需更新智能体", "amber"),
+          inactive && badge("已停用"), stale && badge(flow.steps.some(s=>changedRepo(bots,s)) ? "需重新确认仓库" : "需更新智能体", "amber"),
           !allowed && ctx.can("dispatch") && badge("调用受限")),
         manage && allowed && !inactive && !stale && current !== flow && command("设为默认", "default", () => setDefault(flow.id)),
         manage && action(button(inactive ? "编辑并恢复" : "编辑", null, () => editWorkflow(ctx, flow), "light"), "edit"),
@@ -129,6 +130,7 @@ export function workflowLibrary(ctx) {
       manage && !bots.size && h("div", "wf-empty row", h("span", "grow", "先为项目绑定可执行的智能体。"),
         button("配置智能体", "bot", () => ctx.navigate("bots"), "light")),
       h("section", "", h("div", "row", h("h3", "grow", "项目工作流"),
+        manage && button("Git 仓库","git",()=>ctx.navigate("repositories"),"quiet","workflow-repositories"),
         manage && button("新建工作流", "plus", () => editWorkflow(ctx), "primary", "new-workflow")),
       rows.length ? rows : h("p", "wf-empty", manage ? "从空白开始，或使用下方模板创建工作流。" : "项目暂未配置工作流。")),
       h("section", "", h("div", "row", h("h3", "grow", "空间模板"),
@@ -348,7 +350,7 @@ function editor(ctx, existing, source, shared) {
       agent.onchange = () => refresh()
       if (stale) {
         const latest = bots.get(step.botId)
-        const text = latest ? latest.name + " 已从 v" + step.botRevision + " 更新至 v" + latest.revision + "，请重新确认版本。"
+        const text = changedRepo(bots,step) ? "仓库绑定已变化。请在项目 Git 仓库中核对，重新选择智能体并保存工作流。" : latest ? latest.name + " 已从 v" + step.botRevision + " 更新至 v" + latest.revision + "，请重新确认版本。"
           : !mayInvoke(b,step) ? "你没有原智能体的调用权限，请重新选择。" : "原智能体的设备或执行端不可用，请重新选择。"
         const status = h("p", "wf-alert", text)
         agent.lastChild.onchange = () => { status.hidden = !!agent.lastChild.value }

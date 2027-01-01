@@ -118,7 +118,7 @@ export function createCatalog(db, store, access) {
 
   function refresh({ device }, data) {
     const update = inventory(data, device)
-    const sharing = data.sharedProjects === true && !device.git
+    const sharing = data.sharedProjects === true && (!device.legacyGit || Array.isArray(data.gitPool))
     const changed = sharing !== !!device.sharedProjects
     if (changed) device.sharedProjects = sharing
     if (!update && !changed) return false
@@ -161,7 +161,10 @@ export function createCatalog(db, store, access) {
       devices: store.all(project, 'device').map(d => {
         const stamp = seen.get(d.id)
         if (readOnly.has(d.id)) d.canEdit=false
-        if (!manage) delete d.pairingId
+        if (!manage) {
+          delete d.pairingId
+          delete d.repositoryKey
+        }
         if (hiddenDevices.has(d.id)) Object.assign(d,{skills:[],mcp:[]})
         return { ...d, lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
           online: Boolean(!d.revoked && stamp && stamp > Date.now() - 20000) }

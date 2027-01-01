@@ -4,6 +4,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { check } from './local.js';
+import { repositorySchema, replaceRepositories, readRepositories } from './repositories.js';
 import { localKey, wireKey } from './shared.js';
 
 // The process lock has its own database. Never hold a transaction on the job
@@ -44,7 +45,8 @@ export function openJournal(home, readonly = false) {
     // Let a concurrent heartbeat finish without weakening the process lock.
     db.exec('PRAGMA busy_timeout=2500');
     if (!readonly) db.exec(
-      'PRAGMA synchronous=FULL;' +
+      'PRAGMA synchronous=FULL;' + repositorySchema + ';' +
+      'CREATE TABLE IF NOT EXISTS assignment_repositories (id TEXT PRIMARY KEY, repositoryKey TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS device (singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile TEXT NOT NULL, seen TEXT);' +
       'CREATE TABLE IF NOT EXISTS shared_bindings (bindingId TEXT PRIMARY KEY, projectId TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS shared_workspaces (threadId TEXT PRIMARY KEY, slot TEXT NOT NULL UNIQUE, identity TEXT NOT NULL);' +
@@ -59,9 +61,13 @@ export function openJournal(home, readonly = false) {
     );
     return {
       home, close,
-      register(profile) {
-        db.query('INSERT INTO device (singleton,profile) VALUES (1,?)').run(JSON.stringify(profile));
+      register(profile, repositories = []) {
+        db.transaction(() => {
+          db.query('INSERT INTO device (singleton,profile) VALUES (1,?)').run(JSON.stringify(profile));
+          replaceRepositories(db, repositories);
+        }).immediate();
       },
+      repositories: () => readRepositories(db),
       profile() {
         const row = db.query('SELECT profile FROM device').get();
         return row ? JSON.parse(row.profile) : null;
@@ -100,7 +106,7 @@ export function openJournal(home, readonly = false) {
           check(db.query('SELECT projectId FROM shared_bindings WHERE bindingId=?').get(bindingId).projectId === projectId,
             '共享授权与原项目不一致，已停止本次执行。');
         }
-        const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : []), ...(job.harnessId !== undefined ? [job.harnessId] : []),
+        const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : []), ...(job.repositoryKey ? [job.repositoryKey] : []), ...(job.harnessId !== undefined ? [job.harnessId] : []),
           ...(job.thread ? [job.thread, job.instruction] : []), ...(job.nativeSessions ? [true] : [])])).digest('hex');
         const row = db.query('SELECT * FROM assignments WHERE id=?').get(id);
         if (row) {
@@ -112,8 +118,11 @@ export function openJournal(home, readonly = false) {
         }
         check(!job.started && !job.revoked, '服务端任务已经开始或撤权，本机没有原领取记录，拒绝重新执行。');
         const claimId = randomUUID();
-        db.query('INSERT INTO assignments (id,generation,claimId,fingerprint) VALUES (?,?,?,?)')
-          .run(id, generation, claimId, fingerprint);
+        db.transaction(() => {
+          db.query('INSERT INTO assignments (id,generation,claimId,fingerprint) VALUES (?,?,?,?)')
+            .run(id, generation, claimId, fingerprint);
+          if (job.repositoryKey) db.query('INSERT INTO assignment_repositories VALUES (?,?)').run(id,job.repositoryKey);
+        }).immediate();
         return { id, generation, claimId };
       },
       // Only a locally bound, completed and acknowledged predecessor may be continued.
@@ -147,8 +156,10 @@ export function openJournal(home, readonly = false) {
         return db.query('SELECT receipt FROM assignments WHERE receipt IS NOT NULL AND acknowledged=0 ORDER BY rowid')
           .all().map(row => JSON.parse(row.receipt));
       },
-      confirmedGit(id) {
-        const row=db.query("SELECT receipt FROM assignments WHERE id=? AND acknowledged=1").get(id);
+      confirmedGit(id,bindingId,repositoryKey) {
+        if (!!bindingId !== !!repositoryKey) return null;
+        const row=db.query(`SELECT a.receipt FROM assignments a LEFT JOIN assignment_repositories r ON r.id=a.id
+          WHERE a.id=? AND a.acknowledged=1 AND r.repositoryKey IS ?`).get(localKey(bindingId,id), repositoryKey ?? null);
         const receipt=row?.receipt && JSON.parse(row.receipt);
         return receipt?.status==='completed' ? receipt.git : null;
       },

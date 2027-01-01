@@ -8,6 +8,7 @@ import { libraryCreate, libraryOpen } from "./library-actions.js"
 import { libraryTabs, navigation, workspace, workList, renderShell, findWork } from "./shell.js"
 import { notificationPage } from "./notifications.js"
 import { chatPage } from "./chat.js"
+import { repositoryList } from "./repositories.js"
 import { connectionsPage, usagePage } from "./connections.js"
 import { automationPage } from "./automations.js"
 import { createTicket, renderWork, detail } from "./work.js"
@@ -30,7 +31,7 @@ const page = $("#page")
 const tabs = {
   overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["智能体", "bot"],
   chat: ["对话", "chat"],
-  automations: ["自动化", "clock"], usage: ["运行统计","pulse"], connections: ["项目连接","workflow"],
+  automations: ["自动化", "clock"], usage: ["运行统计","pulse"], repositories: ["Git 仓库","git"], connections: ["项目连接","workflow"],
   skills: ["Skill", "skill"], knowledge: ["知识库", "book"], devices: ["执行设备", "device"], cli: ["Client CLI", "terminal"], access: ["项目权限", "lock"],
 }
 let board, edit, timer, toastTimer
@@ -442,7 +443,7 @@ function projectTabs(manage, ctx) {
   const tabsBar = h("nav", { id: "tabs", "aria-label": "项目导航" })
   const secondary = h("div", "view-choices")
   for (const [key, [label, glyph]] of Object.entries(tabs)) {
-    if (["access","connections"].includes(key) && !manage) continue
+    if (["access","connections","repositories"].includes(key) && !manage) continue
     if (key === "chat" && !ctx.can("dispatch")) continue
     const pin = primary.includes(key) || tab === key
     const text = key === "board" ? "工单" + ticketModes[ctx.view?.value.mode ?? "board"] : label
@@ -491,7 +492,7 @@ function display() {
   const { projects, permissions } = board
   const manage = permissions.includes("manage")
   if (tab === "teams" && !board.user.admin) tab = "projects"
-  if (tab === "access" && !manage) tab = "overview"
+  if (["access","repositories"].includes(tab) && !manage) tab = "overview"
   if (tab === "chat" && !permissions.includes("dispatch")) tab = "overview"
   const item = projects.find(p => p.id === projectId)
   if (!item && !Object.hasOwn(workspace, tab)) tab = "projects"
@@ -568,6 +569,7 @@ function display() {
     : tab === "chat" ? [chatPage(ctx)]
     : tab === "automations" ? [automationPage(ctx)]
     : tab === "usage" ? [usagePage(ctx)]
+    : tab === "repositories" ? [repositoryList(ctx)]
     : tab === "connections" ? (ctx.can("manage") ? [connectionsPage(ctx)] : [hint("需要项目管理权限。")])
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
     : tab === "triage" ? triageList(ctx, triageProject)

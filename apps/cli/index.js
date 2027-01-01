@@ -11,6 +11,7 @@ import { check, enableDiscovery, label, scan } from './local.js';
 import { daemon, moveDevice, setup } from './service.js';
 import { installService, serviceStatus, uninstallService } from './autostart.js';
 import { readSkill, skills, skillsUsage } from './skills.js';
+import { repositories } from './repositories.js';
 
 const usage = [
   'dubhive [--profile NAME] <命令>  每个配置独立登记运行时，使用各自的工作目录、会话和自启服务。',
@@ -30,7 +31,9 @@ const usage = [
   'dubhive daemon start',
   '使用 --code-stdin 从标准输入读取单行配对码。',
   '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个运行时。',
-  '工作空间运行时只接收已授权项目的任务，每条会话使用独立目录。Git 工作区仅限原项目。',
+  'dubhive repositories  列出本机按项目授权的 Git 仓库。',
+  'dubhive repositories sync --config /absolute/client.json  用 repositories 数组替换全部项目仓库授权，空数组撤销全部。',
+  '工作空间运行时只接收已授权项目的任务，每条会话使用独立目录。单仓 git 配置仅限原项目。',
   'daemon start 在前台运行。派工将使用本机执行端、账号和工具权限，请只绑定信任的项目和工作区。',
 ].join('\n');
 
@@ -179,6 +182,17 @@ async function main(argv) {
   if (!command || ['help', '--help', '-h'].includes(command)) return console.log(usage);
   process.umask(0o077);
   if (command === 'skills') return skills(home, args);
+  if (command === 'repositories') {
+    const [action,...rest] = args;
+    check(!args.length || action==='sync', usage);
+    const {config} = parse(rest,['config']);
+    check(!action || config, usage);
+    const rows = await repositories(home,config);
+    if (action) console.log('已更新本机仓库授权，Client 将在轮询时同步。');
+    console.log('授权仓库', rows.length);
+    for (const {projectId,git} of rows) console.log(projectId, git.repository, git.branch ?? git.base, git.check?.name ?? '');
+    return;
+  }
   if (command === 'harnesses') {
     const { refresh, enable, verify } = parse(args, ['verify'], ['refresh', 'enable']);
     if (enable) {

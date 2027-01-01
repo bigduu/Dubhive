@@ -47,6 +47,8 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
       h("aside","skill-aside",h("h3","","连接信息"),
         row("最近在线",stamp(d.lastSeenAt)||"尚未连接"),row("工作区",d.workspace),
         d.git && [row("仓库",d.git.repository),row("基准提交",d.git.base),row("本机测试",d.git.check||"未登记")],
+        d.repositoryUnavailable && hint("本机仓库批准已失效，请到项目 Git 仓库重新选择或解除绑定。"),
+        manage && button("项目 Git 仓库","git",()=>ctx.navigate("repositories"),"quiet","device-repository"),
         row("设备 ID",d.id),!d.online && !d.revoked && hint("离线时已安排的任务会等待重连。可在执行机运行 ./dubhive status。"),
         d.shared && hint(d.botOnly?"由团队授权，仅供指定智能体使用。":"由工作空间授权，使用独立项目工作区。"),
         editable && button("撤销设备授权",null,()=>revoke(d),"quiet","revoke-device"))))]

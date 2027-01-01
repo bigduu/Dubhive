@@ -82,7 +82,7 @@ export function createWorkflows(store, db) {
     }
   }
 
-  function verifyBindings(p, flow) {
+  function verifyBindings(p, flow, saving=false) {
     check(!flow.disabled, '工作流已停用。', 409)
     let repo
     for (const step of flow.steps) {
@@ -95,6 +95,8 @@ export function createWorkflows(store, db) {
       selectHarness(device, bot)
       repo = compatible(device, step, repo)
       assertMapping(store,p,device)
+      if (saving && device.checkoutId) step.checkoutId=device.checkoutId
+      else current(step.checkoutId,device.checkoutId)
     }
     return flow
   }
@@ -170,7 +172,7 @@ export function createWorkflows(store, db) {
       check(!resourceId.test(JSON.stringify({ name, steps })), '公开模板不能包含项目资源编号。')
       return store.put(space, kind, { ...entry, builtin: false })
     }
-    return store.put(p, kind, verifyBindings(p, { ...entry, disabled: false }))
+    return store.put(p, kind, verifyBindings(p, { ...entry, disabled: false },true))
   }
 
   function command({ projectId: p, user, permissions }, path, input) {

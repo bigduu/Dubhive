@@ -50,7 +50,7 @@ export function runtimePool(db, store, policy, chats) {
     const scopes = []
     for (const row of bindings.all(home,prior)) {
       const legacy = row.binding===home
-      if (row.target===WORKSPACE_ID || (legacy ? row.target!==auth.project : auth.device.git)) continue
+      if (row.target===WORKSPACE_ID || (legacy && row.target!==auth.project)) continue
       const device = row.body && JSON.parse(row.body)
       if (!device) continue
       const enabled = !!row.enabled && !device.revoked && !auth.device.revoked
@@ -58,19 +58,25 @@ export function runtimePool(db, store, policy, chats) {
     }
     const active = scopes.filter(s=>s.enabled)
     const busy = active.find(s=>running.get(s.project,s.device.id))
-    const invoke = scope => {
+    const invoke = (scope,body=b) => {
       if (op!=='poll') Object.assign(event,{project:scope.project,action:op})
       // The binding is a transport field. Progress schemas deliberately
       // reject unknown keys, including this one after routing.
-      const {bindingId,...payload} = b
+      const {bindingId,...payload} = body
       const result = policy.client(chats.client,op,scope,payload,event)
       if (result.job && !scope.legacy) {
-        check(!result.job.git,'共享设备不允许使用原项目仓库。',409)
+        if (result.job.git) {
+          check(scope.device.repositoryKey && !scope.device.repositoryUnavailable &&
+            scope.device.git?.repository===result.job.git.repository && scope.device.git.base===result.job.git.base,
+            '当前项目未授权此仓库。',409)
+          result.job.repositoryKey=scope.device.repositoryKey
+        }
         result.job.bindingId = scope.device.id
       }
       return result
     }
     const eligible = s=>s.legacy || (b.sharedProjects===true &&
+      (!s.device.git || (Array.isArray(b.gitPool) && !s.device.repositoryUnavailable)) &&
       (s.project!==auth.project || b.sameProjectBindings===true))
 
     if (op==='poll' && !b.executing) {
@@ -96,7 +102,7 @@ export function runtimePool(db, store, policy, chats) {
       const item = store.get(scope.project,kind,job.id)
       check(item.deviceId===scope.device.id,'没有此任务。',404)
       current(item.generation,job.generation)
-      if (!scope.enabled || item.authorityLost) {
+      if (!scope.enabled || item.authorityLost || (scope.device.repositoryUnavailable && item.git)) {
         if (op==='poll') return {job:{id:item.id,generation:item.generation,projectId:scope.project,
           ...(!scope.legacy && {bindingId:key}),started:true,stopRequested:true,revoked:true,prompt:'',skills:[],mcp:[]}}
         // A previously bound direct execution can still submit its last
@@ -105,7 +111,13 @@ export function runtimePool(db, store, policy, chats) {
         if (op==='report' && scope.legacy && item.claimId) return invoke({...scope,device:{...scope.device,revoked:true}})
         if (op==='report' && b.status!=='running' && item.claimId && item.claimId===b.claimId) {
           if (kind==='chat-turn' && item.cancelled) return invoke(scope)
-          if (kind==='assignment' && item.stopRequest && ['stopped','not_started'].includes(b.status)) return invoke(scope)
+          if (kind==='assignment' && item.stopRequest) {
+            if (['stopped','not_started','unknown'].includes(b.status)) return invoke(scope)
+            // A late delivery proves the interrupted turn has ended. Drain the
+            // claim without publishing a result from a withdrawn repository.
+            if (b.status==='completed' && item.sessionId && item.git && ['running','unknown'].includes(item.status))
+              return invoke(scope,{...b,status:'stopped'})
+          }
           return {ok:true}
         }
         check(false,'共享授权已失效。',403)

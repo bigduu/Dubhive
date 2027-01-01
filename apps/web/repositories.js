@@ -1,95 +1,174 @@
-import { button, choice, field, h, hint, icon, select, submit } from "./ui.js"
+import { button, choice, field, h, hint, icon, submit, tool } from "./ui.js"
+import { picker } from "./triage-picker.js"
 import { receipt } from "./ticket-edit.js"
+import { copyRepositoryText, repositoryGuide } from "./repository-guide.js"
 
-const clientInfo = d => [d.machine, d.workspace, d.git.check, d.git.publish &&
-  (d.git.publish.transport==="ssh"?"GitHub 发布":"本机镜像")+" · "+d.git.publish.repo].filter(Boolean).join(" · ")
-const version = d => [d.id, d.revoked, d.git]
+const selected = (repo,d) => repo ? repo.deviceIds.includes(d.id) : !!d.git && !d.repositoryKey
+const short = sha => sha.slice(0,10)
 
-function setup(ctx,alias,devices,current) {
+// A machine can serve many project bindings. Never deduplicate by machine,
+// alias or display name alone. Keep a removed approval visible for detaching.
+function catalog(board) {
+  const devices=new Map(board.devices.map(d=>[d.id,d]))
+  const groups=new Map()
+  function group(alias) {
+    if (!groups.has(alias)) groups.set(alias,{alias,entries:new Map()})
+    return groups.get(alias)
+  }
+  for (const repo of board.repositories) group(repo.id).repo=repo
+  for (const d of devices.values()) {
+    if (!d.git || d.revoked) continue
+    const row=group(d.git.repository)
+    row.entries.set(d.id,{d,git:d.git,stale:!!d.repositoryKey,active:selected(row.repo,d)})
+  }
+  for (const {deviceId,git,key} of board.gitOptions ?? []) {
+    const d=devices.get(deviceId)
+    if (!d || d.revoked) continue
+    const row=group(git.repository)
+    const bound=d.git?.repository
+    const active=bound===row.alias && selected(row.repo,d)
+    const stale=active && (d.repositoryUnavailable || d.repositoryKey!==key)
+    row.entries.set(d.id,{d,git,key,active,stale,other:bound!==row.alias && bound})
+  }
+  for (const row of groups.values()) {
+    row.entries=[...row.entries.values()]
+    for (const entry of row.entries) {
+      const d=entry.d
+      const agents=board.bots.filter(bot=>bot.deviceId===d.id).map(bot=>bot.name)
+      entry.name=[d.name,d.botOnly ? agents.join("、") || "智能体专用" : "运行时"].join(" · ")
+      entry.info=[d.machine,d.id.slice(0,8),entry.git.check && "QA · "+entry.git.check,
+        entry.git.publish && "发布 "+entry.git.publish.repo].filter(Boolean).join(" · ")
+    }
+  }
+  return [...groups.values()]
+}
+
+function watch(b) {
+  return [b.repositories,b.gitOptions,b.devices.map(d=>[d.id,d.revoked,d.git,d.repositoryKey,d.repositoryUnavailable]),
+    b.bots.map(x=>[x.id,x.name,x.deviceId]),b.workflows.map(w=>[w.id,w.revision])]
+}
+
+function setup(ctx,{alias,entries,repo}) {
   const command=receipt()
-  const available=devices.filter(d=>!d.revoked)
-  if (!available.length) return ctx.navigate("devices")
-  const branches=new Map(available.map(d=>[d.git.base,d.git.branch]))
-  const base=select("基准提交","base",[...branches].map(([sha])=>[sha,sha.slice(0,12)+" · "+available.filter(d=>d.git.base===sha).length+" 台设备"]),
-    branches.has(current?.base)?current.base:available[0].git.base)
-  const branch=field("默认分支","branch",{value:current?.branch || branches.get(base.lastChild.value) || "main",maxLength:120})
+  const active=entries.filter(e=>e.active)
+  const canDetach=repo && active.length>0 && repo.deviceIds.every(id=>ctx.board.devices.find(d=>d.id===id)?.shared)
+  const usable=entries.filter(e=>!e.other && (!e.stale || e.key))
+  const branches=new Map()
+  for (const {git} of usable) {
+    if (!branches.has(git.base) || !branches.get(git.base)) branches.set(git.base,git.branch)
+  }
+  if (!branches.size) {
+    const fallback=repo ?? entries[0].git
+    branches.set(fallback.base,fallback.branch)
+  }
+  const initial=branches.has(repo?.base) ? repo.base : branches.keys().next().value
+  const base=picker("基准提交","base",[...branches].map(([sha,branch])=>[sha,short(sha)+(branch ? " · "+branch : "")]),initial,branches.size>6)
+  const branch=field("默认分支","branch",{value:(initial===repo?.base && repo.branch) || branches.get(initial) || "main",maxLength:120})
   const rows=h("div","repo-choices")
-  const preview=hint("")
+  const preview=h("div",{className:"repo-preview","aria-live":"polite"})
+  const confirm=submit("保存映射","check")
+  confirm.id="repo-save"
+  const chosen=new Set(active.filter(e=>!e.stale).map(e=>e.d.id))
+  const detach=canDetach && button("解除全部绑定",null,()=>{
+    chosen.clear()
+    detachAll=true
+    render()
+  },"quiet","repo-detach")
+  let detachAll=false
   function refresh(){
     const checked=new Set([...rows.querySelectorAll(":checked")].map(el=>el.value))
-    const affected=ctx.board.workflows.filter(w=>!w.disabled&&w.steps.some(s=>{
-      const id=ctx.board.bots.find(b=>b.id===s.botId)?.deviceId
-      return devices.some(d=>d.id===id)&&!checked.has(id)
-    }))
-    preview.textContent=affected.length ? "以下流程需要重新绑定设备才能再次派工　"+affected.map(w=>w.name).join("、") :
-      "仅限制新工作流派工。既有执行保留已确认的步骤和设备。"
+    const empty=checked.size===0
+    const remove=empty && canDetach && detachAll
+    confirm.disabled=empty && !remove
+    confirm.textContent=remove ? "确认解除绑定" : "保存映射"
+    confirm.className=remove ? "danger" : "primary"
+    const changed=entries.filter(e=>!!e.active!==checked.has(e.d.id) || (e.active &&
+      (e.stale || e.git.base!==base.lastChild.value || e.git.branch && e.git.branch!==branch.lastChild.value.trim())))
+    const impact=ctx.board.bots.filter(b=>changed.some(e=>e.d.id===b.deviceId))
+    const flows=ctx.board.workflows.filter(w=>!w.disabled && w.steps.some(s=>impact.some(b=>b.id===s.botId)))
+    preview.replaceChildren(hint(remove ? "解除本项目对该仓库的全部绑定，保留运行时授权。之后可选择其他仓库。" :
+      empty ? "请勾选已获本机批准且基准一致的运行时。" :
+      "绑定后，这些运行时在本项目中仅处理 Git 工作流。已有任务和其他项目的仓库配置保持不变。"))
+    if (impact.length) preview.append(hint("受影响的智能体 · "+impact.map(b=>b.name).join("、")))
+    if (flows.length) preview.append(hint("绑定变更后请重新选择智能体并保存工作流 · "+flows.map(w=>w.name).join("、")))
   }
-  const selected=new Set(current?.deviceIds ?? available.map(d=>d.id))
   function render() {
-    const sha=base.lastChild.value
-    rows.replaceChildren(...available.map(d=>{
-      const conflict=d.git.base!==sha || d.git.branch && d.git.branch!==branch.lastChild.value.trim()
-      const box=choice("deviceIds",d.id,!conflict && selected.has(d.id),d.name,
-        [clientInfo(d),d.git.branch||"仅登记提交",d.git.base.slice(0,8),conflict&&"基准不符"].filter(Boolean).join(" · "))
-      box.firstChild.disabled=!!conflict
+    rows.replaceChildren(...entries.map(({d,git,key,active,other,stale,name,info})=>{
+      const conflict=git.base!==base.lastChild.value || git.branch && git.branch!==branch.lastChild.value.trim()
+      const reason=other ? "请先解除与 "+other+" 的绑定" :
+        stale && !key ? "本机批准已撤回" : conflict ? "基准不符" : stale ? "本机批准已变更，请重新选择" :
+        active ? "已绑定" : ""
+      const disabled=!!(other || (stale && !key) || conflict)
+      const box=choice("deviceIds",d.id,!disabled && chosen.has(d.id),name,
+        [reason,git.branch || "仅登记提交",short(git.base),info].filter(Boolean).join(" · "))
+      box.firstChild.disabled=disabled
       return box
     }))
     refresh()
   }
   rows.onchange=({target})=>{
-    if(target.checked) selected.add(target.value)
-    else selected.delete(target.value)
+    if (target.checked) chosen.add(target.value)
+    else chosen.delete(target.value)
+    detachAll=!chosen.size
     refresh()
   }
-  base.lastChild.onchange=()=>{
-    branch.lastChild.value=branches.get(base.lastChild.value)||current?.branch||"main"
+  base.onchange=()=>{
+    branch.lastChild.value=branches.get(base.lastChild.value) || repo?.branch || "main"
     render()
   }
-  branch.lastChild.onchange=render
+  branch.lastChild.oninput=render
   render()
-  ctx.dialog({title:"配置 Git 仓库",eyebrow:alias,
-    fields:[field("仓库名称","name",{value:current?.name||alias,maxLength:100}),h("div","auto-times",branch,base),
-      hint("使用 Client 登记时锁定的提交。仅登记 SHA 的设备需要你核对分支名。目录和测试命令由各设备本机配置。"),
-      h("strong","","允许派工的设备"),rows,preview],
-    actions:[submit("保存映射","check")],
-    watch:b=>[b.repositories,b.devices.filter(d=>d.git).map(version),b.workflows.map(w=>w.revision)],
+  ctx.dialog({title:"配置 Git 仓库",eyebrow:alias,className:"repo-editor",
+    fields:[field("仓库名称","name",{value:repo?.name||alias,maxLength:100}),h("div","repo-fields",branch,base),
+      h("div","row",h("strong","grow","本项目可用的运行时"),detach),rows,preview],
+    actions:[confirm],watch,
     onSubmit:form=>{
       const deviceIds=form.getAll("deviceIds")
-      if (!deviceIds.length) throw Error("请至少选择一台基准一致的设备。")
-      return {...command("repositories",{alias,name:form.get("name"),branch:form.get("branch"),base:form.get("base"),
-        deviceIds,revision:current?.revision??0}),success:"项目仓库已更新"}
-    }
-  })
+      if (!deviceIds.length && !(canDetach && detachAll)) throw Error("请至少选择一个运行时。")
+      const repositoryKeys=Object.fromEntries(usable.filter(e=>e.key && deviceIds.includes(e.d.id)).map(e=>[e.d.id,e.key]))
+      const data={alias,name:form.get("name"),branch:deviceIds.length ? form.get("branch").trim() : repo.branch,
+        base:deviceIds.length ? form.get("base") : repo.base,deviceIds,revision:repo?.revision ?? 0}
+      if (Object.keys(repositoryKeys).length) data.repositoryKeys=repositoryKeys
+      return {...command("repositories",data),success:deviceIds.length ? "项目仓库已更新" : "已解除仓库绑定"}
+    }})
+}
+
+function repository(ctx,row) {
+  const {alias,entries,repo}=row
+  const bound=entries.filter(e=>e.active)
+  const stale=bound.some(e=>e.stale)
+  const target=repo ?? entries[0]?.git
+  const label=stale ? "需重新授权" : !entries.length ? "等待本机批准" :
+    entries.every(e=>e.other) ? "运行时已绑定其他仓库" :
+    bound.length ? bound.length+" 个绑定" : "待绑定"
+  const detail=h("details","repo-clients",h("summary","",icon("chevron"),label),
+    entries.map(({d,git,name,info,stale,active,key,other})=>h("div","repo-client",icon(d.botOnly ? "bot" : "device"),
+      h("div","grow",h("strong","",name),hint(info)),h("code","",short(git.base)),
+      h("span","",other ? "已绑定 "+other : stale ? key ? "批准已变更" : "批准已撤回" :
+        !active ? "未选择" : d.online ? "在线" : "离线"))))
+  return h("section",{className:"repo-entry","data-repository":alias},
+    h("div","row",icon("git"),h("div","grow",h("strong","",repo?.name || alias),
+      h("div","repo-branch",repo?.name!==alias && repo && h("code","",alias),
+        h("span","",target?.branch || "仅登记提交"),target && h("code",{title:target.base},short(target.base)))),
+      entries.length ? button(repo ? "配置映射" : "绑定运行时",repo ? "edit" : "plus",()=>setup(ctx,row),"light") :
+        button("查看接入指南","terminal",()=>repositoryGuide(ctx),"quiet")),
+    stale && hint("Client 撤回或变更了批准。请重新选择运行时，或解除旧绑定。"),
+    entries.length ? detail : hint(label))
 }
 
 export function repositoryList(ctx) {
-  const b=ctx.board
-  const aliases=new Map((b.repositories||[]).map(r=>[r.id,[]]))
-  for(const d of b.devices.filter(d=>d.git)){
-    const key=d.git.repository
-    if(!aliases.has(key)&&!d.revoked) aliases.set(key,[])
-    aliases.get(key)?.push(d)
-  }
-  const repos=[...aliases].map(([alias,devices])=>{
-    const repo=b.repositories.find(r=>r.id===alias)
-    const active=devices.filter(d=>!d.revoked&&(!repo||repo.deviceIds.includes(d.id)))
-    const checks=[...new Set(active.map(d=>d.git.check).filter(Boolean))]
-    return h("div","repo-entry",
-      h("div","row",icon("workflow"),h("strong","truncate",repo?.name||alias),
-        repo&&repo.name!==alias&&h("code","",alias),h("span","grow"),
-        repo?h("code","",repo.branch+" · "+repo.base.slice(0,8)):hint("待配置"),
-        button("配置映射","edit",()=>setup(ctx,alias,devices,repo),"quiet")),
-      h("details","repo-clients",h("summary","",active.length+" 台可用设备　"+(checks.join("、")||"未登记测试命令")),
-        devices.map(d=>h("div","row",h("span","truncate",d.name),hint(clientInfo(d)),
-          h("span","grow"),h("code","",d.git.base.slice(0,8)),
-          hint(d.revoked?"已撤销":!active.includes(d)?"未选择":d.online?"在线":"离线")))))
-  })
-  return h("section","auto-section",h("div","row",h("h3","grow","Git 仓库"),
-    button("执行设备","device",()=>ctx.navigate("devices"),"quiet")),
-    repos.length?repos:hint("先在 Client 登记 Git 工作区，同一仓库标识的设备会归到一起。"),
-    h("details","repo-guide",h("summary","","如何登记工作区和自动发布"),
-      hint("在本机 Client 配置文件的 git 字段中填写仓库标识、远端和本地分支。登记时锁定分支提交。"),
-      h("pre","",JSON.stringify({git:{repository:"source",remote:"origin",branch:"main",
-        publish:{remote:"github",repo:"owner/repo",prefix:"dubhive-ci/",transport:"ssh"}}},null,2)),
-      hint("示例中 origin 是本机交接裸仓库，github 是开发机已授权的 GitHub SSH 远端。自动发布需要另在工单的 CI 等待中勾选。不需要时移除 publish。")))
+  const rows=catalog(ctx.board)
+  const dedicated=ctx.tab==="repositories"
+  return h("section",{className:"repo-list",id:"project-repositories"},
+    h("header","row",h("h2","grow","Git 仓库"),
+      !dedicated && button("项目仓库设置","arrow",()=>ctx.navigate("repositories"),"quiet"),
+      button("接入仓库","plus",()=>repositoryGuide(ctx),"primary","repo-guide")),
+    hint("在 Client 批准本机仓库，再为当前项目选择运行时。同一绑定一次只能使用一个仓库。"),
+    rows.length ? h("div","repo-grid",rows.map(row=>repository(ctx,row))) :
+      h("section","repo-empty",icon("git"),h("h3","","还没有可用的仓库"),
+        hint("授权运行时或智能体后，在执行机器上同步仓库列表。"),
+        button("查看工作空间运行时","device",()=>ctx.navigate("runtimes"),"light","repo-runtimes")),
+    dedicated && h("footer","row",h("span","hint","项目 ID"),h("code","truncate",ctx.board.projectId),
+      tool("复制项目 ID","copy",event=>copyRepositoryText(ctx,ctx.board.projectId,event.currentTarget),"copy-project-id"),
+      h("span","grow"),button("项目连接","workflow",()=>ctx.navigate("connections"),"quiet")))
 }

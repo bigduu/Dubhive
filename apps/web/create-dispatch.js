@@ -69,7 +69,7 @@ export function createDispatch(board, owner, acceptance, save, dependencies) {
       if (next.intake?.paused) return true
       const current = bindings(next)
       const plan = target.plan
-      if (plan.botId) return current.get(plan.botId)?.revision !== plan.botRevision
+      if (plan.botId) return current.get(plan.botId)?.revision !== plan.botRevision || !!current.get(plan.botId)?.device.git
       const flow = next.workflows.find(item => item.id === plan.workflowId)
       return flow?.revision !== plan.workflowRevision || !dispatchable(current, flow)
     },

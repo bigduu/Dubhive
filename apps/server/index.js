@@ -89,13 +89,13 @@ export function createServer({
   const events = projectEvents(access, work)
   const automations = createAutomations(db, store, access, work, layout, rules)
 
-  const repos = repositories(store,access,rules)
-  const links = createConnections(db, store, access, work, layout, rules, automations, repos)
   const library = createLibrary(db,store,access,catalog,p=>{
     work.recheck(p)
     chats.recheck(p)
     automations.recheck(p)
   })
+  const repos = repositories(store,access,rules,db)
+  const links = createConnections(db, store, access, work, layout, rules, automations, repos)
   const pool = runtimePool(db,store,policy,chats)
   const board = db.transaction((req, selected, directory) => {
     const state = access.snapshot(req, selected)
@@ -110,7 +110,7 @@ export function createServer({
       ...automations.snapshot(state), ...links.snapshot(state),
       repositories: state.projectId ? store.all(state.projectId,'repository') : [],
       ticketFields: state.projectId ? store.all(state.projectId, 'ticketField') : [],
-      ...(state.permissions.includes('manage') && {capacity:policy.capacity(state.projectId)}),
+      ...(state.permissions.includes('manage') && {capacity:policy.capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
       ...stateWork, ...work.portfolio(state, stateWork.ticketActions), ...columns, ...workflows.snapshot(state.projectId, state.permissions.includes('manage')),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
@@ -123,19 +123,26 @@ export function createServer({
       if (client[1] === 'register') return catalog.register(b,library.registered)
       const auth = catalog.authenticate(req.headers.get('authorization'), client[1])
       const original=pool.direct(auth)
-      if (client[1] === 'poll' && original) automations.tick(original.project)
+      if (client[1] === 'poll') {
+        if (original) automations.tick(original.project)
+        event.projects=repos.refresh(auth.device.id,b.gitPool)
+        for (const p of event.projects) {
+          work.recheck(p)
+          chats.recheck(p)
+          automations.recheck(p)
+        }
+      }
       if (client[1] !== 'poll' || catalog.refresh(auth, b)) {
         if (client[1] === 'poll') pool.sync(auth.device)
         if (original) Object.assign(event, { project: original.project, action: client[1] })
       }
       if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
       if (client[1] === 'publication') {
-        check(original,'没有可用的 Git 工作区授权。',403)
-        return repos.acknowledge(original,b)
+        return repos.publication(auth,original,b,event)
       }
       const result = pool.route(client[1], auth, b, event)
-      if (client[1] === 'poll' && original && b.canPublish === true && !b.executing && !result.job) {
-        const publication = repos.offer(original)
+      if (client[1] === 'poll' && b.canPublish === true && !b.executing && !result.job) {
+        const publication = repos.nextPublication(auth,original,b)
         if(publication) return {...result,publication}
       }
       if (client[1] === 'poll' && b.supportsRefresh === true && !b.executing && !result.job && auth.device.refreshId) {
@@ -175,7 +182,13 @@ export function createServer({
       return chats.command(scope, route, b)
     }
     Object.assign(event, { project: p, action: route })
-    if (route === 'repositories') return repos.save(scope,b)
+    if (route === 'repositories') {
+      const repo=repos.save(scope,b)
+      work.recheck(p)
+      chats.recheck(p)
+      automations.recheck(p)
+      return repo
+    }
     if (route === 'repositories/retry') return repos.retry(scope,b)
     if (route === 'connections') return links.command(scope,b)
     if (route === 'automations' || route.startsWith('automations/')) return automations.command(scope, route, b, links.bind)

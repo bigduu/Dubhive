@@ -392,7 +392,7 @@ export function ticketActions(ctx, id, move) {
       next.ciBlocked?.[id], preconditions.map(row => find(next.tickets, row.id)?.version),
       next.assignments.find(a => a.ticketId === id && a.canContinue)?.id,
       prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
-        next.devices.map(item => [item.id, item.revoked, item.defaultHarnessId, item.harnesses])],
+        next.devices.map(item => [item.id, item.revoked, item.defaultHarnessId, item.harnesses,item.checkoutId,item.repositoryUnavailable])],
       (waiting || current === "running") && find(next.devices, last.deviceId)?.online,
       (waiting || current === "backlog") && next.intake?.revision, (move?.columnId || current === "backlog") && next.boardColumns],
     live: !move && (waiting || ciBlocked || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,

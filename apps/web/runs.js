@@ -1,11 +1,6 @@
 import { badge, button, executionLocation, h, hint, icon, select, stamp, warning } from "./ui.js"
 import { workflowLibrary } from "./workflows.js"
-import { bindings, mayInvoke } from "./harnesses.js"
-
-const bound = (bots, step) => {
-  const bot = bots.get(step.botId)
-  return bot?.revision === step.botRevision ? bot : null
-}
+import { bindings, boundStep as bound, mayInvoke } from "./harnesses.js"
 
 export function dispatchable(bots, flow) {
   return !flow.disabled && flow.steps.every(step => !!bound(bots, step))
@@ -59,7 +54,7 @@ export function planPreview(bots, flow) {
     const binding = route[index]
     const git = binding?.device.git
     return h("li", "run-stage", marker(index), h("div", "grow",
-      !binding ? warning(step.name + " · 智能体版本、设备或执行端有变化，请项目管理员在工作流库重新确认绑定。") :
+      !binding ? warning(step.name + " · 智能体版本、设备、仓库或执行端有变化，请项目管理员在工作流库重新确认绑定并保存。") :
         h("details", "run-info",
           h("summary", "", h("span", "run-line", h("strong", "", step.name),
             h("span", "grow truncate", binding.name),

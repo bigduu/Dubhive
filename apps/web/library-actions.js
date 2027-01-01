@@ -84,6 +84,7 @@ export function libraryCreate(ctx,kind,item) {
         h("strong","",mcp ? "登记 MCP 服务" : "附加本机能力"),
         hint("在连接命令末尾加 --config /path/to/config.json，指定本机 MCP 服务与允许的工具。地址和凭据保存在本机。"),
         !mcp && hint("如果只需登记本机 Skill，可改用 --skill ./SKILL.md。"))),
+      !mcp && hint("可在项目的 Git 仓库设置中复制项目 ID 并查看多仓库配置示例。"),
       hint("连接后可以直接配置智能体。单独共享 MCP 或本地 Skill 时，先将运行时授权给目标项目。")],
     actions:[button("添加运行时","plus",()=>registerDevice(scope),"primary")]})
 }

@@ -143,14 +143,14 @@ test('shared assignment identifiers, working files, providers and cold resumes s
   assert.equal(JSON.stringify(requests).includes(home), false);
 }, 15000);
 
-test('shared jobs require exact routing, never enter Git and reject borrowed or replaced workspaces', async () => {
+test('shared jobs reject unapproved Git access and borrowed or replaced workspaces', async () => {
   const { root, home, workspace, requests, journal, profile, job } = await fixture();
   for (const patch of [{ bindingId: undefined }, { bindingId: '../other' }, { projectId: WORKSPACE_ID },
     { bindingId: profile.deviceId },
     { projectId: 'other' }, { git: { mode: 'write' } }, { id: localKey(job.bindingId, job.id) }]) {
     await assert.rejects(execute(journal, profile, { ...job, ...patch }), /不匹配/);
   }
-  await assert.rejects(execute(journal, { ...profile, git: {} }, job), /不匹配/);
+  await assert.rejects(execute(journal, { ...profile, git: {} }, { ...job, git: { mode: 'write' } }), /不匹配/);
   await assert.rejects(execute(journal, { ...profile, projectId: WORKSPACE_ID },
     { ...job, projectId: WORKSPACE_ID, bindingId: undefined }), /不匹配/);
   await execute(journal, profile, job);

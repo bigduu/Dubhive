@@ -20,7 +20,7 @@ function dispatchPreview(ctx,ticket,flow,lane,label) {
       planPreview(bots,flow),hint("将立即按上述流程派工。后续由执行结果驱动，最终交付仍需人工验收。")],
     actions:[submit("确认并派工","send")],
     watch:b=>[b.workflowSettings,b.intake.revision,b.tickets.find(t=>t.id===ticket.id)?.version,b.bots,
-      b.workflows.find(f=>f.id===flow.id)?.revision,b.devices.map(d=>[d.id,d.revoked,d.harnesses])],
+      b.workflows.find(f=>f.id===flow.id)?.revision,b.devices.map(d=>[d.id,d.revoked,d.harnesses,d.checkoutId,d.repositoryUnavailable])],
     onSubmit:()=>({path:"tickets/"+ticket.id+"/dispatch",data,success:"已交给 "+flow.name}),
   })
 }

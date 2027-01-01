@@ -4,8 +4,7 @@ import { join, sep } from 'node:path';
 import { privateDirectory } from '../../packages/acp/session-home.js';
 import { check, label } from './local.js';
 import { WORKSPACE_ID } from '../../packages/resource-wire.js';
-
-const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
+import { repositoryFor, uuid } from './repositories.js';
 
 // Control characters cannot occur in validated wire identifiers. Keep all
 // pre-existing local keys unchanged, even when a profile is upgraded in place.
@@ -22,17 +21,21 @@ export function wireKey(row) {
 export function authorizedJob(profile, job) {
   if (!label(job?.id) || !Number.isSafeInteger(job.generation) || job.generation < 1) return false;
   if (job.projectId === WORKSPACE_ID) return false;
-  if (job.bindingId === undefined) return job.projectId === profile.projectId;
+  if (job.bindingId === undefined) return job.projectId === profile.projectId && job.repositoryKey === undefined;
   // Reauthorization to the old project can use a new binding. It must
   // receive the same fresh workspace as a grant to any other project.
-  return !profile.git && !job.git && uuid(job.projectId) && uuid(job.bindingId) &&
-    job.bindingId !== profile.deviceId;
+  return uuid(job.projectId) && uuid(job.bindingId) && job.bindingId !== profile.deviceId &&
+    (job.git ? uuid(job.repositoryKey) : job.repositoryKey === undefined);
 }
 
 // Only a local record can select an existing working directory. Distinct
 // conversations in the same project do not share files. A native resume uses
 // the original directory and fails closed if it was replaced or removed.
 export async function sharedProfile(journal, profile, job) {
+  if (job.git) {
+    const { projectId, workspace, git } = repositoryFor(journal, job);
+    return { ...profile, projectId, workspace, git };
+  }
   const thread = job.thread ? job.thread.id : job.id;
   const key = localKey(job.bindingId, thread);
   const missing = '共享任务的独立工作目录不可用，请核对 Client 本机数据。';
@@ -52,5 +55,5 @@ export async function sharedProfile(journal, profile, job) {
   const identity = await privateDirectory(path);
   if (previous) check(previous.identity === identity, missing);
   else journal.saveSharedWorkspace(key, slot, identity);
-  return { ...profile, projectId: job.projectId, workspace: { path, real: path, identity } };
+  return { ...profile, git: undefined, projectId: job.projectId, workspace: { path, real: path, identity } };
 }

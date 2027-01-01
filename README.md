@@ -29,7 +29,7 @@ Open **团队 · 智能体** even in an empty workspace. Pair a runtime, create 
 
 A grant does not give anyone project access. Calling an agent requires project dispatch permission and membership in its invocation policy. A private agent is owner-only. The resource owner or target manager can revoke the project grant. Editing a workspace agent withdraws its old grants. A change to a Skill leaves previously approved versions pinned. A runtime grant gives no local tools. Grant each local Skill or MCP group after the runtime, or authorize a configured agent with its own scoped dependencies.
 
-On first launch the server transactionally migrates the existing database. Back up SQLite before switching versions. Keep the existing Client home. Old project handles, device credentials, version history and session IDs are preserved. Existing creators retain ownership. For records without a creator, migration uses the earliest active direct project owner. Upgrade non-Git Clients in place before using additional projects. Git checkouts stay local to their existing project. New shared executions have separate working directories and use the project, binding and thread to verify native resume. For OS-level isolation use separate accounts or VMs.
+On first launch the server transactionally migrates the existing database. Back up SQLite before switching versions. Keep the existing Client home. Old project handles, device credentials, version history and session IDs are preserved. Existing creators retain ownership. For records without a creator, migration uses the earliest active direct project owner. Upgrade Clients in place before using additional projects. Existing direct Git registrations retain their original checkout settings. New shared executions have separate working directories and use the project, binding and thread to verify native resume. For OS-level isolation use separate accounts or VMs.
 
 ## Coordinate human work and agent execution
 
@@ -115,6 +115,12 @@ Automatic returns preserve the latest write and include earlier reviews and test
 - Under **交付物与附件**, preview, download or link to each attempt's delivery and QA report. Uploading the same filename creates a version. Each ticket accepts 64 uploads of up to 1 MiB each in UTF-8 text (txt, md, log, csv, json, patch, diff), PNG or JPEG. Uploaded files stay available to project members and are excluded from agent prompts.
 
 ### Git handoff and QA
+
+A single Workspace runtime can serve multiple projects. Grant the runtime or agent to each project and open **Git 仓库** in that project. Copy the project ID from its setup guide. On the Client, combine the local approvals into a single [repositories configuration](README.zh-CN.md#git-交接和实测). Each entry has a project UUID, an absolute workspace path, and the Git configuration shown below. Each repository needs an approved local bare or SSH handoff remote.
+
+Run `dubhive repositories` to inspect approvals and `dubhive repositories sync --config /absolute/path/repositories.json` to replace the entire list. Keep every active approval in the file. An empty array withdraws all shared repositories. Project managers choose the branch, pinned base and runtime bindings from the matching approvals. A project-local binding selects one repository at a time. Changing an approval invalidates its mapping and requires the affected workflows to be saved again. Existing native threads never move to another checkout. Test programs and remotes stay local to the Client. Use trusted repositories and separate OS accounts for workloads that require a filesystem sandbox.
+
+Legacy single-repository registration remains available for a direct project connection.
 
 1. Prepare a trusted shared Git repository. Each client needs its own working clone, pairing code and `DUBHIVE_CLIENT_HOME`. Use the clone root as the workspace. Only regular files are supported. Symlinks and submodules are excluded. This QA example runs on the host of the bare repository. See [Dispatch across machines](#dispatch-across-machines) for remote clients.
 2. Pass `--config /absolute/path/qa.json` when running `connect`. Replace the base below with the full 40-character output of `git rev-parse HEAD` and set the actual executable path. Use the same repository alias and base for each client. Only the test client needs `check`.

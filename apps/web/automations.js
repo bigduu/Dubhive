@@ -74,7 +74,7 @@ function createRule(ctx, state, original) {
       h("div", "stack", target.field, target.preview,
         hint("每次触发都会按左侧模板新建工单，并直接派给所选版本。请核对调用范围和执行设备。")))],
     actions: [submit(original?"保存修改":"创建并开启", "check")],
-    watch: b => [b.bots, b.workflows, b.devices.map(d => [d.id, d.revoked, d.harnesses])],
+    watch: b => [b.bots, b.workflows, b.devices.map(d => [d.id, d.revoked, d.harnesses, d.checkoutId, d.repositoryUnavailable])],
     onSubmit(data) {
       const rule = { name: data.get("name"), kind: original?.kind || data.get("kind"), dispatch: target.payload(),
         template: Object.fromEntries(["title", "description", "acceptance"].map(key => [key, data.get(key)])) }

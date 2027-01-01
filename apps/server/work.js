@@ -381,6 +381,7 @@ export function createWork(db, store, access, workflows, rules) {
   // A claim can outlive a Bot edit. Check again before the client binds its
   // session, without preventing an already bound execution from reporting.
   function launchBlocked(p, a, device) {
+    if (device.repositoryUnavailable || a.checkoutId!==device.checkoutId) return true
     if (a.sessionId) return false
     return a.thread?.previousId || a.autonomy || a.squadPlanId ? !!dispatch.blocked(p, a, device) : harnessChanged(device, a)
   }

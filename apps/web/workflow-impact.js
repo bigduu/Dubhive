@@ -49,6 +49,11 @@ export function impactPreview(flow,read) {
     const {pinned,references,defaultFlow} = revisionImpact(board,flow)
     const draft = read()
     const diff = changes(flow,draft)
+    if (flow.steps.some((step,index)=>{
+      const bot=board.bots.find(b=>b.id===draft.steps[index]?.botId)
+      const device=bot && board.devices.find(d=>d.id===bot.deviceId)
+      return device && step.checkoutId!==device.checkoutId
+    })) diff.push("保存后使用当前项目的新仓库绑定。")
     const route = draft.steps.flatMap(s=>[s.boardStage || s.name || "未命名",
       ...(s.reviewRequired ? [s.humanStep?.name || "人工审查"] : [])])
     root.replaceChildren(h("h3","","保存影响 · v"+flow.revision+" → v"+(flow.revision+1)),
