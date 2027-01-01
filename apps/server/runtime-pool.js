@@ -4,16 +4,24 @@ import { check, current } from './data.js'
 // Use the same project-scoped presence for the board and for orphan
 // resolution. The machine heartbeat belongs to its physical registration,
 // not to any specific alias, and stops being visible after withdrawal.
-export function runtimeSeen(db,project) {
+export function runtimeSeen(db,project,clientGroups) {
   if (project===WORKSPACE_SCOPE) {
     const rows=db.query(`SELECT c.binding,d.seen FROM workspace_chat_bindings c JOIN devices d ON d.device=c.device
       JOIN workspace_resources r ON r.id=c.device AND r.owner=c.owner JOIN access_users u ON u.id=r.owner
       WHERE NOT u.disabled AND NOT json_extract(r.body,'$.revoked') AND json_extract(r.body,'$.sharedProjects')`).all()
     return new Map(rows.map(r=>[r.binding,r.seen]))
   }
-  const rows = db.query(`SELECT g.binding,d.seen FROM resource_grants g JOIN devices d ON d.device=g.device
+  const rows = db.query(`SELECT g.binding,g.device,d.seen FROM resource_grants g JOIN devices d ON d.device=g.device
     WHERE g.target=? AND g.revokedAt IS NULL AND g.binding IS NOT NULL AND g.kind IN ('runtime','bot')
       AND (g.binding<>g.device OR (g.kind='runtime' AND g.target=d.project))`).all(project)
+  if (clientGroups) {
+    // Group aliases only within this response. Never publish a source device ID.
+    const groups = new Map()
+    for (const {binding,device} of rows) {
+      if (!groups.has(device)) groups.set(device,groups.size)
+      clientGroups.set(binding,groups.get(device))
+    }
+  }
   return new Map(rows.map(r=>[r.binding,r.seen]))
 }
 

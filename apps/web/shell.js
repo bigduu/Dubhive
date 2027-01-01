@@ -1,3 +1,4 @@
+import { activeClients } from "./client-groups.js"
 import { ticketCode } from "./ticket-code.js"
 import { renderWork } from "./work.js"
 import { accountDialog } from "./account.js"
@@ -193,7 +194,7 @@ export function renderShell(ctx, project) {
       button("搜索项目和工单", "search", () => findWork(ctx), "status-action"))
     return
   }
-  const active = b.devices.filter(d => !d.revoked && d.online).length
+  const active = activeClients(b.devices).filter(d => d.online).length
   document.querySelector("#statusline").replaceChildren(...[
     project && button(active + " 台设备在线", "device", () => navigate("devices"), "status-action"),
     button("搜索工作空间", "search", () => findWork(ctx), "status-action"),

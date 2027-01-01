@@ -1,3 +1,4 @@
+import { activeClients } from "./client-groups.js"
 import { packageFiles, lengthOf, downloadPack } from "./skill-package.js"
 import { badge, block, button, empty, field, h, hint, icon, stamp, submit, tool } from "./ui.js"
 
@@ -261,7 +262,7 @@ function command(ctx,help,code) {
 }
 
 export function cliGuide(ctx, download, connect) {
-  const devices=ctx.board.devices.filter(d=>!d.revoked)
+  const devices=activeClients(ctx.board.devices)
   const online=devices.filter(d=>d.online).length
   const manage=ctx.can("manage")
   const step=(number,title,...body)=>h("section","cli-guide-step",h("span","step-count",number),h("div","grow",h("h3","",title),body))

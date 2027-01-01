@@ -164,7 +164,8 @@ export function createCatalog(db, store, access) {
 
   function snapshot(project, manage, userId) {
     const dispatch = access.allowed(userId, project, 'dispatch')
-    const seen = runtimeSeen(db,project)
+    const clientGroups = new Map()
+    const seen = runtimeSeen(db,project,clientGroups)
     const imported = new Map(db.query(`SELECT json_extract(pin.value,'$.id') id, g.kind FROM resource_grants g, json_each(g.refs) pin
       WHERE g.target=? AND g.revokedAt IS NULL`).all(project).map(s=>[s.id,s.kind]))
     const readOnly = new Set(manage ? db.query(`SELECT r.id FROM workspace_resources r
@@ -190,7 +191,7 @@ export function createCatalog(db, store, access) {
           delete d.repositoryKey
         }
         if (hiddenDevices.has(d.id)) Object.assign(d,{skills:[],mcp:[]})
-        return { ...d, lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
+        return { ...d, clientGroup:clientGroups.get(d.id), lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
           online: Boolean(!d.revoked && stamp && stamp > Date.now() - 20000) }
       }),
       bots,

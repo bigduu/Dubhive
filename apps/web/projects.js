@@ -1,3 +1,4 @@
+import { activeClients } from "./client-groups.js"
 import { ticketCode } from "./ticket-code.js"
 import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.js"
 import { ticketDestinations } from "./workspace-context.js"
@@ -71,7 +72,7 @@ function section(ctx, key, title, body, action, count) {
 function resources(ctx, compact = false) {
   const { board: b, navigate, can } = ctx
   const manage = can("manage")
-  const devices = b.devices.filter(d => !d.revoked)
+  const devices = activeClients(b.devices)
   const online = devices.filter(d => d.online)
   const step = (tab, glyph, label, items, empty, count) => button([
     icon(glyph), h("span", "", label), h("span", "truncate grow", items.length
@@ -81,7 +82,7 @@ function resources(ctx, compact = false) {
   return section(ctx, compact ? "panelResources" : "resources", "项目资源",
     h("div", "section-list",
       step("bots", "bot", "智能体", b.bots, "配置智能体"),
-      step("skills", "skill", "Skill", [...(b.projectSkills ?? []),...devices.flatMap(d=>d.skills)], "添加工作指引"),
+      step("skills", "skill", "Skill", [...(b.projectSkills ?? []),...b.devices.filter(d=>!d.revoked && !d.botOnly).flatMap(d=>d.skills)], "添加工作指引"),
       step("devices", "device", "执行设备", devices, "连接工作区", online.length + " / " + devices.length + " 在线"),
       step("knowledge", "book", "知识库", b.knowledge, "添加知识")),
     manage && tool("新建智能体", "plus", () => ctx.newAgent()))

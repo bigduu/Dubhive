@@ -1,3 +1,4 @@
+import { activeClients } from '../apps/web/client-groups.js'
 import { test, expect } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -211,4 +212,24 @@ test('workspace consent on a project-created agent preserves the direct grant an
     expect(projected.workspaceShared).toBeUndefined()
     expect(projected.sharingRevision).toBeUndefined()
   }
+})
+
+test('one Client appears once across independent project bindings, preferring an explicit runtime', async()=>{
+  await using f=await setup()
+  const {owner,b,bot,base,write,a,grant,deviceId}=f
+  await f.poll()
+  const second=await write(a,'bots',{...base,name:'第二位编辑'})
+  const firstGrant=await grant('bot',bot.id)
+  const secondGrant=await grant('bot',second.id)
+  const aliases=(await owner.board(b)).devices
+  expect(aliases).toHaveLength(2)
+  expect(firstGrant.bindingId).not.toBe(secondGrant.bindingId)
+  expect(activeClients(aliases)).toHaveLength(1)
+  const runtime=await grant('runtime',deviceId)
+  const {devices}=await owner.board(b)
+  expect(JSON.stringify(devices)).not.toContain(deviceId)
+  expect(activeClients(devices).map(d=>d.id)).toEqual([runtime.bindingId])
+  expect(activeClients([...devices].reverse())[0].skills).toEqual([])
+  const sameName={id:uid(),name:aliases[0].name}
+  expect(activeClients([...devices,sameName])).toHaveLength(2)
 })

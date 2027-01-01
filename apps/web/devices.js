@@ -1,4 +1,5 @@
 import { badge, block, button, empty, executionLocation, h, hint, icon, stamp } from "./ui.js"
+import { activeClients, clientKey } from "./client-groups.js"
 import { inventory } from "./harnesses.js"
 
 const available = d=>d.revoked ? [] : d.harnesses?.filter(x=>x.status==="ready").map(x=>x.name) ?? [d.harness]
@@ -17,8 +18,10 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
     history.replaceState(history.state,"",url)
     ctx.redraw()
   })(),"quiet")
-  const users = d => board.bots.filter(b=>b.deviceId===d.id)
-  const active = board.devices.filter(d=>!d.revoked)
+  const groups = new Map(board.devices.map(d=>[d.id,clientKey(d)]))
+  const users = d => board.bots.filter(b=>groups.get(b.deviceId)===clientKey(d))
+  const active = activeClients(board.devices)
+  const revoked = board.devices.filter(d=>d.revoked)
   if (id) {
     const d = board.devices.find(d=>d.id===id)
     if(!d) return [empty("device","本项目中没有该设备",null,back())]
@@ -39,6 +42,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
           d.refreshId ? hint("已请求重新发现 · 等待 Client 空闲") :
           button("重新发现执行端","refresh",refresh,"light","refresh-harnesses"),
           d.refreshedAt && hint("上次刷新 "+stamp(d.refreshedAt))),
+        d.botOnly && hint("下方仅展示当前智能体授权的工具，其他智能体的配置请在各自详情中查看。"),
         h("h3","","本地 Skill"),links(d.skills,skill=>button([skill.name,badge(skill.version)],"skill",
           ()=>ctx.openResource("skills","skill",d.id+"/"+skill.id),"skill-history")),
         h("h3","","MCP 连接"),links(d.mcp,m=>row(m.name,m.tools.join("、"))),
@@ -58,7 +62,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
   const tabs = h("div","skill-tabs")
   const directory = h("div","device-directory")
   function show() {
-    const rows = board.devices.filter(d=>(state.filter==="revoked"?d.revoked:!d.revoked && (state.filter==="active" || d.online)) &&
+    const rows = (state.filter==="revoked" ? revoked : active).filter(d=>(state.filter!=="online" || d.online) &&
       (title(d)+" "+[d.harness,...(d.harnesses??[]).map(x=>x.name)].join(" ")).toLowerCase().includes(state.term.toLowerCase().trim()))
     for (const tab of tabs.children) tab.setAttribute("aria-pressed",tab.value===state.filter)
     directory.replaceChildren(...(rows.length ? rows.map(d=>{
@@ -73,7 +77,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
       board.devices.length?"调整搜索内容或切换设备状态。":manage?"可授权工作空间运行时，或在本项目内注册设备。":"请联系项目管理员登记。")]))
   }
   for(const [value,label] of [["active","已登记 "+active.length],["online","在线 "+active.filter(d=>d.online).length],
-    ["revoked","已撤销 "+(board.devices.length-active.length)]]) {
+    ["revoked","已撤销 "+revoked.length]]) {
     const tab=button(label,null,()=>{state.filter=value;show()},"quiet")
     tab.value=value
     tabs.append(tab)
