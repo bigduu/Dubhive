@@ -15,7 +15,7 @@ export function ticketFiles(ctx) {
     files.hidden = !items.length
     files.replaceChildren(...items.map(item=>h("div","row",
       h("span","truncate grow",item.file.name), hint(item.error || (item.base64 ? Math.ceil(item.file.size/1024)+" KiB" : "读取中…")),
-      tool("移除 "+item.file.name,"close",()=>{
+      tool("移除 "+item.file.name,"cross",()=>{
         items.splice(items.indexOf(item),1)
         if (!items.length) changed=false
         draw()
