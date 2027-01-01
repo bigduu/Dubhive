@@ -25,7 +25,7 @@ async function fixture() {
   const owner = await account('本人'), colleague = await account('协作者')
   const {code} = await owner.request('library/pair',{})
   const {token,deviceId} = await owner.client('register',{code,name:'工作机',harness:'ACP',workspace:'原有工作目录',
-    supportsMcp:true,mcp:[{name:'本机工具',id:'local-tool',tools:['read']}]})
+    skills:[{id:'local-style',name:'本机排版',version:'7'}],supportsMcp:true,mcp:[{name:'本机工具',id:'local-tool',tools:['read']}]})
   const {client} = connection(server,token)
   const native = {sharedProjects:true,sessions:true,nativeSessions:true,models:true}
   const poll = async executing => (await client('poll',{...native,executing})).job
@@ -226,6 +226,7 @@ test('member use grants are explicit, pinned, non-transferable and revocable acr
   const project=await admin.request('projects',{name:'未获授权的项目'})
   await admin.project(project,'grants',{subjectType:'user',subjectId:colleague.id,role:'owner'})
   await grant('mcp',409)
+  await grant('localSkill',409)
   await grant('runtime',404,admin)
   await build(data,404)
   const runtime=await grant('runtime')
@@ -237,6 +238,9 @@ test('member use grants are explicit, pinned, non-transferable and revocable acr
   const mcp=await grant('mcp')
   await build(data,404)
   const skill=await grant('skill')
+  data.skills=[{id:'local-style',version:'7'}]
+  await build(data,404)
+  await grant('localSkill')
   const doc=(await library(owner)).projectSkills[0]
   await post(owner,'library/skills',{...doc,text:'新版本仅所有者可见',name:'保密文件'})
   const directory=await library(colleague)
@@ -256,6 +260,7 @@ test('member use grants are explicit, pinned, non-transferable and revocable acr
   const job=await poll()
   expect(job.prompt).toContain('内部文字要求')
   expect(job.mcp).toEqual(data.mcp)
+  expect(job.skills).toEqual(data.skills)
   const claim=await start(job)
   await remove('mcp',mcp.id)
   await grant('mcp')
@@ -272,5 +277,5 @@ test('member use grants are explicit, pinned, non-transferable and revocable acr
   await remove('runtime',runtime.id)
   expect((await library(colleague)).devices).toEqual([])
   await grant('runtime')
-  expect((await library(colleague)).devices[0].mcp).toEqual([])
+  expect((await library(colleague)).devices[0]).toMatchObject({mcp:[],skills:[]})
 })

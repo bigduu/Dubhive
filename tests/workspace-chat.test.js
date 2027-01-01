@@ -95,12 +95,38 @@ test('workspace conversations run before the first project, cold resume and stay
     expect(board.tickets.find(t=>t.id===shared.id)).toMatchObject({title:ticket.title,description:ticket.description})
     expect(JSON.stringify(board)).not.toContain(input.message)
     expect(board.bots).toEqual([])
+
+    // Same agent, same Client and workspace, two users. Each gets a
+    // different native session and folder, even after a Client restart.
+    const enabled=await command('bots',{...bot,allowChat:true})
+    const peerMessage='只在同事自己的独立对话中讨论'
+    const peerChat=await chat(peer,'send',{...input,message:peerMessage})
+    const fourth=await poll()
+    expect(fourth.bindingId).toBe(first.bindingId)
+    expect(fourth.thread.id).not.toBe(first.thread.id)
+    const peerSession=await run(fourth)
+    expect(peerSession).not.toBe(firstSession)
+    expect(folder(fourth)).not.toBe(directory)
+    expect(calls()).not.toContain(peerMessage)
+    await chat(owner,peerChat.id+'/read',{},404)
+    journal.close()
+    journal=openJournal(home)
+    const [context]=await index(peer)
+    expect(context.chats[0].id).toBe(peerChat.id)
+    await chat(peer,'send',{...input,message:'仅续接同事本人',chatId:peerChat.id,revision:context.chats[0].revision})
+    const next=await poll()
+    expect(next.prompt).toBe('仅续接同事本人')
+    expect(await run(next)).toBe(peerSession)
+    expect(folder(next)).toBe(folder(fourth))
+    await command('bots',{...enabled,allowChat:false})
+    expect((await index(peer))[0].chats[0].canSend).toBe(false)
+    expect((await index(owner))[0].chats[0].canSend).toBe(true)
   } finally {
     journal.close()
     await server.stop()
     rmSync(root,{recursive:true,force:true})
   }
-})
+},20000)
 
 test('model selection and bot revision are enforced even while the private Client holds a claim', async () => {
   const home = mkdtempSync(join(tmpdir(),'dubhive-chat-claim-'))
