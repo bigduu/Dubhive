@@ -24,7 +24,7 @@ export function workspaceExecution(db, records) {
     const shared = bot.workspaceShared === true
     const binding = row.binding ?? (row.isolated ? resources.binding(row.device) : null)
     return {...bot, ownerId:row.owner, ownerName:row.ownerName, deviceId:binding, workspaceShared:shared,
-      access:shared ? bot.access : {mode:'private', memberIds:[]},
+      access:shared || bot.allowChat ? bot.access : {mode:'private', memberIds:[]},
       missingBinding:!!(bot.missingBinding || row.disabled || !binding || !row.isolated ||
         row.revoked || bot.projectSkills?.some(pin=>!pinned.get(pin.id,row.owner)))}
   }
@@ -72,6 +72,7 @@ export function workspaceExecution(db, records) {
         Object.assign(item,{instructions:'',skills:[],mcp:[],projectSkills:[]})
         delete item.modelId
         delete item.sharingRevision
+        delete item.chatRevision
       } else for (const pin of bot.projectSkills ?? []) {
         const doc = resources.read(pin.id).body
         projectSkills.set(doc.id,{id:doc.id,name:doc.name,revision:doc.revision,

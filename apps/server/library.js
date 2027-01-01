@@ -7,7 +7,7 @@ import { directory } from './workspace-directory.js'
 import { workspaceGrants } from './workspace-grants.js'
 
 // Compare server-validated values only. The member list denotes a set.
-function recipe({revision,updatedAt,workspaceShared,sharingRevision,access,...config}) {
+function recipe({revision,updatedAt,workspaceShared,allowChat,chatRevision,sharingRevision,access,...config}) {
   return {...config,access:{...access,memberIds:[...access.memberIds].sort()}}
 }
 
@@ -58,11 +58,15 @@ export function createLibrary(db, store, access, catalog, recheck) {
     bot.ownerId=user.id
     bot.workspaceShared=data.workspaceShared===undefined ? prior?.workspaceShared ?? false : data.workspaceShared
     check(typeof bot.workspaceShared==='boolean','请选择是否允许工作空间成员使用。')
-    if (bot.workspaceShared) {
+    bot.allowChat=data.allowChat===undefined ? prior?.allowChat ?? false : data.allowChat
+    check(typeof bot.allowChat==='boolean','请选择是否允许个人对话。')
+    if (bot.workspaceShared || bot.allowChat) {
       check(bot.access.mode!=='private','仅自己可用的智能体不能共享到工作空间。')
       check(device?.sharedProjects,'请先绑定支持隔离工作目录的 Client。',409)
     }
-    const changed=prior && bot.workspaceShared !== (prior.workspaceShared ?? false)
+    const chatChanged=prior && bot.allowChat !== (prior.allowChat ?? false)
+    bot.chatRevision=(prior?.chatRevision ?? 0)+(chatChanged ? 1 : 0)
+    const changed=chatChanged || (prior && bot.workspaceShared !== (prior.workspaceShared ?? false))
     bot.sharingRevision=sharingRevision+(changed ? 1 : 0)
     if (prior) {
       const links=rules.byResource.all(bot.id)
@@ -75,7 +79,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
       } else event.projects=rules.revokeAll(links)
     }
     resources.save('bot',user.id,bot)
-    if (bot.workspaceShared || prior?.workspaceShared) event.project=WORKSPACE_SCOPE
+    if (bot.workspaceShared || prior?.workspaceShared || bot.allowChat || prior?.allowChat) event.project=WORKSPACE_SCOPE
     if (prior) {
       recheck(WORKSPACE_SCOPE)
       if (bot.revision===prior.revision) for (const p of event.projects) recheck(p)

@@ -1,6 +1,6 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { runtimeSeen } from './runtime-pool.js'
-import { canInvoke } from './bot-access.js'
+import { canInvoke, canChat } from './bot-access.js'
 
 export function describe(resource, read) {
   const {kind,body:r}=resource
@@ -18,7 +18,7 @@ export function describe(resource, read) {
   if (kind==='mcp') item.tools=r.tools
   if (kind==='skill') item.description=r.description
   if (kind==='bot') Object.assign(item,{
-    description:r.description,modelId:r.modelId,sharingRevision:r.sharingRevision??0,workspaceShared:r.workspaceShared===true,personal:r.access?.mode==='private',
+    description:r.description,modelId:r.modelId,sharingRevision:r.sharingRevision??0,workspaceShared:r.workspaceShared===true,allowChat:r.allowChat===true,personal:r.access?.mode==='private',
     harness:d?.harnesses?.find(h=>h.id===r.harnessId)?.name ?? d?.harness,
     skills:[...(r.projectSkills??[]).map(s=>read(s.id)?.body.versions?.find(v=>v.revision===s.revision)?.name),
       ...(r.skills??[]).map(s=>d?.skills.find(m=>m.id===s.id)?.name)].filter(Boolean),
@@ -33,7 +33,7 @@ export function describe(resource, read) {
 // directory. Do not put another owner's recipe in the studio's editable list.
 function sharedAgents(db,store,user) {
   const agents=store.all(WORKSPACE_SCOPE,'bot').filter(bot=>bot.ownerId!==user.id &&
-    bot.workspaceShared && canInvoke(bot,user.id))
+    (canInvoke(bot,user.id) || canChat(bot,user.id)))
   if (!agents.length) return []
   const seen=runtimeSeen(db,WORKSPACE_SCOPE)
   return agents.map(bot=>{
@@ -42,7 +42,7 @@ function sharedAgents(db,store,user) {
     return {id:bot.id,resourceId:bot.id,kind:'bot',name:bot.name,description:bot.description,
       ownerId:bot.ownerId,ownerName:bot.ownerName,revision:bot.revision,
       deviceName:device.name,harness:selected?.name ?? device.harness,online:seen.get(device.id)>Date.now()-20000,
-      projectId:null,grants:[],workspaceShared:true,canInvoke:true,canEdit:false,canShare:false}
+      projectId:null,grants:[],workspaceShared:bot.workspaceShared,allowChat:canChat(bot,user.id),canInvoke:canInvoke(bot,user.id),canEdit:false,canShare:false}
   })
 }
 

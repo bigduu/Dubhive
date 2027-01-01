@@ -1,6 +1,6 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, field, id, now, requireRole } from './data.js'
-import { canInvoke } from './bot-access.js'
+import { canInvoke, canChat } from './bot-access.js'
 import { selectHarness } from './harnesses.js'
 import { threadFor } from './threads.js'
 import { resolveProjectSkills, skillInstructions } from './project-skills.js'
@@ -23,7 +23,7 @@ export function createChats(db, store, access, work, layout) {
 
   function target(p, actor, botId, revision) {
     const bot = store.get(p, 'bot', botId)
-    if (p === WORKSPACE_SCOPE) check(bot.ownerId === actor && canInvoke(bot,actor),'找不到可用的工作空间资源。',404)
+    if (p === WORKSPACE_SCOPE) check(canChat(bot,actor),'找不到可用的工作空间资源。',404)
     else check(canInvoke(bot, actor), '没有调用此智能体的权限。', 403)
     if (revision !== undefined) current(bot.revision, revision)
     const device = store.get(p, 'device', bot.deviceId)
@@ -32,9 +32,12 @@ export function createChats(db, store, access, work, layout) {
     return { bot, device, harness }
   }
 
+  // A withdrawn chat consent retires shared sessions even when re-enabled.
+  const consent = (p,bot,actor) => p===WORKSPACE_SCOPE && bot.ownerId!==actor ? bot.chatRevision : undefined
   function authorized(p, chat) {
     try {
-      const { device, harness } = target(p, chat.actor, chat.botId, chat.botRevision)
+      const { bot, device, harness } = target(p, chat.actor, chat.botId, chat.botRevision)
+      if (chat.chatRevision !== consent(p,bot,chat.actor)) return false
       return device.id === chat.deviceId && harness.name === chat.harness && harness.id === chat.harnessId
     } catch (e) {
       if (e.status) return false
@@ -68,20 +71,22 @@ export function createChats(db, store, access, work, layout) {
   // Use the same per-user query and execution policy as a direct chat.
   // An index entry never carries messages, prompts, recipes, or device grants.
   function personalIndex({user, projects}, projectActions) {
-    // Only owners may correlate private workspace agents with project aliases.
+    // Reveal an alias only if both contexts grant this actor permission to chat.
     const aliases = new Map(db.query(`SELECT CASE WHEN g.direct THEN g.resource ELSE g.id END alias,
       r.id resource FROM resource_grants g JOIN workspace_resources r ON r.id=g.resourceId
-      WHERE r.owner=? AND g.kind='bot' AND g.revokedAt IS NULL`).all(user.id).map(r=>[r.alias,r.resource]))
+      WHERE g.kind='bot' AND g.revokedAt IS NULL`).all().map(r=>[r.alias,r.resource]))
+    const accessible = new Set()
     const contexts = [{id:WORKSPACE_SCOPE}, ...projects.filter(p => projectActions[p.id].dispatch)]
     return contexts.flatMap(({id:projectId}) => {
       const personal = projectId === WORKSPACE_SCOPE
       const bots = []
       for (const candidate of store.all(projectId,'bot')) {
-        if (personal && candidate.ownerId!==user.id) continue
         try {
           const {bot,device,harness} = target(projectId,user.id,candidate.id)
+          if (personal) accessible.add(bot.id)
+          const alias=aliases.get(bot.id)
           bots.push({id:bot.id,name:bot.name,revision:bot.revision,description:bot.description ?? '',
-            workspaceBotId:personal ? bot.id : aliases.get(bot.id),
+            workspaceBotId:personal ? bot.id : accessible.has(alias) ? alias : undefined,
             device:{name:device.name},harness:{name:harness.name}})
         } catch (err) {
           if (![403,404,409].includes(err.status)) throw err
@@ -105,7 +110,7 @@ export function createChats(db, store, access, work, layout) {
     const chat = input.chatId ? own(p, actor, input.chatId) : {
       id:id(), actor, title:[...message.replace(/\s+/g, ' ')].slice(0, 60).join(''), pinned:false, archived:false,
       revision:0, generation:0, botId:bot.id, botName:bot.name, botRevision:bot.revision, deviceId:device.id,
-      harness:harness.name, harnessId:harness.id,
+      harness:harness.name, harnessId:harness.id, chatRevision:consent(p,bot,actor),
     }
     if (input.chatId) {
       current(chat.revision, input.revision)
@@ -125,7 +130,7 @@ export function createChats(db, store, access, work, layout) {
     ].filter(Boolean).join('\n\n')
     const turn = { id:'chat-' + id(), actor, chatId:chat.id, ticketId:chat.id, generation:chat.generation + 1,
       botId:bot.id, botRevision:bot.revision, deviceId:device.id, harness:harness.name, harnessId:harness.id,
-      message, prompt, inspect:input.inspect === true, skills:bot.skills, mcp:bot.mcp,
+      message, prompt, chatRevision:chat.chatRevision, inspect:input.inspect === true, skills:bot.skills, mcp:bot.mcp,
       nativeSessions:true, sessions:true, createdAt:at, status:'queued' }
     turn.thread = threadFor(turn, previous)
     if (shared) Object.assign(turn,{assist:shared.assist,botName:bot.name})

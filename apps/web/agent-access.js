@@ -26,6 +26,10 @@ export function accessEditor(board, bot) {
   const unavailable = [...selected].filter(id => !members.some(person => person.id === id))
   const owner = ownerId === board.user.id ? "你" : ownerOf(board, ownerId)
   const share = h("input",{type:"checkbox",name:"workspaceShared",checked:!!bot?.workspaceShared})
+  const chat = h("input",{type:"checkbox",name:"allowChat",checked:!!bot?.allowChat})
+  const conversations = board.workspace && h("label","choice",chat,h("span","",
+    h("strong","","允许个人对话"),
+    hint("符合调用范围的成员可在无项目时私聊。每个人使用独立会话，关闭后旧会话不能续接。")))
   const scope = board.workspace && h("label","choice",share,h("span","",
     h("strong","","允许工作空间派工"),
     hint("开启后，符合调用范围的成员可在无项目工单、工作流和 Triage 中使用。关闭时只有你能派无项目工单。")))
@@ -63,8 +67,8 @@ export function accessEditor(board, bot) {
   const ids = () => people.filter(p => selected.has(p.person.id)).map(p => p.person.id)
   function update() {
     if (board.workspace) {
-      share.disabled = mode === "private"
-      if (share.disabled) share.checked = false
+      share.disabled = chat.disabled = mode === "private"
+      if (share.disabled) share.checked = chat.checked = false
     }
     error.hidden = true
     panel.hidden = mode !== "members"
@@ -75,9 +79,10 @@ export function accessEditor(board, bot) {
   }
   update()
   return {
+    get allowChat() { return !chat.disabled && chat.checked },
     get workspaceShared() { return !share.disabled && share.checked },
     field: h("section","studio-section",h("div","row",h("h3","grow","调用权限"),count),
-      h("div","studio-card agent-access",options,info,panel,scope)),
+      h("div","studio-card agent-access",options,info,panel,scope,conversations)),
     payload() {
       const memberIds = mode === "members" ? ids() : []
       if (mode === "members" && !memberIds.length) {

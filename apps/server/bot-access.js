@@ -4,8 +4,17 @@ import { check, distinct, field, list } from './data.js'
 // to the creator. Legacy bots are project-wide until explicitly restricted.
 const project = { mode: 'project', memberIds: [] }
 export function canInvoke(bot, userId) {
-  if (bot.revoked || bot.missingBinding) return false
   if (bot.workspaceShared === false && bot.ownerId !== userId) return false
+  return permitted(bot,userId)
+}
+
+// Personal conversations and ticket dispatch are two distinct consents.
+export function canChat(bot,userId) {
+  return (bot.ownerId===userId || bot.allowChat===true) && permitted(bot,userId)
+}
+
+function permitted(bot,userId) {
+  if (bot.revoked || bot.missingBinding) return false
   const policy = bot.access ?? project
   return policy.mode === 'project' || !!userId && (userId === bot.ownerId ||
     policy.mode === 'members' && policy.memberIds.includes(userId))

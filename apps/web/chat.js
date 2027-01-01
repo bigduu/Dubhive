@@ -201,7 +201,7 @@ function unavailableAgent(ctx) {
     return panel("device", "智能体需要绑定运行时", "为「" + only.name + "」选择支持隔离工作目录的运行时，即可开始对话。",
       "绑定运行时", () => ctx.libraryCreate("bot", only))
   }
-  return panel("lock", "暂无可用的对话智能体", "请为自己的智能体连接支持隔离工作目录的 Client，或检查项目智能体的调用权限。",
+  return panel("lock", "暂无可用的对话智能体", "请为自己的智能体绑定运行时，或请所有者开启「允许个人对话」。",
     "管理智能体", manage)
 }
 
@@ -237,6 +237,13 @@ export function personalPage(ctx) {
     filters.personal = { scope, drafts: new Map(), query: "", archived: false }
   }
   const state = filters.personal
+  const start = filters.startConversation
+  if (start) {
+    delete filters.startConversation
+    state.composing = true
+    state.focus = true
+    state.botId = agentKey({ ...start, projectId:null })
+  }
   const names = new Map(board.projects.map(p => [p.id, projectLabel(p, board.projects)]))
   const rows = [], bots = []
   for (const { projectId, chats, bots: agents, leadBotId, paused } of board.personal) {
@@ -314,8 +321,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     ctx.redraw()
   })
   history.hidden = !!state.collapsed
-  // An owned agent has one entry even when it is available in several projects.
-  // Someone else's grant stays project-bound and cannot open a private lane.
+  // Context choices come only from aliases the actor can use in both places.
   const workspaceBots = new Map(bots.filter(b => b.projectId === null).map(b => [b.id,b]))
   const choices = bots.filter(b => !b.projectId || !workspaceBots.has(b.workspaceBotId))
   const ownerBot = workspaceBots.get(bot?.workspaceBotId)

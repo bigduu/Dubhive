@@ -55,6 +55,7 @@ function summary(board,item) {
       item.kind === "bot" && item.canInvoke && [fact("状态",state(item)),
         fact("工作空间派工",item.workspaceShared ? "已授权" : "仅自己")],
       item.kind === "bot" && item.canEdit && fact("工作空间派工",item.workspaceShared ? "按调用范围共享" : "仅自己"),
+      item.kind === "bot" && (item.canEdit || item.allowChat || item.canInvoke) && fact("无项目对话", item.allowChat ? "按调用范围共享" : "仅所有者"),
       chips("Skill",item.skills), chips("MCP",item.mcp), chips("工具",item.tools)))
 }
 
@@ -127,7 +128,7 @@ function queueAgent(board,id) {
   const harness=device.harnesses?.find(h=>h.id===(agent.harnessId ?? device.defaultHarnessId))
   return {kind:"bot",id,name:agent.name,description:agent.description,revision:agent.revision,
     ownerId:agent.ownerId,ownerName:agent.ownerName,deviceName:device.name,harness:harness?.name ?? device.harness,
-    online:device.online,workspaceShared:agent.workspaceShared,canInvoke:true,fromQueue:true}
+    online:device.online,allowChat:agent.allowChat,workspaceShared:agent.workspaceShared,canInvoke:true,fromQueue:true}
 }
 
 export function showWorkspaceAgent(ctx,id) {
@@ -188,6 +189,12 @@ function detail(ctx,item) {
     grant.canRevoke && h("button",{type:"button",className:"quiet","data-revoke":grant.id,
       onclick:()=>revoke(ctx,item,grant)},"撤销授权")))
   const actions=[
+    item.kind==="bot" && (item.allowChat || (item.canEdit && board.library.devices.find(d=>d.id===item.deviceId)?.sharedProjects)) &&
+      button("开始对话","chat",()=>{
+        ctx.closeModal()
+        ctx.filters.startConversation={id:item.id,revision:item.revision}
+        ctx.navigate("personal")
+      },"light","library-chat"),
     item.canEdit && ["bot","skill"].includes(item.kind) &&
       button("编辑","edit",()=>ctx.libraryCreate(item.kind,item),"light","library-edit"),
     item.canInvoke && !item.fromQueue && board.scope==="workspace" && ctx.can("dispatch") &&
@@ -219,7 +226,7 @@ function detail(ctx,item) {
 }
 
 function state(item) {
-  const draft=item.kind==="bot" && !item.deviceId && !item.canInvoke
+  const draft=item.kind==="bot" && !item.deviceId && !item.canInvoke && !item.allowChat
   return h("span",{className:"lib-state","data-online":!draft && !!item.online},
     draft ? "草稿" : item.online ? "在线" : "离线")
 }
@@ -232,7 +239,7 @@ function columns(board,kind) {
     skill:[["来源",item=>item.kind==="localSkill" ? item.deviceName : "工作空间"],["版本",version]],
     mcp:[["运行时",item=>item.deviceName],["工具",item=>item.tools?.join("、")]],
   }
-  return [name,...extras[kind],[kind==="bot" ? "使用范围" : "授权项目",item=>item.workspaceShared ? h("span","lib-origin","工作空间",
+  return [name,...extras[kind],[kind==="bot" ? "使用范围" : "授权项目",item=>item.workspaceShared || item.allowChat ? h("span","lib-origin",item.workspaceShared ? "工作空间" : "个人对话",
     grants(item).length>0 && h("small","", "+" + grants(item).length + " 项目")) : grants(item).length ? h("span","lib-origin",
     h("span","truncate",projectName(board,item.grants[0].projectId)),
     item.grants.length>1 && h("small","","+"+(item.grants.length-1))) : h("span","hint",kind==="bot" ? "仅自己" : "尚未授权")]]

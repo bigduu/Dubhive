@@ -28,6 +28,8 @@ export function workspaceGrants(db,store,resources,recheck) {
     // The project grant is independent of the owner's workspace opt-in.
     if (bot) {
       delete bot.workspaceShared
+      delete bot.allowChat
+      delete bot.chatRevision
       delete bot.sharingRevision
     }
     const pins=(bot ? bot.projectSkills ?? [] : r.kind==='skill' ? [row] : []).map(s=>pin(target,s))
