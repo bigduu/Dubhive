@@ -53,8 +53,22 @@ async function preference(key, value, button) {
   await mutate(preferenceCommand(board,key,value), $("#toast"), button)
   if (id) document.getElementById(id)?.focus({preventScroll:true})
 }
-function toggleTheme(event) {
-  return preference("theme",document.documentElement.dataset.theme === "dark" ? "light" : "dark",event.currentTarget)
+// The dock can change appearance while a new editor is opening. Only lock
+// this control, and never run the modal submission/close lifecycle here.
+async function toggleTheme(event) {
+  if (saving || guardEditor()) return
+  const button = event.currentTarget
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark"
+  const {path,data} = preferenceCommand(board,"theme",theme)
+  button.disabled = true
+  try {
+    await api(path,data)
+  } catch (error) {
+    if (board?.user?.id === data.userId) toast(error.status ? error.message : "主题未保存，请重试。")
+  } finally {
+    if (board?.user?.id === data.userId) await refresh()
+    button.disabled = false
+  }
 }
 function resolveView(params) {
   const view = params.get("view")
@@ -94,7 +108,7 @@ async function api(path, data) {
   const response = await fetch("/api" + path, {
     method: data ? "POST" : "GET", body: data && JSON.stringify(data),
     headers: data && { "Content-Type": "application/json" },
-    keepalive: path === "/account/ticket-drafts" || path === "/account/agent-drafts", signal: AbortSignal.timeout(12000), cache: "no-store",
+    keepalive: ["/account/ticket-drafts","/account/agent-drafts","/account/preferences"].includes(path), signal: AbortSignal.timeout(12000), cache: "no-store",
   })
   const result = await response.json().catch(() => null)
   if (!response.ok || !result) {

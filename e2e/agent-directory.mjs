@@ -90,9 +90,24 @@ test("agent directory links, pinned grants, run history and permissions", { time
   await page.goBack()
   await el("#agent-detail").waitFor()
   await el("#theme").click()
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "light")
   await capture("light")
+  // Hold the second preference request until the user has started a ticket.
+  // The real server response must not dismiss or reset this new editor.
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await page.route("**/api/account/preferences", async route => {
+    await held
+    await route.continue()
+  }, {times:1})
+  const started = page.waitForRequest(r => r.url().endsWith("/account/preferences"))
   await el("#theme").click()
-  await el("#agent-ticket").click()
+  await started
+  try {
+    await el("#agent-ticket").click()
+    await el("#modal [name=assigneeId]").waitFor({state:"attached",timeout:3000})
+  } finally { release() }
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "dark")
   assert.equal(await el("#modal [name=assigneeId]").inputValue(),"bot:"+agent.id)
   assert.equal(await el("#confirm-create-dispatch").isChecked(),false)
   await page.keyboard.press("Escape")
