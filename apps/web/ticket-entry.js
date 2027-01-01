@@ -1,4 +1,5 @@
 import { ticketDraft } from "./ticket-draft.js"
+import { childEditor } from "./ticket-children.js"
 import { ticketFiles } from "./ticket-files.js"
 import { button, h, hint, icon, tool } from "./ui.js"
 import { picker } from "./triage-picker.js"
@@ -44,7 +45,8 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
   let projects = eligible(ctx.board)
   const initial = projects.find(p => p.id === initialProjectId)
   const { repeat = false, ...defaults } = options
-  const draft = ticketDraft(ctx, text, defaults)
+  const children = childEditor()
+  const draft = ticketDraft(ctx, text, defaults, children)
   const project = picker("所属项目", "projectId", [], "", true)
   const select = project.querySelector("select")
   const trigger = project.querySelector("button")
@@ -94,8 +96,9 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
     acceptance.required = false
     acceptance.setCustomValidity("")
     text.acceptance.querySelector("small").textContent = "选填"
-    editor = ticketEditor({ ...ctx, board: board ?? blank, filters: {} }, null, text, { ...seed, attachments })
+    editor = ticketEditor({ ...ctx, board: board ?? blank, filters: {} }, null, text, { ...seed, attachments, children })
     target = board
+    children.bind(board)
     draft.bind(board)
     if (board) attachments.target(board.projectId)
     const [save] = editor.actions
@@ -124,7 +127,7 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
     labels.addEventListener("input", showTags)
     more.addEventListener("click", showTags)
     controls.replaceChildren(...[status, project, priority, quickTag, dueDate].filter(Boolean))
-    scope.replaceChildren(...[message, plan, more, prior].filter(Boolean))
+    scope.replaceChildren(...[message, plan, more, target && children.field, prior].filter(Boolean))
     for (const key of portable) if (previous.has(key)) form.elements[key].value = previous.get(key)
     showTags()
     if (expanded) more.open = true

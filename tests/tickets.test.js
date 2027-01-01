@@ -49,6 +49,44 @@ async function fixture(server) {
   return { owner, admin, project, board: () => owner.board(project), post, team, ...people }
 }
 
+test('batch children inherit the parent scope and goal atomically with replay protection', async () => {
+  await using server = space()
+  const { owner, post, board, viewer } = await fixture(server)
+  const goal = await post('goals', { title:'交付' })
+  const old = await post('tickets',{title:'已有待办'})
+  const ref = {id:old.id,version:old.version}
+  const request = {operationId:'batch',title:'新版安装说明',goalId:goal.id,
+    children:[{title:'下载'}, {title:'验证'}, ref]}
+  const parent = await post('tickets',request)
+  expect(await post('tickets',request)).toEqual(parent)
+  const snapshot = await board()
+  const saved = snapshot.tickets.filter(t => t.parentId === parent.id)
+  expect(saved).toHaveLength(3)
+  expect(saved.filter(t => t.goalId === goal.id).map(t => t.title).sort()).toEqual(['下载','验证'])
+  expect(snapshot.workIndex.find(t => t.id === parent.id).childCount).toBe(3)
+  const path = route(parent,'children')
+  const batch = { version:parent.version, children:[{title:'发布'}] }
+  await viewer.post(path, batch, 403)
+  await post(path,{ ...batch, version:parent.version + 1 },409)
+  await post(path,{ ...batch, children:[{title:'回滚'},ref] },409)
+  await post(path,{ ...batch, children:[{title:'回滚'}, {title:'回滚'}] },400)
+  await post(path,{ ...batch, children:[{title:'回滚'}, {title:'无效', dispatch:{}}] },400)
+  await post(path,{ ...batch, children:Array.from({length:33},(_,i)=>({title:String(i)})) },400)
+  expect((await board()).tickets).toHaveLength(4)
+  const result = await post(path,{ ...batch, operationId:'append' })
+  expect(await post(path,{ ...batch, operationId:'append' })).toEqual(result)
+  expect(result.childIds).toHaveLength(1)
+  const shared = await owner.request('workspace/tickets', {operationId:'root',title:'工作空间',
+    children:[{title:'公开说明'}]})
+  const append = 'workspace/' + route(shared,'children')
+  await owner.request(append,{operationId:'foreign',version:1,children:[{title:'回滚'}, {id:parent.id,version:1}]},404)
+  await owner.request('workspace/tickets',{operationId:'foreign-parent',title:'回滚父单',children:[{id:parent.id,version:1}]},404)
+  await owner.request(append,{operationId:'valid',version:1,children:[{title:'链接'}]})
+  const workspace = await owner.request('board?scope=workspace')
+  expect(workspace.tickets).toHaveLength(3)
+  expect(workspace.tickets.filter(t=>t.parentId === shared.id)).toHaveLength(2)
+})
+
 test('following and reading are personal across projects, including team-only and viewer grants', async () => {
   await using server = space()
   const { owner, post, board, project, viewer, dispatcher, team } = await fixture(server)

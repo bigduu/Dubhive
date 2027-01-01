@@ -235,10 +235,12 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
       if (!values.title.trim()) delete values.title
       values.routingRevision = board.triageSettings?.revision
       dispatch?.apply(values)
+      const children = options.children.values()
+      if (children.length) values.children = children
       const files = options.attachments.value()
       if (files) values.attachments = files
       const success = values.dispatch ? "已创建工单并派工" : values.assigneeId || automatic ? "工单已创建" : "已创建工单，进入待分配收件箱"
-      return { ...command("tickets", values), success }
+      return { ...command("tickets", values), success: children.length ? success + "，已添加 " + children.length + " 张子工单" : success }
     },
   }
 }

@@ -1,5 +1,6 @@
 import { ticketSidebar } from "./ticket-sidebar.js"
 import { ticketTags } from "./ticket-fields.js"
+import { batchChildren } from "./ticket-children.js"
 import { ticketChoice, ticketContent, ticketDate } from "./ticket-content.js"
 import { workspaceTicket } from "./ticket-entry.js"
 import { button, executionLocation, h, hint, icon, stamp, submit, tool } from "./ui.js"
@@ -244,19 +245,35 @@ export function ticketProperties(ctx, ticket) {
 function family(ctx,ticket) {
   const parent=ctx.board.tickets.find(t=>t.id===ticket.parentId)
   const squad=ctx.board.assignments.find(a=>a.id===ticket.assignmentId)?.autonomy
+  const canAdd = ticket.status !== "duplicate" && ctx.can("dispatch")
   const children=ctx.board.tickets.filter(t=>t.parentId===ticket.id && !squad?.childIds.includes(t.id))
   const link=t=>button([h("span","point "+t.status),h("code","",code(t)),h("span","truncate",t.title)],null,
     event=>ctx.openTicket({...t,projectId:ctx.board.projectId},"board",event),"related-ticket")
+  const collapsed = ctx.filters.collapsedChildren ??= new Set()
+  const list = h("div", {className:"child-list",hidden:collapsed.has(ticket.id)}, children.map(t => {
+    const row = link(t)
+    if (t.assigneeName) row.append(h("small", "truncate", t.assigneeName))
+    row.append(h("small","truncate",ticketState(ctx.board,t)))
+    return row
+  }))
+  const toggle = button([icon("right"), squad ? "其他子工单（不参与汇总）" : "子工单",
+    h("span","hint",children.filter(t => t.status === "accepted").length + " / " + children.length)], null, () => {
+    list.hidden = !list.hidden
+    if (list.hidden) collapsed.add(ticket.id)
+    else collapsed.delete(ticket.id)
+    toggle.setAttribute("aria-expanded", String(!list.hidden))
+  }, "quiet child-toggle")
+  toggle.setAttribute("aria-expanded", String(!list.hidden))
   return h("div","ticket-family",
     parent && h("div","row",h("span","hint","父工单"),link(parent),
       ticket.canEdit && tool("设置父工单","edit",()=>editTicket(ctx,ticket,{focus:"parentId"}))),
     squadOrigin(ctx.board,ticket,parent),
-    (children.length>0 || ctx.can("dispatch")) && h("div","row",
-      children.length>0 && h("span","hint",squad?"其他子工单（不参与汇总）":"子工单"),
-      children.length>0 && h("span","hint",children.filter(t=>t.status==="accepted").length+" / "+children.length),
-      ctx.can("dispatch") && button("添加子工单","plus",()=>workspaceTicket(ctx,ctx.board.projectId,
-        {parentId:ticket.id,goalId:ticket.goalId||""}),"quiet","add-child-ticket")),
-    children.map(link))
+    (children.length>0 || canAdd) && h("div","row",
+      children.length>0 && toggle,
+      canAdd && button("添加子工单","plus",()=>workspaceTicket(ctx,ctx.board.projectId,
+        {parentId:ticket.id,goalId:ticket.goalId||""}),"quiet","add-child-ticket"),
+      canAdd && button("批量添加","stack",()=>batchChildren(ctx,ticket),"quiet","add-children")),
+    children.length>0 && list)
 }
 export function ticketPage(ctx, ticket) {
   const config = ticketActions(ctx, ticket.id, undefined, { page:true })

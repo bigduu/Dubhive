@@ -11,7 +11,7 @@ export function selectedContext(params) {
   return WORKSPACE_SCOPE
 }
 
-const workspaceRoute = /^(?:ticket-catalog|ticket-fields|collaboration\/(?:assign|squads)|automations(?:\/[^/]+\/(?:pause|resume|cancel|rotate|edit|run))?|chats\/.+|workflows(?:\/(?:templates|default))?|tickets(?:\/triage-settings|\/[^/]+\/(?:follow|read|pin|order|artifacts|review|edit|comment|submit|triage|dispatch|continue|cancel|stop|interrupt|resolve|routing))?)$/
+const workspaceRoute = /^(?:ticket-catalog|ticket-fields|collaboration\/(?:assign|squads)|automations(?:\/[^/]+\/(?:pause|resume|cancel|rotate|edit|run))?|chats\/.+|workflows(?:\/(?:templates|default))?|tickets(?:\/triage-settings|\/[^/]+\/(?:follow|read|pin|order|artifacts|review|edit|comment|submit|triage|dispatch|continue|cancel|stop|interrupt|resolve|routing|children))?)$/
 export function commandContext(path) {
   const project = /^\/api\/projects\/([^/]+)\/(.+)$/.exec(path)
   if (project && project[1] !== WORKSPACE_SCOPE) return project.slice(1)

@@ -80,6 +80,25 @@
 .ticket-entry .dialog-foot .actions > button.quiet { margin-right:auto; }
 .ticket-entry .entry-repeat { color:var(--muted); font-size:12px; cursor:pointer; }
 .ticket-entry .entry-repeat input { margin:0; width:14px; height:14px; }
+.ticket-family .child-list .related-ticket { display:flex; width:100%; font-weight:450; padding:7px 6px; gap:10px; border-radius:var(--radius-option); }
+.child-list .related-ticket span.truncate { margin-right:auto; }
+.child-list .related-ticket small { color:var(--muted); max-width:22%; flex:none; font-size:12px; }
+.child-list .related-ticket code { min-width:40px; text-align:left; }
+.ticket-family .child-toggle[aria-expanded=true] .icon { transform:rotate(90deg); }
+.child-existing .choice { border-radius:var(--radius-option); }
+.child-editor summary { display:flex; align-items:center; gap:6px; cursor:pointer; }
+.child-editor summary::-webkit-details-marker { display:none; }
+.child-editor summary span { font-size:12px; color:var(--muted); }
+.child-editor[open] > summary .icon:last-child { transform:rotate(180deg); }
+.child-editor textarea { margin-top:10px; width:100%; line-height:1.7; }
+.child-editor .hint { margin:5px 0 0; font-size:12px; }
+.child-existing { margin-top:12px; }
+.child-existing .search { width:100%; max-width:none; margin:10px 0 4px; }
+.child-dialog .child-editor > summary { display:none; }
+.child-dialog .child-editor textarea { margin:0; }
+.child-dialog .child-existing summary { font-size:13px; }
+.child-dialog .dialog-body strong { overflow-wrap:anywhere; }
+.child-dialog .child-existing summary .icon { width:15px; height:15px; }
 @media (max-width:450px) {
   .ticket-entry .entry-repeat { display:none; }
   .entry-row .triage-picker { max-width:100%; }
