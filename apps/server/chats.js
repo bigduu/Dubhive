@@ -54,7 +54,17 @@ export function createChats(db, store, access, work, layout) {
   const runner = createChatClient(db, store, work, access, { authorized, paused })
   function snapshot({ projectId:p, user, permissions }) {
     if (!p || !permissions.includes('dispatch')) return { chats:[], leadBotId:null }
-    return listMine(p,user)
+    const mine = listMine(p,user)
+    // The personal choice may outlive a project grant or a runtime binding.
+    // Do not expose a stale lead id or silently direct drafts to another bot.
+    if (mine.leadBotId) {
+      try { target(p,user.id,mine.leadBotId) }
+      catch (error) {
+        if (![403,404,409].includes(error.status)) throw error
+        mine.leadBotId = null
+      }
+    }
+    return mine
   }
   function listMine(p,user) {
     runner.recheck(p, user.id)

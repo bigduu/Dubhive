@@ -130,3 +130,14 @@ test('private turns cannot bypass device queue or revive after permission loss',
   expect((await f.theirs()).chats.every(c=>c.status==='failed')).toBe(true)
   await send('chats/send',{ ...ref,botRevision:2,message:'禁止' },403)
 })
+
+test('a project lead ceases to be offered when invocation rights change', async () => {
+  await using f = await setup()
+  await f.send('chats/lead', { botId:f.bot.id })
+  expect((await f.theirs()).leadBotId).toBe(f.bot.id)
+  await f.post('bots', { ...f.bot, access:{ mode:'private', memberIds:[] } })
+  expect((await f.theirs()).leadBotId).toBeNull()
+  await f.send('chats/lead', { botId:f.bot.id },403)
+  await f.post('chats/lead', { botId:f.bot.id })
+  expect((await f.board()).leadBotId).toBe(f.bot.id)
+})

@@ -3,7 +3,7 @@ import { applyPreferences, followSystem, preferenceCommand, preferencePage, sett
 import { accountForm, readAccountLink } from "./account.js"
 import { button, h, hint, icon, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
-import { activity, directory, inbox, overview, properties } from "./projects.js"
+import { activity, directory, inbox, overview, properties, chatPanel } from "./projects.js"
 import { projectForm } from "./onboarding.js"
 import { libraryPage, showWorkspaceAgent } from "./library.js"
 import { libraryCreate, libraryOpen } from "./library-actions.js"
@@ -589,6 +589,7 @@ function toolLink(text, glyph, fn, id) {
 }
 
 function projectAside(ctx) {
+  if (ctx.tab === "chat") return chatPanel(ctx)
   const pane = properties(ctx)
   if (tab !== "overview") {
     pane.classList.add("sheet")
@@ -624,8 +625,8 @@ function display() {
   const lastSearch = $("main input[type=search]")
   const scroll = page.querySelector(".lanes")?.scrollLeft
   const topbar = $("#topbar")
-  const panelKey = ticket ? "showTicketPanel" : "showPanel"
-  const showPanel = !!(project || ticket) && !smallProject.matches && (filters[panelKey] ?? (tab === "overview" || !!ticket))
+  const panelKey = ticket ? "showTicketPanel" : tab === "chat" ? "showChatPanel" : "showPanel"
+  const showPanel = !!(project || ticket) && !smallProject.matches && (filters[panelKey] ?? (tab === "overview" || tab === "chat" || !!ticket))
   const ctx = context()
   if (!guestHome && isCollection(tab)) viewState(ctx)
   dismiss()
@@ -636,7 +637,7 @@ function display() {
   toggle.setAttribute("aria-controls", "rail")
   topbar.replaceChildren(toggle)
   if (project || ticket) {
-    const panel = tool(ticket ? "工单属性" : "项目属性与资源", ticket || tab === "overview" ? "panel" : "doc", () => {
+    const panel = tool(ticket ? "工单属性" : tab === "chat" && !smallProject.matches ? "项目工单与概览" : "项目属性与资源", ticket || tab === "overview" ? "panel" : "doc", () => {
       if (guardEditor()) return
       if (smallProject.matches) {
         const show = next => dialog({
@@ -665,7 +666,7 @@ function display() {
       if (activity) topbar.append(activity)
       if (tab !== "overview") {
         panel.classList.add("side-button")
-        panel.append(h("span", "", "概览"))
+        panel.append(h("span", "", tab === "chat" && !smallProject.matches ? "工单与概览" : "概览"))
       }
       topbar.append(panel)
       if (ctx.can("dispatch")) topbar.append(tool("新建工单", "new", newTicket, "new-ticket"))

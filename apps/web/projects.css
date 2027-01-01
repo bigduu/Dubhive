@@ -66,8 +66,8 @@
 #page[data-view=inbox] > .empty { margin-top: 22px; }
 /* Project reading column and in-place editors. */
 .overview, .project-activity { max-width: 720px; margin: 30px auto 0; container: article / inline-size; }
-.overview > .project-name { gap: 13px; margin-bottom: 18px; }
-.overview .project-first { margin-top: 18px; }
+.overview > .project-name { gap: 12px; margin-bottom: 10px; }
+
 .overview .project-mark {
   width: 46px; height: 46px; border-radius: 11px; border: 1px solid var(--line); background: var(--layer);
 }
@@ -235,4 +235,56 @@ main .project-aside { padding: 19px clamp(16px, 1.8vw, 28px); }
   .form-grid { gap: 10px; }
   .form-grid input { min-width: 0; max-width: 100%; }
   .form-grid > .field { min-width: 0; }
+}
+
+/* A single column of shared tickets, also used beside private chat. */
+.project-intro-text { margin: 0 0 18px; }
+.project-collaboration { border-block: 1px solid var(--line); padding: 12px 0; margin: 18px 0; }
+.project-collaboration > .hint { margin: 4px 0 0; font-size: 12px; }
+.project-collaboration .row { flex-wrap: wrap; gap: 7px; }
+.project-collaboration .row .quiet { max-width: 60%; }
+.project-collaboration .row > .icon { color:var(--muted); width:15px; }
+.project-collaboration strong, .project-tasks strong { font-size:14px; font-weight:580; }
+.project-tasks .quiet, .project-collaboration .quiet, .chat-project-panel .side-head .quiet {
+  display:inline-flex; align-items:center; gap:5px; padding:4px 8px; min-height:27px; font-size:12px;
+  font-weight:480; border-radius:6px; color:var(--muted); background:transparent;
+}
+.project-tasks .quiet .icon, .project-collaboration .quiet .icon { width:14px; height:14px; }
+.project-tasks .quiet:hover, .project-collaboration .quiet:hover, .recent-private:hover, .project-task:hover,
+.chat-project-panel .quiet:hover { background:var(--hover); color:var(--ink); }
+.recent-private { width:100%; display:flex; align-items:center; gap:10px; text-align:left; padding:6px 8px; font-size:13px; border-radius:6px; }
+.recent-private small,.recent-private .icon { color:var(--muted); max-width:28%; }
+.project-tasks { font-size:13px; margin-top:16px; container: project-work / inline-size; }
+.project-tasks header { gap:5px; flex-wrap:wrap; }
+.project-tasks header .hint,.project-collaboration small.hint { color:var(--muted); font-size:12px; }
+.task-search { display:flex; align-items:center; gap:7px; background:var(--layer); border:1px solid var(--line); margin:12px 0 8px; border-radius:7px; padding:0 9px; }
+.task-search .icon { width:14px; height:14px; color:var(--muted); }
+.task-search:focus-within { border-color:var(--focus); }
+.task-search input { border:none; background:none; box-shadow:none; padding:7px 0; outline:none; font-size:13px; min-width:0; width:100%; }
+.task-scopes { display:flex; align-items:center; flex-wrap:wrap; gap:3px; margin-bottom:12px; }
+.task-scopes small, .task-group-toggle small { font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted); }
+.project-tasks .quiet[aria-pressed=true], .chat-project-panel .side-head .quiet[aria-pressed=true] { background:var(--active); color:var(--ink); }
+.project-task-groups { max-height: min(42vh,415px); overflow:auto; scrollbar-width:thin; }
+.project-group + .project-group { margin-top:11px; }
+.task-group-toggle { width:100%; display:flex; justify-content:flex-start; gap:8px; align-items:center; text-align:left; font-size:13px; background:var(--hover); border-radius:7px; padding:7px 9px; }
+.task-group-toggle .icon { height:13px; width:13px; color:var(--muted); }
+.task-group-toggle[aria-expanded=true] .icon { transform:rotate(90deg); }
+.project-task { display:flex; align-items:center; text-align:left; width:100%; gap:12px; min-height:36px; border-radius:6px; padding:5px 10px 5px 30px; }
+.project-task code, .project-task small { color:var(--muted); font-size:12px; font-weight:420; }
+.project-task small { max-width:25%; }
+.project-task .grow { font-size:13px; font-weight:480; }
+.project-blank { display:flex; flex-direction:column; align-items:center; text-align:center; gap:8px; padding:27px 12px; color:var(--muted); }
+.project-blank strong { color:var(--ink); }
+.project-blank .light { margin-top:4px; font-size:13px; }
+main > .properties.chat-project-panel { width: clamp(350px,33vw,590px); }
+.chat-project-panel .project-tasks { padding:0 15px 20px; }
+.chat-project-panel .project-task-groups { max-height:none; }
+.chat-project-panel header.side-head { gap:2px; padding-inline:12px; }
+@container project-work (max-width: 360px) {
+  .task-scopes { gap:0; }
+  .task-scopes .quiet { padding-inline:5px; }
+  .project-task { gap:8px; padding-left:9px; }
+}
+@media(max-width:1100px) {
+  main > .properties.chat-project-panel { width:330px; }
 }

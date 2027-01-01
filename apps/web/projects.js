@@ -1,3 +1,4 @@
+import { projectChatAgents } from "./chat.js"
 import { activeClients } from "./client-groups.js"
 import { ticketCode } from "./ticket-code.js"
 import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.js"
@@ -116,49 +117,126 @@ function projectName(ctx, compact = false) {
     projectText(ctx, "name", compact ? "h2" : "h1"))
 }
 
-function nextWork(ctx) {
-  const b=ctx.board
-  const reviews=b.reviews.filter(row=>row.projectId===b.projectId)
-  const todo=b.tickets.filter(row=>row.needsTriage && ctx.can("dispatch"))
-  if (reviews.length || todo.length) {
-    const items=reviews.length ? reviews : todo
-    const text=reviews.length ? (reviews.some(r=>r.pendingReview) ? "审查与验收" : "待我验收") : "待分配"
-    return section(ctx,"nextWork",text,h("div","section-list",items.slice(0,3).map(item=>button([
-      icon(reviews.length?"accept":"triage"),h("code","hint",code(item)),h("span","grow truncate",item.title),
-      reviews.length && h("span","hint truncate",(item.pendingReview ? "审查 · " : "")+item.botName),icon("right")],null,
-      e=>ctx.openTicket({id:item.id,projectId:b.projectId},"overview",e),"goal-line"))),
-      button([reviews.length ? "查看待验收" : "前往待分配",icon("right")],null,
-        ()=>{ if (reviews.length) return showTickets(ctx,"review")
-          ctx.filters.triageScope = { project:b.projectId }
-          ctx.navigate("triage")
-        },"section-action"),items.length)
+// A compact view of the project's own work. Never use a board query as a
+// scratch filter here. Opening a ticket and returning preserves the queue.
+function projectWork(ctx, compact = false) {
+  const {board:b,filters,can} = ctx
+  const rows = b.workIndex.filter(row=>row.projectId === b.projectId)
+  const dispatch = can("dispatch")
+  const head = h("header","row",h("strong","","项目工单"),h("small","hint grow",rows.length+" · 成员共享"),
+    button("看板","board",()=>showTickets(ctx),"quiet"),
+    dispatch && rows.length > 0 && button("新建工单","plus",ctx.newTicket,"quiet"))
+  if (!rows.length) return h("section","project-tasks",head,
+    h("div","project-blank",icon("tasks"),h("strong","",dispatch ? "创建第一张工单" : "还没有工单"),
+      hint(dispatch ? "写下需求即可创建，稍后再安排负责人。" : "项目成员创建工单后会显示在这里。"),
+      dispatch && button("新建工单","plus",ctx.newTicket,"light","first-issue")))
+  const state = filters.projectWork ??= {query:"",mode:"all",folded:new Set()}
+  const input = h("input",{type:"search",name:"projectSearch",placeholder:"搜索编号、标题或负责人",
+    "aria-label":"搜索项目工单",value:state.query})
+  const list = h("div","project-task-groups")
+  const reviews = new Set(b.reviews.filter(r=>r.projectId===b.projectId).map(r=>r.id))
+  const filtersFor = {
+    all:["全部",()=>true],
+    active:["未完成",row=>row.status!=="accepted"],
+    review:["待我验收",row=>reviews.has(row.id)],
+    triage:["待分配",row=>row.needsTriage],
   }
-  if (b.tickets.length || !ctx.can("dispatch")) return null
-  return h("section","project-first",h("h3","","创建第一张工单"),
-    hint("写下需求，项目成员就能看到。可以先不指派，稍后再分配。"),
-    h("div","row",button("新建工单","plus",ctx.newTicket,"light","first-issue"),
-      ctx.can("manage") && !b.bots.length && button("授权智能体","bot",()=>ctx.navigate("bots"),"quiet")))
+  const modes = Object.entries(filtersFor).filter(([key])=>
+    key==="triage" ? dispatch : key!=="review" || can("review"))
+  if (!modes.some(([key])=>key===state.mode)) state.mode="all"
+  const controls = modes.map(([key,[text,test]])=>{
+    const item = button([text,h("small","",rows.filter(test).length)],null,()=>{
+      state.mode=key
+      draw()
+    },"quiet")
+    item.value=key
+    return item
+  })
+  function draw() {
+    controls.forEach(el=>el.setAttribute("aria-pressed",String(el.value===state.mode)))
+    const q=state.query.trim().toLowerCase()
+    const groups = new Map(b.boardColumns.map(c=>[c.id,[]]))
+    for (const row of rows) {
+      const owner = row.assigneeName || row.botName || ""
+      if (!filtersFor[state.mode][1](row) || ![code(row),row.title,owner].join(" ").toLowerCase().includes(q)) continue
+      groups.get(row.columnId)?.push(button([
+        h("code","",code(row)),h("span","grow truncate",row.title),
+        owner ? h("small","truncate",owner) : h("small","",row.needsTriage ? "待分配" : "未指派")
+      ],null,event=>ctx.openTicket(row,ctx.tab,event),"project-task"))
+    }
+    const match = []
+    for (const col of b.boardColumns) {
+      const items = groups.get(col.id)
+      if (!items.length) continue
+      const group = h("div","task-lines",items)
+      const toggle = button([icon("right"),h("span","point "+col.stage),h("span","truncate",col.name),
+        h("small","",items.length),col.hidden && h("small","","已隐藏")],null,()=>{
+        if (group.hidden) state.folded.delete(col.id)
+        else state.folded.add(col.id)
+        sync()
+      },"task-group-toggle")
+      function sync() {
+        group.hidden=state.folded.has(col.id)
+        toggle.setAttribute("aria-expanded", String(!group.hidden))
+      }
+      sync()
+      match.push(h("div","project-group",toggle,group))
+    }
+    list.replaceChildren(...match)
+    if (!match.length) list.append(h("div","project-blank",hint("没有匹配的工单"),button("清除筛选","refresh",()=>{
+      state.mode="all"
+      state.query=input.value=""
+      draw()
+      input.focus()
+    },"quiet")))
+  }
+  input.oninput=()=>{ state.query=input.value;draw() }
+  draw()
+  return h("section","project-tasks"+(compact ? " compact" : ""),head,
+    h("div","task-search",icon("search"),input),h("div","task-scopes",controls),list)
 }
 
 function collaboration(ctx) {
-  const {board:b,navigate}=ctx
-  const lead=b.bots.find(bot=>bot.id===b.leadBotId && bot.canInvoke && !bot.revoked)
-  return h("div","project-collaboration",
-    button([icon("board"),h("div","grow",h("strong","","工单看板"),hint("项目成员共享 · "+b.tickets.length+" 张工单")),icon("right")],
-      null,()=>navigate("board"),"resource"),
-    ctx.can("dispatch") && button([icon("chat"),h("div","grow",h("strong","truncate",lead?"和 "+lead.name+" 对话":"项目对话"),
-      hint("仅自己可见 · " + (lead ? "首选智能体" : b.bots.some(bot=>bot.canInvoke && !bot.revoked) ? "选择首选智能体" : "暂无可用智能体"))),icon("right")],
-      null,()=>navigate("chat"),"resource"))
+  if (!ctx.can("dispatch")) return null
+  const {board:b} = ctx
+  const agents = projectChatAgents(b)
+  const lead = agents.find(agent=>agent.id===b.leadBotId)
+  const recent = b.chats.filter(row=>!row.archived).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0]
+  const available = !!agents.length
+  const label = available ? lead ? "和 "+lead.name+" 对话" : "选择智能体" : "查看项目智能体"
+  return h("section","project-collaboration",
+    h("div","row",icon("chat"),h("strong","","项目对话"),h("small","hint grow","仅自己可见"),
+      button(label,"right",()=>available ? lead ? ctx.openChat(lead.id) : ctx.navigate("chat") : ctx.navigate("bots"),"quiet truncate")),
+    recent ? button([h("span","grow truncate",recent.title), h("small","truncate",recent.botName),icon("right")],null,()=>{
+      ctx.filters.resumeChat=recent.id
+      ctx.navigate("chat")
+    },"recent-private") : hint(available ? "私下讨论项目，确认分享后再转为工单。" :
+      ctx.can("manage") ? "为项目授权智能体，开始私人对话。" : "请联系项目管理员授权可对话的智能体。"))
 }
 
 export function overview(ctx) {
   const { board: b } = ctx
-  return [h("div", "overview", projectName(ctx),collaboration(ctx),
-    section(ctx, "description", "项目概述", projectText(ctx, "overview"),
-      h("span", "context-hint", icon("bot"), "派工时可附加")),
-    nextWork(ctx), goals(ctx), !b.user.guest && resources(ctx),
+  return [h("div", "overview",projectName(ctx),
+    h("div","project-intro-text",projectText(ctx,"overview")),
+    collaboration(ctx),projectWork(ctx),goals(ctx), !b.user.guest && resources(ctx),
     (b.assignments.length || b.activity.length) ? section(ctx, "activity", "最近动态", events(ctx, 3),
       b.assignments.length + b.activity.length > 3 && button(["全部动态", icon("right")], null, () => ctx.navigate("activity"), "section-action")) : null)]
+}
+
+export function chatPanel(ctx) {
+  const tabs = ["工单","概览"].map((text,index)=>{
+    const active = !!ctx.filters.chatOverview===!!index
+    const tab = button(text+(index ? "" : " "+ctx.board.tickets.length),index ? "doc" : "tasks",()=>{
+      if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
+      ctx.filters.chatOverview=!!index
+      ctx.redraw()
+    },"quiet")
+    tab.setAttribute("aria-pressed",String(active))
+    return tab
+  })
+  return h("aside","properties chat-project-panel",
+    h("header","side-head",tabs,h("span","grow"),button("动态","history",()=>ctx.navigate("activity"),"quiet")),
+    ctx.filters.chatOverview ? properties(ctx).firstChild : projectWork(ctx,true))
 }
 
 function events(ctx, limit) {
@@ -199,7 +277,7 @@ function metrics(ctx) {
   return section(ctx, "progress", "工单进度", [
     progress(counts), boardColumns.map(({ id, name, stage, hidden }) => {
       const n = ticketOrder[id].ids.length
-      if (hidden && !n) return null
+      if (!n) return null
       return button([h("i"), h("span", "grow truncate", name), hidden && h("small", "hint", "已隐藏"), h("strong", "", n)],
         null, () => {
           if (hidden) ctx.filters.mode = "list"

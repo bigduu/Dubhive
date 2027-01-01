@@ -154,6 +154,10 @@ function conversation(ctx, chat, state) {
   return host
 }
 
+export function projectChatAgents(board) {
+  return [...bindings(board).values()].filter(b => !b.device.git)
+}
+
 export function chatPage(ctx) {
   const { board, filters } = ctx
   const scope = board.user.id + "/" + board.projectId
@@ -164,7 +168,13 @@ export function chatPage(ctx) {
   }
   const state = filters.chat
   const can = ctx.can("dispatch")
-  const bots = [...bindings(board).values()].filter(b => can && b.canInvoke !== false && !b.device.git)
+  const bots = can ? projectChatAgents(board) : []
+  state.collapsed ??= !!bots.length && !board.chats.length
+  if (filters.resumeChat) {
+    const row = board.chats.find(c => c.id === filters.resumeChat)
+    delete filters.resumeChat
+    if (row) Object.assign(state, { id: row.id, archived: row.archived, query: "", position: null, history: null })
+  }
   if (filters.chatBotId) {
     state.id = null
     state.botId = filters.chatBotId
@@ -205,6 +215,25 @@ function unavailableAgent(ctx) {
     "管理智能体", manage)
 }
 
+function projectAgentList(ctx, bots, select) {
+  const search = h("input",{ type:"search", name:"leadSearch", placeholder:"搜索项目智能体", "aria-label":"搜索项目智能体" })
+  const list = h("div","project-chat-agents")
+  function draw() {
+    const query=search.value.trim().toLowerCase()
+    list.replaceChildren(...bots.filter(b=>[b.name,b.description].join(" ").toLowerCase().includes(query)).map(b=>
+      button([avatar(b),h("strong","truncate",b.name),h("span","grow truncate",b.description || b.harness.name),icon("right")],
+        null,()=>select(b.id),"project-chat-agent")))
+    if (!list.childElementCount) list.append(hint("没有匹配的智能体"))
+  }
+  search.oninput=draw
+  draw()
+  return h("div","chat-empty project-chat-choose",
+    h("h2","",ctx.board.projects.find(p=>p.id===ctx.board.projectId).name),
+    hint("对话仅你可见，工单和概览由项目成员共享。"),
+    h("strong","","选择对话智能体"),
+    h("div","project-chat-options",search,list))
+}
+
 function welcome(bot, first, input, blocked, ctx) {
   const starters = [
     ["你能帮我做什么？", "简要介绍你擅长的工作和需要我提供的信息。"],
@@ -220,7 +249,7 @@ function welcome(bot, first, input, blocked, ctx) {
   return h("div", "chat-empty",
     bot ? avatar(bot) : icon("chat"), h("h2", "", bot ? "与 " + bot.name + " 对话" : "和你的智能体对话"),
     bot?.description?.trim() && hint(bot.description),
-    !bot ? hint("选择智能体，或先写下想讨论的内容。") :
+    !bot ? hint(ctx.tab === "chat" ? "在上方选择一位项目智能体，工单由项目成员共享，消息只对你可见。" : "选择智能体，或先写下想讨论的内容。") :
       first && hint("可以先让它梳理需求、总结进展，或为你规划下一步。"),
     bot && !blocked && h("div", { className:"chat-starters", "aria-label":"对话开场建议" },
       starters.map(([label, text]) => {
@@ -281,7 +310,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
   const key = personal ? agentKey : bot => bot.id
   const selected = personal
     ? (chat ? agentKey({projectId:chat.projectId,id:chat.botId,revision:chat.botRevision}) : state.botId ?? "")
-    : chat?.botId ?? state.botId ?? board.leadBotId ?? bots[0]?.id
+    : chat?.botId ?? state.botId ?? board.leadBotId ?? (bots.length === 1 ? bots[0].id : "")
   const bot = bots.find(b => key(b) === selected)
   const project = personal ? (chat || bot)?.projectId : board.projectId
   const can = personal ? !!board.personal.length : ctx.can("dispatch")
@@ -373,16 +402,17 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
   }
   const update = (changes, after) => ctx.save({ path: "chats/update",
     data: { chatId: chat.id, revision: chat.revision, operationId: crypto.randomUUID(), ...changes }, after }, project)
+  const choosing = !personal && !chat && !bot
   const head = h("header", "row chat-head", toggle,
     chat ? [h("strong", "truncate", chat.botName),
       personal && h("span", {className:"chat-scope truncate", title:chat.projectName}, chat.projectName)] :
-      bots.length ? [picker, contextPicker] : null,
+      choosing ? h("strong","","项目对话") : bots.length ? [picker, contextPicker] : null,
     lead, h("span", "grow"),
     chat && tool(chat.pinned ? "取消置顶" : "置顶对话", chat.pinned ? "down" : "up",
       () => update({ pinned: !chat.pinned })),
     chat && tool(chat.archived ? "恢复对话" : "归档对话", chat.archived ? "history" : "inbox",
       () => update({ archived: !chat.archived }, () => { state.archived = !chat.archived })),
-    state.collapsed && !!bots.length && tool("开始新对话", "plus", () => choose(null)))
+    state.collapsed && !choosing && !!bots.length && tool("开始新对话", "plus", () => choose(null)))
   const input = h("textarea", { rows: 2, maxLength: 12000, value: draft.message, id: "chat-message",
     placeholder: bot ? "给 " + bot.name + " 发消息…" : "输入消息，Shift + Enter 换行", "aria-label": "消息", autoComplete: "off" })
   const send = submit("", "up")
@@ -439,14 +469,15 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     chat && !bot ? "智能体不可用或调用权限已变更，历史消息仍可查看。" :
     !bot && (chat || !personal || !bots.length) ? "请选择可调用的智能体。" :
     chat && !chat.canSend ? "当前对话无法续接。请新建对话。" : null
-  const content = chat ? conversation(ctx, chat, state) : welcome(bot, !rows.length, input, blocked, ctx)
+  const content = chat ? conversation(ctx, chat, state) : choosing
+    ? projectAgentList(ctx,bots,select) : welcome(bot, !rows.length, input, blocked, ctx)
   const status = blocked && chat && !active(chat) ? h("div", "chat-banner",
     icon(chat.archived ? "inbox" : "warning"), hint(blocked),
     chat.status === "failed" && !chat.archived && bots.length > 0 && button("新建对话", "plus", () => choose(null), "light"),
     !bot && button("管理智能体", "bot", () => ctx.navigate(personal ? "agents" : "bots"), "light")) : blocked && hint(blocked)
   const body = h("section", "chat-stage", head, content,
     h("div", "chat-width chat-bottom",
-      status || composer, h("small", "", "对话仅你可见。所选执行端会收到消息。")))
+      choosing ? null : status || composer, h("small", "", "对话仅你可见。所选执行端会收到消息。")))
   const prior = document.querySelector("#chat-message")
   if (!blocked && (state.focus || (prior && document.activeElement === prior))) {
     const start = state.focus ? input.value.length : prior.selectionStart

@@ -1,13 +1,10 @@
 /* Project resources use one main reading column, with provenance and bindings on the right. */
 #page:is([data-view=skills],[data-view=cli]) { padding:22px clamp(16px,3.2vw,54px) 40px; container:resources / inline-size; }
-#page:is([data-view=skills],[data-view=cli]) :is(.light,.primary,.quiet),
-.project-first :is(.light,.quiet) { min-height:31px; font-size:13px; font-weight:500; padding:5px 10px; gap:7px; }
+#page:is([data-view=skills],[data-view=cli]) :is(.light,.primary,.quiet) { min-height:31px; font-size:13px; font-weight:500; padding:5px 10px; gap:7px; }
 #page:is([data-view=skills],[data-view=cli]) .icon { width:16px; height:16px; flex:none; }
 #page:is([data-view=skills],[data-view=cli]) .section-head { align-items:center; margin:3px 0 23px; }
 #page:is([data-view=skills],[data-view=cli]) h2 { font-size:20px; }
 #page:is([data-view=skills],[data-view=cli]) .hint { font-size:13px; }
-.project-first { padding:16px 0; border-block:1px solid var(--line); display:grid; gap:8px; }
-.project-first .row { margin-top:4px; flex-wrap:wrap; }
 .skill-filters { gap:10px; flex-wrap:wrap; margin-bottom:8px; }
 .skill-tabs { display:flex; align-items:center; gap:3px; }
 .skill-tabs .quiet { color:var(--muted); }
