@@ -136,13 +136,13 @@ export function createServer({
     if (hub === 'personal') state.personal = chats.personalIndex(state, portfolio.projectActions)
     if (hub === 'documents') {
       state.documents = state.projects.map(({id:projectId}) => ({
-        projectId, knowledge:store.all(projectId,'knowledge'), knowledgeFolders:store.all(projectId,'knowledge-folder'),
+        projectId, knowledge:catalog.documentIndex(projectId), knowledgeFolders:store.all(projectId,'knowledge-folder'),
       }))
       state.workspaceDocuments = catalog.workspaceDocuments(state.user)
       state.privateDocuments = catalog.privateDocuments(state.user)
     }
     const resources = workspace ? {
-      ...executionSnapshot(state.user), knowledge:store.all(WORKSPACE_SCOPE,'knowledge')
+      ...executionSnapshot(state.user), knowledge:catalog.documentIndex(WORKSPACE_SCOPE)
     } : catalog.snapshot(state.projectId,manage,state.user.id)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...resources,
@@ -206,7 +206,7 @@ export function createServer({
     }
     const sharedDoc = /^\/api\/workspace\/(knowledge(?:\/(?:folders|restore|history|discussion|comment))?)$/.exec(path)
     if (sharedDoc) return catalog.workspaceDocument(user,sharedDoc[1],b)
-    const privateDoc = /^\/api\/me\/(knowledge(?:\/(?:folders|restore|history))?)$/.exec(path)
+    const privateDoc = /^\/api\/me\/(knowledge(?:\/(?:folders|restore|history|publish|search))?)$/.exec(path)
     if (privateDoc) return catalog.privateDocument(user,privateDoc[1],b)
     if (path === '/api/tickets/undo') return tableUndo(req, b, access, work, store, event)
     if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)

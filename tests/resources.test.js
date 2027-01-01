@@ -24,6 +24,8 @@ async function resources() {
     async [Symbol.asyncDispose]() { await app.stop();rmSync(home,{recursive:true,force:true}) }}
 }
 
+const metadata=({content,...row})=>row
+
 test('knowledge tree checks project and cycles, restores append immutable revisions without moving the document',async()=>{
   await using f=await resources()
   const {post,owner,project,reader,other}=f
@@ -44,7 +46,7 @@ test('knowledge tree checks project and cycles, restores append immutable revisi
   expect(await post('knowledge/restore',restore)).toEqual(restored)
   expect((await reader.project(project,'knowledge/history',{id:first.id})).versions.map(v=>v.revision)).toEqual([3,2,1])
   expect(await reader.project(project,'knowledge/history',{id:first.id,revision:2})).toEqual(second)
-  expect((await reader.board(project)).knowledge).toEqual([restored])
+  expect((await reader.board(project)).knowledge).toEqual([metadata(restored)])
 })
 
 test('bundled text references are scoped, versioned, and supplied only for the selected project Skill',async()=>{
@@ -117,7 +119,7 @@ test('document comments pin a real revision, retain edit history, follow grants 
   expect(thread.revisions).toEqual([2,1])
   expect(thread.comments.map(x=>[x.revision,x.content])).toEqual([[1,'内部更正']])
   expect((await read(original)).edits.map(x=>x.content)).toEqual(['内部更正','内部讨论'])
-  expect((await reader.board(project)).knowledge).toEqual([latest])
+  expect((await reader.board(project)).knowledge).toEqual([metadata(latest)])
   const {code}=await post('pair')
   const {deviceId,token}=await connection(f).client('register',{code,name:'本机',workspace:'目录',harness:'ACP'})
   const bot=await post('bots',{name:'开发',deviceId,instructions:'按要求'})

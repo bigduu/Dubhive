@@ -14,7 +14,7 @@ import { attributes, code as number, editTicket, humanDelivery, receipt, triageD
 import { runControls, intakeControls, runNotes } from "./control.js"
 import { squadEntry } from "./collaboration.js"
 import { squadProgress, squadState } from "./squad.js"
-import { ticketDestination, unscoped } from "./workspace-context.js"
+import { ticketDestination, unscoped, contextRoot } from "./workspace-context.js"
 import { syncRouting } from "./routing.js"
 
 export const phases = {
@@ -205,7 +205,18 @@ function prepare(ctx, previous, ticket, move) {
     h("legend", "", (shared ? "附加工作空间共享文档" : "附加知识") + "（可选，最多 8 条、合计 24 KB）"),
     b.knowledge.map(note => h("div", "note-choice",
       choice("knowledgeIds", note.id, false, note.title + " v" + note.revision),
-      h("details", "", h("summary", "", "查看"), h("p", "prose", note.content))))) : null
+      h("details", {ontoggle:async event=>{
+        const panel=event.currentTarget
+        if (!panel.open || panel.dataset.loading) return
+        panel.dataset.loading="true"
+        try {
+          const row=await ctx.api(contextRoot(b.projectId)+"/knowledge/history",{id:note.id,revision:note.revision})
+          if (panel.isConnected) panel.lastChild.textContent=row.content
+        } catch (err) {
+          panel.lastChild.textContent=err.message
+          delete panel.dataset.loading
+        }
+      }},h("summary", "", "查看"),h("p","prose","正在读取文档…"))))) : null
   const scheduled = choice("scheduled", "yes", false, "指定时间派工")
   const date = field("预约时间（本机时区）", "runAt", { type: "datetime-local", step: 1 })
   const info = h("div", "stack")

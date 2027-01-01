@@ -7,6 +7,27 @@ import { badge, block, button, empty, field, h, hint, icon, projectLabel, stamp,
 
 const byName = (a,b) => a.title.localeCompare(b.title,"zh",{numeric:true})
 const ref = item => item ? { id:item.id, revision:item.revision } : {}
+// Only matching IDs cross the wire. A later search, navigation or permission
+// refresh replaces the input and cannot be overwritten by an earlier response.
+export function searchNotes(ctx,input,render,personal=false) {
+  let generation=0
+  return ()=>{
+    const key=++generation
+    const term=input.value.trim()
+    render(new Set())
+    if (!term) return
+    setTimeout(async()=>{
+      if (key!==generation || !input.isConnected) return
+      try {
+        const result=await ctx.api("/me/knowledge/search",{term,personal})
+        if (key===generation && input.isConnected) render(new Set(result.ids))
+      } catch (err) {
+        if (key===generation && input.isConnected) ctx.toast(err.message)
+      }
+    },120)
+  }
+}
+
 function folderPicker(folders,folder,entry,parent) {
   function path(row) {
     const names = []
@@ -192,11 +213,11 @@ export function knowledge(ctx) {
         tool("编辑文件夹","edit",()=>editor(ctx,folders,true,entry))]),children)
     })
   }
-  search.oninput = () => {
+  search.oninput = searchNotes(ctx,search,matches=>{
     const q=search.value.trim().toLowerCase()
-    const content=q?notes.filter(n=>(n.title+" "+n.content).toLowerCase().includes(q)).map(row):nodes(null)
+    const content=q?notes.filter(n=>matches.has(n.id) || n.title.toLowerCase().includes(q)).map(row):nodes(null)
     tree.replaceChildren(...(content.length?content:[hint(q?"未找到文档":"还没有文档")]))
-  }
+  })
   search.oninput()
   const article=preview(ctx,folders,current,doc)
   return [block("项目知识库","派工时按文档选择，已发出的任务保留当时的版本。",
@@ -205,14 +226,38 @@ export function knowledge(ctx) {
     h("div","kb-split",h("aside","",h("label","view-search",icon("search"),search),tree),article)]
 }
 
+function publish(ctx,note) {
+  const op=receipt()
+  const folder=folderPicker(folderMap(ctx.board.workspaceDocuments),false,null,null)
+  ctx.dialog({title:"发布到工作区",eyebrow:"仅自己 · v"+note.revision,
+    fields:[h("strong","",note.title),folder,
+      hint("工作区所有成员将看到当前版本的副本。私人原稿和历史版本保留在原处，后续修改不会自动同步。"),
+      h("div","kb-preview",h("div","kb-text",note.content))],
+    actions:[submit("确认发布副本","check")],
+    watch:b=>[b.privateDocuments.knowledge.find(d=>d.id===note.id)?.revision,b.workspaceDocuments.knowledgeFolders],
+    onSubmit:values=>({...op("/me/knowledge/publish",{...ref(note),confirm:true,folderId:values.get("folderId")||null}),
+      success:"已发布到工作区",after:saved=>{
+        delete ctx.filters.documents
+        ctx.selectInHub(null,"doc",saved.id,{refresh:false})
+      }})})
+}
+
 export function preview(ctx,folders,current,doc,projectName) {
   const scope=activeScope(ctx)
   const canEdit=editable(ctx.board,scope,current)
   const article = h("article","kb-preview")
+  if (current && current.content===undefined) {
+    article.append(hint("正在读取文档…"))
+    ctx.api(pathFor(scope)+"/history",ref(current)).then(note=>{
+      if (article.isConnected) article.replaceWith(preview(ctx,folders,note,doc,projectName))
+    }).catch(err=>article.replaceChildren(hint(err.message)))
+    return article
+  }
   if (current) {
     const path = []
     for (let f=folders.get(current.folderId);f;f=folders.get(f.folderId)) path.unshift(f.title)
     article.append(h("div","row",h("span","hint grow truncate",[projectName ?? "知识库",...path].join(" / ")),
+      ctx.privateDocs && button("发布到工作区","group",()=>publish(ctx,current),"light","publish-note"),
       button("版本历史","history",()=>versions(ctx,current),"quiet","knowledge-history"),
       canEdit && button("编辑知识","edit",()=>editor(ctx,folders,false,current),"light","edit-note")),
       h("h1","",current.title),h("div","row",badge("v"+current.revision),
@@ -286,7 +331,7 @@ export function knowledgeHub(ctx,topbar) {
       h("span","grow"),hint(projects.get(projectId)),
       editable(board,projectId,folder) && tool("编辑文件夹","edit",()=>editor(ctx,folders,true,folder,folder.folderId,projectId)))
   }
-  function render() {
+  const render=searchNotes(ctx,input,matches=>{
     const term=state.term.trim().toLocaleLowerCase()
     const sections=[],notes=[]
     for (const [projectId,source] of sources) {
@@ -300,7 +345,7 @@ export function knowledgeHub(ctx,topbar) {
         return [project,...names].join(" / ")
       }
       function match(item,group) {
-        if (term) return [item.title,item.content,path(item)].some(s=>s?.toLocaleLowerCase().includes(term))
+        if (term) return matches.has(item.id) || [item.title,path(item)].some(s=>s?.toLocaleLowerCase().includes(term))
         // The root lists every document by recency, including nested ones.
         return !group && !folder || (item.folderId??null)===(folder?.id??null)
       }
@@ -327,7 +372,7 @@ export function knowledgeHub(ctx,topbar) {
       blank && folder && !term ? emptyFolder(folder,writable,create) :
         blank && empty("search","没有匹配的文档","请更换关键词或清除筛选。",button("清除筛选",null,clear))
     ].filter(Boolean))
-  }
+  })
   input.oninput=()=>{
     state.term=input.value
     if (folder && state.term.trim()) { state.folder=null; ctx.redraw() }

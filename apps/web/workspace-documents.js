@@ -1,5 +1,5 @@
 import { button, empty, h, hint, icon, projectLabel, stamp, tool } from "./ui.js"
-import { editor, folderMap, knowledgeHub, preview } from "./knowledge.js"
+import { editor, folderMap, knowledgeHub, preview, searchNotes } from "./knowledge.js"
 
 function privateScope(ctx) {
   const data = ctx.board.privateDocuments
@@ -35,9 +35,9 @@ function personalFiles(ctx,topbar,mine,doc) {
   if (doc) return [current ? h("section","kb-reading",preview(scope,folders,current,doc,"仅自己"))
     : empty("lock","找不到私人文档","只可打开自己的文档。",button("返回目录",null,up))]
   const list = h("section","kb-directory")
-  const draw = ()=>{
+  const draw = searchNotes(ctx,search,matches=>{
     const term = search.value.trim().toLowerCase()
-    const match = item => term ? (item.title+" "+(item.content??"")).toLowerCase().includes(term) :
+    const match = item => term ? matches.has(item.id) || item.title.toLowerCase().includes(term) :
       (item.folderId??null)===(parent?.id??null)
     const rows = [...folders.values(),...data.knowledge].filter(match)
     list.replaceChildren(h("div","row kb-breadcrumb",icon("lock"),h("strong","grow truncate",parent?.title??"仅自己"),
@@ -58,7 +58,7 @@ function personalFiles(ctx,topbar,mine,doc) {
       button("清除搜索",null,()=>{state.term="";ctx.redraw()})) :
       empty("lock",parent?"此文件夹为空":"还没有私人文档","在这里记录想法、草稿和个人备忘。",
         button("新建文档","plus",()=>create(false,parent?.id),"primary")))
-  }
+  },true)
   search.oninput=()=>{state.term=search.value;draw()}
   draw()
   return [list]

@@ -139,9 +139,14 @@ export function createCatalog(db, store, access) {
   // Resolve it exclusively from the current session, including for history,
   // folder lookups and idempotency receipts.
   const privateScope = user => 'private-documents:' + user.id
+  // Read only metadata for lists and polling. The history reader re-checks
+  // the selected scope before returning the requested revision's body.
+  const summaries = db.query(`SELECT json_remove(body,'$.content') AS meta FROM entities
+    WHERE project=? AND kind='knowledge' ORDER BY rowid`)
+  const documentIndex = scope => summaries.all(scope).map(row=>JSON.parse(row.meta))
   function documents(scope) {
     return {
-      knowledge:store.all(scope,'knowledge'),
+      knowledge:documentIndex(scope),
       knowledgeFolders:store.all(scope,'knowledge-folder'),
     }
   }
@@ -159,6 +164,8 @@ export function createCatalog(db, store, access) {
   }
   function privateDocument(user, path, data) {
     check(user,'请先登录。',401)
+    if (path==='knowledge/publish') return knowledge.publish(privateScope(user),user,data)
+    if (path==='knowledge/search') return knowledge.matches(privateScope(user),user,data)
     return knowledge.command({projectId:privateScope(user),user,permissions:['view','manage']},path,data)
   }
 
@@ -196,7 +203,7 @@ export function createCatalog(db, store, access) {
       }),
       bots,
       projectSkills: sharedSkills.snapshot(project).filter(s=>!hiddenSkills.has(s.id)).map(s=>imported.has(s.id) ? {...s,shared:true,botOnly:imported.get(s.id)==='bot'} : readOnly.has(s.id) ? {...s,canEdit:false} : s),
-      knowledge: store.all(project, 'knowledge'),
+      knowledge: documentIndex(project),
       knowledgeFolders: store.all(project, 'knowledge-folder'),
       knowledgeActivity: knowledge.activity(project),
     }
@@ -259,7 +266,7 @@ export function createCatalog(db, store, access) {
     return store.put(p,kind,bot)
   }
 
-  return { pair, register, authenticate, refresh, snapshot, manage, invalidatePairings, privateDocument, privateDocuments, workspaceDocument, workspaceDocuments }
+  return { documentIndex, pair, register, authenticate, refresh, snapshot, manage, invalidatePairings, privateDocument, privateDocuments, workspaceDocument, workspaceDocuments }
 }
 
 export function defineBot(access,board,prior,data,device,resolve) {

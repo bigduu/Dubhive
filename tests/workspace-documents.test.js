@@ -25,6 +25,7 @@ async function fixture() {
     async [Symbol.asyncDispose](){await server.stop();rmSync(home,{recursive:true,force:true})}}
 }
 
+const metadata=({content,...row})=>row
 const hub = user=>user.request('board?hub=documents')
 const shared = (user,path,data,status)=>user.request('workspace/knowledge'+path,{operationId:uid(),...data},status)
 
@@ -41,7 +42,7 @@ test('workspace documents, folders, versions and discussions work without projec
   const index=await hub(reader)
   expect(index.projects).toEqual([])
   expect(index.documents).toEqual([])
-  expect(index.workspaceDocuments).toMatchObject({projectId:null,knowledge:[note],knowledgeFolders:[folder]})
+  expect(index.workspaceDocuments).toMatchObject({projectId:null,knowledge:[metadata(note)],knowledgeFolders:[folder]})
   expect((await reader.board()).workspaceDocuments).toBeUndefined()
   await shared(reader,'/folders',{...folder,title:'移动'},403)
   await shared(reader,'',{...note,content:'改写',ownerId:reader.id},403)
@@ -71,7 +72,8 @@ test('workspace document IDs cannot be resolved as private or restricted project
   const privateFolder=await author.request('me/knowledge/folders',{title:'草稿箱'})
   const note=await shared(author,'',{title:'工作区文章',content:'公开资料'})
   const listing=JSON.stringify(await hub(reader))
-  expect(listing).toContain('公开资料')
+  expect(listing).not.toContain('公开资料')
+  expect(listing).toContain('工作区文章')
   expect(listing).not.toMatch(/仅项目|自己的笔记|草稿箱|受限项目/)
   await author.request('me/knowledge/history',{id:note.id},404)
   await admin.project(p,'knowledge/history',{id:note.id},404)
@@ -83,9 +85,35 @@ test('workspace document IDs cannot be resolved as private or restricted project
     await shared(author,'',{...row,content:'改写'},404)
   }
   await admin.project(p,'grants',{role:'viewer',subjectType:'user',subjectId:reader.id})
-  expect((await hub(reader)).documents[0].knowledge).toEqual([restricted])
+  expect((await hub(reader)).documents[0].knowledge).toEqual([metadata(restricted)])
   await reader.project(p,'knowledge',{...restricted,content:'修改'},403)
   await admin.project(p,'grants',{role:null,subjectType:'user',subjectId:reader.id})
   expect((await hub(reader)).documents).toEqual([])
-  expect((await hub(reader)).workspaceDocuments.knowledge).toEqual([note])
+  expect((await hub(reader)).workspaceDocuments.knowledge).toEqual([metadata(note)])
+})
+
+test('publish only a confirmed current personal revision into a shared folder, without private history',async()=>{
+  await using f=await fixture()
+  const {author,reader,admin}=f
+  const folder=await shared(author,'/folders',{title:'已发布'})
+  const note=await author.request('me/knowledge',{title:'未发表',content:'私人备忘'})
+  const current=await author.request('me/knowledge',{...note,title:'团队指南',content:'确认后共享'})
+  const request={id:note.id,revision:2,folderId:folder.id,confirm:true,operationId:uid()}
+  const publish=(actor,patch,status)=>actor.request('me/knowledge/publish',{...request,...patch},status)
+  await publish(admin,{},404)
+  await publish(author,{revision:1},409)
+  await publish(author,{confirm:false},400)
+  await publish(author,{content:'篡改'},400)
+  const copy=await publish(author)
+  expect(copy.id).not.toBe(current.id)
+  expect(copy).toMatchObject({revision:1,folderId:folder.id,content:current.content,title:current.title})
+  expect(await publish(author)).toEqual(copy)
+  expect((await shared(reader,'/history',{id:copy.id})).versions).toHaveLength(1)
+  expect((await shared(reader,'/history',{id:copy.id,revision:1})).content).toBe(current.content)
+  expect((await reader.request('me/knowledge/search',{term:'私人'})).ids).toEqual([])
+  expect(JSON.stringify(await hub(author))).not.toContain(current.content)
+  const update=await author.request('me/knowledge',{...current,content:'仅供参考 /?private=1&doc='+note.id})
+  await publish(author,{operationId:uid(),revision:update.revision},409)
+  expect((await hub(reader)).workspaceDocuments.knowledge).toEqual([metadata(copy)])
+  expect((await author.request('me/knowledge/history',{id:note.id})).versions).toHaveLength(3)
 })

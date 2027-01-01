@@ -74,5 +74,27 @@ export function createKnowledge(db,store) {
     const write = () => save(p,user,path,data)
     return data.operationId === undefined ? write() : store.once(p,user.id,path,data,write)
   }
-  return {command,activity:comments.activity}
+  function publish(scope,user,data) {
+    check(data.confirm===true && Object.keys(data).every(k=>['id','operationId','revision','folderId','confirm'].includes(k)),
+      '请核对当前版本并确认发布到工作区。')
+    return store.once(scope,user.id,'knowledge/publish',data,()=>{
+      const note=store.get(scope,'knowledge',data.id)
+      current(note.revision,data.revision)
+      // Do not forward a private link, internal ticket or local file address.
+      const restricted=/(?:file:\/\/|\/api\/(?:me|projects)\/|[?&](?:private|project|ticket|chat|doc|assignment)=)/i
+      check(!restricted.test(note.content) && !restricted.test(note.title),
+        '请移除私人、项目或本机链接后再发布。',409)
+      return save(WORKSPACE_SCOPE,user,'knowledge',{title:note.title,content:note.content,folderId:data.folderId})
+    })
+  }
+  function matches(scope,user,data) {
+    const term=field(data.term,'关键词',256).toLocaleLowerCase()
+    const rows=data.personal===true
+      ? db.query("SELECT id,body FROM entities WHERE kind='knowledge' AND project=?").all(scope)
+      : db.query(`SELECT id,body FROM entities WHERE kind='knowledge' AND
+        (project=? OR project IN (SELECT projectId FROM access_effective_roles WHERE userId=?))`)
+        .all(WORKSPACE_SCOPE,user.id)
+    return {ids:rows.filter(r=>JSON.parse(r.body).content.toLocaleLowerCase().includes(term)).map(r=>r.id)}
+  }
+  return {command,publish,matches,activity:comments.activity}
 }
