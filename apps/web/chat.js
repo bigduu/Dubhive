@@ -71,7 +71,7 @@ function message(ctx, chat, turn) {
 
 function historyPane(rows, state, selected, choose, personal, canStart) {
   const header = h("header", "row", h("strong", "grow", personal ? "聊天" : "项目对话"),
-    canStart && tool("新建对话", personal ? "plus" : "new", () => choose(null), "chat-new"))
+    canStart && (personal || !state.collapsed) && tool("新建对话", personal ? "plus" : "new", () => choose(null), "chat-new"))
   if (!rows.length) {
     state.query = ""
     return h("aside", "chat-history", header, h("p", "chat-none", "暂无历史对话"))
@@ -169,7 +169,7 @@ export function chatPage(ctx) {
   const state = filters.chat
   const can = ctx.can("dispatch")
   const bots = can ? projectChatAgents(board) : []
-  state.collapsed ??= !!bots.length && !board.chats.length
+  state.collapsed ??= !!bots.length
   if (filters.resumeChat) {
     const row = board.chats.find(c => c.id === filters.resumeChat)
     delete filters.resumeChat
@@ -324,7 +324,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     state.position = null
     state.focus = true
     state.history = null
-    state.collapsed = false
+    if (personal) state.collapsed = false
     if (!row) {
       state.archived = false
       state.query = ""
@@ -359,6 +359,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     state.collapsed = !state.collapsed
     ctx.redraw()
   })
+  toggle.setAttribute("aria-expanded", String(!state.collapsed))
   history.hidden = !!state.collapsed
   // Context choices come only from aliases the actor can use in both places.
   const workspaceBots = new Map(bots.filter(b => b.projectId === null).map(b => [b.id,b]))
@@ -412,7 +413,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
       () => update({ pinned: !chat.pinned })),
     chat && tool(chat.archived ? "恢复对话" : "归档对话", chat.archived ? "history" : "inbox",
       () => update({ archived: !chat.archived }, () => { state.archived = !chat.archived })),
-    state.collapsed && !choosing && !!bots.length && tool("开始新对话", "plus", () => choose(null)))
+    state.collapsed && !choosing && !!bots.length && tool("新建对话", "plus", () => choose(null), "chat-new"))
   const input = h("textarea", { rows: 2, maxLength: 12000, value: draft.message, id: "chat-message",
     placeholder: bot ? "给 " + bot.name + " 发消息…" : "输入消息，Shift + Enter 换行", "aria-label": "消息", autoComplete: "off" })
   const send = submit("", "up")

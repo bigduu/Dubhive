@@ -98,6 +98,7 @@ test("personal agents, private chat history and explicitly shared tickets", { ti
   await action("归档对话").waitFor()
   await action("新建对话").click()
   await message.fill("未发送的私人草稿")
+  await action("切换对话记录").click()
   const query = view.getByRole("searchbox")
   await query.fill("无匹配标题")
   assert.equal(await view.locator(".chat-item").count(), 0)

@@ -68,6 +68,7 @@ test("project conversation keeps private drafts beside the project's shared tick
   assert.doesNotMatch(await tickets.innerText(), /其他范围|私人讨论/)
   await el(".recent-private").click()
   await el(".chat-question").filter({hasText:"私人讨论发布窗口"}).waitFor()
+  assert.equal(await el(".chat-history").isVisible(),false)
   await el("#chat-new").click()
   const draft = el("#chat-message")
   await draft.fill("我的未发送草稿")
