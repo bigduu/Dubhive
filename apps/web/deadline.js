@@ -6,7 +6,7 @@ export function deadline(dueDate, status, today = new Date()) {
   if (Number.isNaN(due.getTime()) || due.toISOString().slice(0, 10) !== dueDate) return null
 
   const normal = { label: dueDate, tone: "normal" }
-  if (status === "accepted") return normal
+  if (status === "accepted" || status === "duplicate") return normal
 
   // Map both calendar days to UTC midnight to avoid DST shifts.
   const localDay = new Date(0)

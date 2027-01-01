@@ -62,6 +62,7 @@ export function createTickets(db, store, rules, access) {
     check(field(parentId, '父工单', 160) === parentId, '请选择有效的父工单。')
     const { includesSelf, rooted } = ancestry.get(project, parentId, ticketId)
     check(includesSelf !== null, '当前项目中找不到该父工单。', 404)
+    check(store.get(project,'ticket',parentId).status !== 'duplicate','重复工单不能作为父工单。',409)
     check(!includesSelf && rooted, '父子工单不能形成循环，请重新选择。', 409)
   }
 

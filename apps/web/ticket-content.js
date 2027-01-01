@@ -1,3 +1,4 @@
+import { markDuplicate } from "./duplicates.js"
 import { moveToPlanningLane } from "./dnd.js"
 import { dismiss, popup } from "./popup.js"
 import { calendar } from "./project-profile.js"
@@ -44,6 +45,7 @@ export function ticketChoice(ctx, ticket, key, label, options, glyph, searchable
     input.value = initial
     input.dispatchEvent(new Event("change"))
     if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
+    if (key === "columnId" && value === "duplicate") return markDuplicate(ctx,ticket)
     input.disabled = true
     await save(value || null)
     input.disabled = false

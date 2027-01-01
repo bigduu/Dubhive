@@ -45,8 +45,8 @@ export function attributes(ticket) {
 }
 
 function dependencies(board, ticket) {
-  const options = board.tickets.filter(row => row.id !== ticket?.id).reverse()
-  const other = (board.workIndex ?? []).filter(t=>t.projectId!==board.projectId && scopeActions(board,t.projectId)?.dispatch)
+  const options = board.tickets.filter(row => row.id !== ticket?.id && row.status !== "duplicate").reverse()
+  const other = (board.workIndex ?? []).filter(t=>t.status!=="duplicate" && t.projectId!==board.projectId && scopeActions(board,t.projectId)?.dispatch)
   if (!options.length && !other.length) return null
   const chosen = new Set(ticket?.dependencyIds)
   const list = h("div", "dependency-list", options.map(row =>
@@ -135,6 +135,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const prior = dependencies(board, ticket)
   const byId = new Map(board.tickets.map(t=>[t.id,t]))
   const candidates = board.tickets.filter(t=>{
+    if (t.status==="duplicate") return false
     if (!ticket) return true
     for (let p=t; p; p=byId.get(p.parentId)) if (p.id===ticket.id) return false
     return true

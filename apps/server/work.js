@@ -1,6 +1,7 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { squadAutonomy } from './squad-autonomy.js'
 import { createTickets, needsTriage } from './tickets.js'
+import { duplicateTickets } from './duplicates.js'
 import { createSubscriptions, personalFlags } from './subscriptions.js'
 import { evidence } from './git.js'
 import { harnessChanged } from './harnesses.js'
@@ -56,6 +57,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
   const subscription = createSubscriptions(db, store, access)
   const controls = createControls(db, store, update)
   const routing = createRouting(db, store, access, workflows, planning, dispatch, controls)
+  const duplicate = duplicateTickets(db,store,access,rules,planning,routing)
   const squad = squadAutonomy(db,store,access,{createTicket,columns,dispatch,update,planning})
   const openWork = db.query(`SELECT body FROM entities WHERE project=?1 AND kind='assignment'
     AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')
@@ -177,7 +179,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
   const progress = progressReader(db)
 
   const indexed = db.query(`SELECT t.scope projectId,t.id, json_extract(t.body,'$.title') title,
-    f.subscribed, f.readVersion, pin.ticket pinned,
+    f.subscribed, f.readVersion, pin.ticket pinned, original.id duplicateOf, original.scope originalScope, original.number originalNumber,
     t.number, json_extract(t.body,'$.status') status,
     json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
     json_extract(t.body,'$.createdAt') createdAt, json_extract(t.body,'$.columnId') columnId,
@@ -205,6 +207,8 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     LEFT JOIN entities g ON g.project=t.scope AND g.kind='goal' AND g.id=json_extract(t.body,'$.goalId')
     LEFT JOIN entities c ON c.rowid=(SELECT rowid FROM entities WHERE project=t.scope AND kind='activity'
       AND json_extract(body,'$.kind')='created' AND CAST(json_extract(body,'$.ticketId') AS TEXT)=t.id ORDER BY rowid LIMIT 1)
+    LEFT JOIN ticket_duplicates duplicate ON duplicate.source=t.id
+    LEFT JOIN workspace_tickets original ON original.id=duplicate.target
     LEFT JOIN ticket_pins pin ON pin.actor=? AND pin.ticket=t.id
     LEFT JOIN ticket_subscriptions f ON f.actor=? AND f.project=t.scope AND f.ticket=t.id
     WHERE t.scope=?`)
@@ -252,8 +256,10 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
       attachHierarchy(rows)
       for (const row of rows) {
         const { generation, completedAt, kind, assigneeId, assigneeName, dueDate, stopRequestedAt, deviceId } = row
-        const columnId = laneOf(row, boardColumns)
-        const classification = { columnId, columnName: boardColumns.find(c => c.id === columnId)?.name,
+        const duplicate = row.status === 'duplicate'
+        if (duplicate) counts.total--
+        const columnId = duplicate ? 'duplicate' : laneOf(row, boardColumns)
+        const classification = { columnId, columnName: duplicate ? '重复' : boardColumns.find(c => c.id === columnId)?.name,
           priority: row.priority ?? 'none', labels: row.labels ? JSON.parse(row.labels) : [] }
         const item = { projectId: context?.id ?? null, id: row.id, number: row.number, title: row.title, status: row.status,
           updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
@@ -275,6 +281,10 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
         const checking = item.status === 'unknown' || (item.status === 'running' && row.squadPhase !== 'waiting' && (stopRequestedAt || (seen.get(deviceId) ?? 0) <= onlineAfter))
         const personal = personalFlags(row.version, row)
         if (row.pinned) personal.pinned = true
+        if (row.duplicateOf && readable.has(row.originalScope)) {
+          personal.duplicateOf = row.duplicateOf
+          personal.originalNumber = row.originalNumber
+        }
         if (id === projectId) Object.assign(ticketActions[row.id], personal)
         if (commonFields.length && row.attributes) {
           const values = JSON.parse(row.attributes)
@@ -357,7 +367,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
       requireRole(permissions, 'manage')
       return store.once(p, user.id, path, input, () => controls.changeIntake(p, user, input))
     }
-    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop|edit|comment|submit|interrupt|resolve|triage|routing|children)$/.exec(path)
+    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop|edit|comment|submit|interrupt|resolve|triage|routing|children|duplicate)$/.exec(path)
     check(match || path === 'goals' || path === 'tickets', '操作不存在。', 404)
     const action = match?.[2]
     const review = action === 'review' || (action === 'comment' && permissions.includes('review'))
@@ -375,6 +385,8 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
       current(t.version, input.version)
       if (action === 'children') return addChildren(board, t, input)
       if (Object.hasOwn(input, 'stageTarget')) verifyStageMove({ store, controls, rules, workflows }, board, t, action, input)
+      if (action === 'duplicate') return duplicate(board, t, input)
+      check(t.status !== 'duplicate' || action === 'comment','请先取消重复标记。',409)
       if (action === 'routing') return routing.decide(p, t, user, input)
       if (action === 'triage' || action === 'edit') {
         const result = action === 'edit' ? planning.save(p, user, input, t) : planning.triage(p, t, user, input)

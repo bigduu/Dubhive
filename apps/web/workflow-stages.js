@@ -9,6 +9,7 @@ const accepted = slot("accepted", "已验收", 150)
 export function workflowStage(row, board) {
   if (row.status === "backlog") return slot("column:"+(row.columnId || "backlog"), row.columnName || "待办", 0)
   if (row.status === "accepted") return accepted
+  if (row.status === "duplicate") return slot("duplicate","重复",160)
   if (row.status === "unknown" || row.handoffStopped) return slot("check", "待核对", 130)
   if (row.pendingReview) return row.humanStage ? human(row.humanStage,row.stepNumber) : gate(row.stepNumber)
   if (row.status === "review") return board.ciBlocked?.[row.id] ? slot("ci", "等待 CI", 120) : review

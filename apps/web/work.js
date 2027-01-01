@@ -6,7 +6,7 @@ import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"
 import { swimBoard, swimControl } from "./swimlanes.js"
 import { collectionPage } from "./view-toolbar.js"
-import { sections } from "./view-model.js"
+import { sections, ticketColumns } from "./view-model.js"
 import { peek, tableView, tags, workRows } from "./view-table.js"
 import { gantt } from "./view-gantt.js"
 import { movable } from "./dnd.js"
@@ -21,7 +21,7 @@ import { syncRouting } from "./routing.js"
 
 export const phases = {
   waiting: "等待子单验收", handed_off: "已交接", returned: "自动打回", continued: "已继续", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
-  review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
+  review: "待验收", accepted: "已验收", duplicate: "重复", rework: "已退回", failed: "未执行", cancelled: "已取消",
   stopped: "已停止", resolved: "已核对",
 }
 const find = (list, id) => list.find(item => item.id === id)
@@ -63,7 +63,7 @@ function goals(ctx) {
     block("项目目标", "进度按已验收的工单数计算。",
       dispatch && button("新建目标", "plus", () => createGoal(ctx), "primary", "new-goal")),
     groups.length ? h("div", "cards", groups.map(goal => {
-      const tickets = b.tickets.filter(t => t.goalId === goal.id)
+      const tickets = b.tickets.filter(t => t.goalId === goal.id && t.status !== "duplicate")
       const accepted = tickets.filter(t => t.status === "accepted").length
       const open = () => {
         Object.assign(filters, { goalId: goal.id || "none", status: "", query: "" })
@@ -327,10 +327,10 @@ export function ticketActions(ctx, id, move, { page = false } = {}) {
       external.map(t=>button([h("code","",number(t)),h("span","truncate grow",t.title),t.columnName],
         t.status==="accepted" ? "accept" : "lock", event=>ctx.openTicket(t,"board",event),"quiet")),
       ticket.restrictedBlocker && hint("存在尚未验收的受限前置工单。")) : null,
-    h("div", "requirements", h("h3", "", "验收标准"),
+    (current!=="duplicate" || ticket.acceptance) && h("div", "requirements", h("h3", "", "验收标准"),
       page && ticket.canEdit ? ticketContent(ctx, ticket, "acceptance") : ticket.acceptance
       ? h("p", "prose", ticket.acceptance) : hint("待补充。派工或提交人工交付前需填写验收标准。"))]
-  if (blocked) fields.push(warning(ticket.restrictedBlocker ? "前置工单尚未通过验收，暂不能派工或交付。" : "还有 " + ticket.blockedBy.length + " 张前置工单未通过验收，暂不能派工或交付。"))
+  if (blocked && current!=="duplicate") fields.push(warning(ticket.restrictedBlocker ? "前置工单尚未通过验收，暂不能派工或交付。" : "还有 " + ticket.blockedBy.length + " 张前置工单未通过验收，暂不能派工或交付。"))
   if (b.intake?.paused && (waiting || current === "backlog")) {
     fields.push(warning("已暂停接单。新派工仍会排队，恢复接单前设备不会领取，排队时限不变。"))
   }
@@ -495,11 +495,12 @@ function statusColumns(ctx,items) {
   }
   const relevant=v.tree.op==="and"?v.tree.nodes.filter(n=>n.key==="column" || n.key==="status"):[]
   const includes=(node,id)=>node.not !== node.values.includes(id)
-  return b.boardColumns.filter(c=>!c.hidden && !v.hidden.includes(c.id) && relevant.every(node=>{
+  const columns = ticketColumns(b,items)
+  return columns.filter(c=>!c.hidden && !v.hidden.includes(c.id) && relevant.every(node=>{
     if (node.key==="column") return includes(node,c.id)
     const states=c.stage==="queued"?["queued","scheduled"]:c.stage==="running"?["running","unknown"]:[c.stage]
     return states.some(s=>includes(node,s))
-  })).map(c=>({ ...c, cards:v.sort==="manual" ? b.ticketOrder[c.id].ids.map(id=>ids.get(id)).filter(Boolean) :
+  })).map(c=>({ ...c, cards:v.sort==="manual" && c.stage!=="duplicate" ? b.ticketOrder[c.id].ids.map(id=>ids.get(id)).filter(Boolean) :
     byColumn.get(c.id) || [] })).filter(c=>v.empty || c.cards.length)
 }
 
@@ -521,7 +522,7 @@ function ticketBoard(ctx,items) {
     wrap.append(peek(ctx,item))
     return wrap
   }
-  const cards=(row,column)=>column.cards.map((item,index)=>preview(controlled?
+  const cards=(row,column)=>column.cards.map((item,index)=>preview(controlled && item.status!=="duplicate"?
     movable(ctx,ticketCard(ctx,item),row,column,index,move=>detail(ctx,item.id,move)):ticketCard(ctx,item),item))
   if (swim && m.local) return swimBoard(ctx,columns,heading,cards)
   if (swim) {

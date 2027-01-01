@@ -1,5 +1,6 @@
 import { projectChatAgents } from "./chat.js"
 import { activeClients } from "./client-groups.js"
+import { ticketColumns } from "./view-model.js"
 import { ticketCode } from "./ticket-code.js"
 import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.js"
 import { ticketDestinations, unscoped } from "./workspace-context.js"
@@ -94,20 +95,20 @@ function goals(ctx) {
   const { board: b } = ctx
   const groups = new Map(b.goals.map(g => [g.id, { title: g.title, total: 0, accepted: 0 }]))
   for (const ticket of b.tickets) {
+    if (ticket.status==="duplicate") continue
     const id = ticket.goalId || "none"
     if (!groups.has(id)) groups.set(id, { title: "未归类", total: 0, accepted: 0 })
     const group = groups.get(id)
     group.total++
     if (ticket.status === "accepted") group.accepted++
   }
-  const counts = b.stats[b.projectId]
   const rows = [...groups].map(([id, group]) => button([
     icon(id === "none" ? "inbox" : group.total && group.total === group.accepted ? "accept" : "flag"),
     h("span", "grow", group.title), progress(group), icon("right")],
   null, () => showTickets(ctx, "", id), "goal-line"))
   return section(ctx, "goals", "项目目标",
     rows.length ? h("div", "section-list", rows) : hint("暂无项目目标"),
-    h("div", "row", button(["全部工单", h("span", "", counts.total), icon("right")], null,
+    h("div", "row", button(["全部工单", h("span", "", b.tickets.length), icon("right")], null,
       () => showTickets(ctx), "section-action"),
     ctx.can("dispatch") && tool("新建目标", "plus", () => createGoal(ctx), "new-goal")), b.goals.length)
 }
@@ -137,7 +138,7 @@ function projectWork(ctx, compact = false) {
   const reviews = new Set(b.reviews.filter(r=>r.projectId===b.projectId).map(r=>r.id))
   const filtersFor = {
     all:["全部",()=>true],
-    active:["未完成",row=>row.status!=="accepted"],
+    active:["未完成",row=>!["accepted","duplicate"].includes(row.status)],
     review:["待我验收",row=>reviews.has(row.id)],
     triage:["待分配",row=>row.needsTriage],
   }
@@ -155,7 +156,8 @@ function projectWork(ctx, compact = false) {
   function draw() {
     controls.forEach(el=>el.setAttribute("aria-pressed",String(el.value===state.mode)))
     const q=state.query.trim().toLowerCase()
-    const groups = new Map(b.boardColumns.map(c=>[c.id,[]]))
+    const columns = ticketColumns(b,rows)
+    const groups = new Map(columns.map(c=>[c.id,[]]))
     for (const row of rows) {
       const owner = row.assigneeName || row.botName || ""
       if (!filtersFor[state.mode][1](row) || ![code(row),row.title,owner].join(" ").toLowerCase().includes(q)) continue
@@ -165,7 +167,7 @@ function projectWork(ctx, compact = false) {
       ],null,event=>ctx.openTicket(row,ctx.tab,event),"project-task"))
     }
     const match = []
-    for (const col of b.boardColumns) {
+    for (const col of columns) {
       const items = groups.get(col.id)
       if (!items.length) continue
       const group = h("div","task-lines",items)

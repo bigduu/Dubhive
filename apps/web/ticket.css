@@ -186,3 +186,16 @@ main:has(> .issue-side) .issue-fields > .ticket-attributes { display: none; }
 .sidebar-choice .sidebar-switch::after { content:""; display:block; background:var(--surface); border-radius:50%; width:11px; height:11px; }
 .sidebar-choice .sidebar-switch[aria-checked=true] { background:var(--ink); }
 .sidebar-choice .sidebar-switch[aria-checked=true]::after { margin-left:auto; }
+.duplicate-options { display: grid; gap: 2px; max-height: min(40vh, 320px); overflow: auto; }
+.duplicate-option {
+  display: flex; align-items: center; justify-content: start; text-align: left; gap: 10px;
+  border-radius: var(--radius-control); padding: 9px 10px; font-size: 13px; min-width: 0;
+}
+.duplicate-option code, .duplicate-option small { font-size: 12px; color: var(--muted); }
+.duplicate-option small { max-width: 28%; }
+.duplicate-option:hover, .duplicate-option[aria-pressed=true] { background: var(--active); }
+.duplicate-banner { margin-bottom: 16px; padding: 8px 12px; background: var(--hover); border-radius: var(--radius-control); font-size: 13px; }
+.duplicate-banner .related-ticket { flex: 1 1 200px; }
+.duplicate-links { display: grid; grid-template-columns: minmax(0,1fr); gap: 2px; margin: 12px 0; }
+.duplicate-links .hint, .duplicate-banner .hint { margin: 0; flex-shrink: 0; font-size: 12px; }
+.duplicate-links .related-ticket .hint { margin-left: auto; }

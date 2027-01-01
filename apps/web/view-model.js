@@ -6,7 +6,10 @@ import { states, priorities } from "./project-profile.js"
 export const projectModes = { list: "表格", board: "看板", swimlane: "泳道", timeline: "时间线" }
 export const ticketModes = { board: "看板", list: "列表", table: "表格", swimlane: "泳道", gantt: "甘特图" }
 export const workScopes = { unfiled:"无项目", issues: "全部工单", mine: "指派给我", created: "我创建的", subscribed: "已订阅", running: "运行中", scheduled: "已预约", checks: "待核对" }
-export const phases = { backlog: "待办", queued: "排队中", scheduled: "已预约", running: "进行中", unknown: "待核对", review: "待验收", accepted: "已验收" }
+export const phases = { backlog: "待办", queued: "排队中", scheduled: "已预约", running: "进行中", unknown: "待核对", review: "待验收", accepted: "已验收", duplicate:"重复" }
+// Duplicate tickets form a read-only group, never a handoff destination.
+export const ticketColumns = (board,rows) => rows.some(t=>t.status==="duplicate")
+  ? [...board.boardColumns, {id:"duplicate",name:phases.duplicate,stage:"duplicate"}] : board.boardColumns
 export const priorityOrder = ["urgent", "high", "medium", "low", "none"]
 export const defaultDirection = key => ["priority", "progress", "updatedAt", "createdAt", "total"].includes(key) ? "desc" : "asc"
 export const shape = mode => ({ table: "display", gantt: "timeline" }[mode] || mode)
@@ -66,7 +69,7 @@ function records(board, project, local) {
       priority: row.priority ?? "none", labels: row.labels ?? [], assignee, actor: assignee.split(":")[0],
       owner: assignee === no ? "未指派" : (row.assigneeName || row.botName || "未指派"),
       parent:row.parentId || no, childCount:row.childCount ?? 0, childAccepted:row.childAccepted ?? 0,
-      code: ticketCode(ticket.number), bot: row.botId || no, goal: row.goalId || no,
+      code: ticketCode(ticket.number) + (row.originalNumber ? " → " + ticketCode(row.originalNumber) : ""), bot: row.botId || no, goal: row.goalId || no,
       workflow: row.workflowId || no, creator: row.creatorId || no,
       state: row.needsCheck ? "check" : row.needsTriage ? "triage" :
         row.botId && row.status === "running" ? "running" : ["queued","scheduled"].includes(row.status) ? "pending" : "idle",
@@ -105,7 +108,7 @@ export function collection(board, tab, now = new Date()) {
     return result
   }
   const date = (key, late = false) => field(key, fields[key], "calendar",
-    late ? { late: "已逾期", ...dates } : dates, r => dateKeys(r[key], today, late && !["accepted","completed","cancelled"].includes(r.status)), true)
+    late ? { late: "已逾期", ...dates } : dates, r => dateKeys(r[key], today, late && !["accepted","duplicate","completed","cancelled"].includes(r.status)), true)
   for (const f of attributes) {
     const choices = new Map([[no,"未设置"]])
     for (const value of f.type==="select" ? f.options : all.map(row=>row[f.id])) {
@@ -116,7 +119,7 @@ export function collection(board, tab, now = new Date()) {
   if (!project) field("actor", "负责人类型", "group", { member: "成员", bot: "智能体", without: "未指派" })
   field("status", "状态", "pulse", project ? states : phases)
   if (!project) field("stage", "流程阶段", "workflow", stageOptions(board,all,local))
-  if (local) field("column", "看板列", "board", new Map(board.boardColumns.map(c => [c.id, c.name + (c.hidden ? "（已隐藏）" : "")])), r => r.columnId)
+  if (local) field("column", "看板列", "board", new Map(ticketColumns(board,all).map(c => [c.id, c.name + (c.hidden ? "（已隐藏）" : "")])), r => r.columnId)
   if (!project) field("state", "执行与分配", "bot", { triage: "待分配", pending: "已排队或预约", running: "智能体执行中", idle: "无活跃执行", check: "待核对" })
   if (!project) {
     field("reading","阅读状态","book",{unread:"未读",read:"已读"},r=>r.unread?"unread":"read")
@@ -224,7 +227,7 @@ export function visibleRows(m, v) {
     if ((m.tab === "unfiled" || v.base === "unfiled") && !unscoped(r.projectId)) return false
     if (v.base === "created" && r.creatorId !== m.userId) return false
     if (v.base === "subscribed" && !r.subscribed) return false
-    if (v.base === "mine" && !(r.assigneeId === m.userId && r.status !== "accepted")) return false
+    if (v.base === "mine" && !(r.assigneeId === m.userId && !["accepted","duplicate"].includes(r.status))) return false
     if (v.base === "checks" && !r.needsCheck) return false
     if (["running","scheduled"].includes(v.base) && r.status !== v.base) return false
     const values = m.project ? [r.name,r.leadName] : [r.code,r.title,r.description,r.owner,r.botName,r.project,r.goalTitle,r.workflowName,r.stageName,...r.labels,...Object.values(r.attributes || {})]

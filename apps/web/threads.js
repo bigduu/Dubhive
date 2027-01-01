@@ -68,6 +68,7 @@ function conversation(ticket, items, phases, render) {
 function readOnly(ctx, ticket, item) {
   if (item.pendingReview) return "请回到工单审查交付。需要修改时可选择「打回原会话修复」。"
   if (!ctx.can("dispatch")) return "需要派工权限才能发送消息。"
+  if (ticket.status === "duplicate") return "请先取消重复标记。"
   if (ticket.status === "accepted") return "工单已验收。"
   if (!mayInvoke(ctx.board,item)) return "继续此会话需要相应智能体的调用权限。"
   if (["queued", "scheduled", "running", "unknown"].includes(ticket.status)) return "请等当前任务结束后再继续。"

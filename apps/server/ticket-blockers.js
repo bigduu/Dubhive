@@ -8,8 +8,8 @@ export function ticketBlockers(db,access) {
     source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(source,target)
   ) STRICT;
   CREATE INDEX IF NOT EXISTS incoming_blockers ON ticket_blockers(target)`)
-  const same = db.query('SELECT 1 FROM workspace_tickets WHERE scope=? AND id=?')
-  const lookup = db.query('SELECT scope FROM workspace_tickets WHERE id=?')
+  const same = db.query(`SELECT 1 FROM workspace_tickets WHERE scope=? AND id=? AND json_extract(body,'$.status')!='duplicate'`)
+  const lookup = db.query(`SELECT scope FROM workspace_tickets WHERE id=? AND json_extract(body,'$.status')!='duplicate'`)
   const outgoing = db.query('SELECT target FROM ticket_blockers WHERE source=? ORDER BY target')
   const add = db.query('INSERT INTO ticket_blockers VALUES (?,?)')
   const remove = db.query('DELETE FROM ticket_blockers WHERE source=? AND target=?')

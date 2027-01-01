@@ -1,4 +1,5 @@
 import { ticketSidebar } from "./ticket-sidebar.js"
+import { duplicateBacklinks, duplicateBanner, markDuplicate } from "./duplicates.js"
 import { ticketTags } from "./ticket-fields.js"
 import { batchChildren } from "./ticket-children.js"
 import { ticketChoice, ticketContent, ticketDate } from "./ticket-content.js"
@@ -44,6 +45,7 @@ function ticketMenu(ctx, ticket) {
   const pin = () => savePersonal(ctx, ticket, "pin", {pinned:!ticket.pinned},
     ticket.pinned ? "已取消固定" : "已固定到侧边栏")
   return popup(tool("工单更多操作", "more", null, "ticket-more"), h("div","",
+    ticket.canEdit && action("标记为重复", "copy", () => markDuplicate(ctx,ticket)),
     !ctx.board.user.guest && action(ticket.pinned ? "取消固定" : "固定到侧边栏", "star", pin),
     action("在侧边栏中定位", "target", locate),
     action("在新标签页打开", "expand", () => window.open(ticketUrl(ticket), "_blank", "noopener")),
@@ -145,8 +147,8 @@ export function ticketProperties(ctx, ticket) {
   const p = ticketDestination(b)
   const manual = ticket.canEdit && ticket.status === "backlog" && ctx.can("dispatch")
     ? b.boardColumns.filter(c => c.stage === "backlog" && !c.hidden) : []
-  const state = manual.length > 1 && manual.some(c => c.id === ticket.columnId)
-    ? ticketChoice(ctx,ticket,"columnId","状态",manual.map(c => [c.id,c.name]),"clock")
+  const state = manual.some(c => c.id === ticket.columnId)
+    ? ticketChoice(ctx,ticket,"columnId","状态",[...manual.map(c => [c.id,c.name]),["duplicate","标记为重复…"]],"clock")
     : h("span", "row", h("i", "point " + ticket.status), ticketState(b, ticket))
   const goal = b.goals.find(g => g.id === ticket.goalId)
   const current = b.assignments.find(a => a.id === ticket.assignmentId)
@@ -226,6 +228,7 @@ export function ticketProperties(ctx, ticket) {
       ontoggle:event => { if (detail) detail.openProps = event.currentTarget.open } },
       h("summary","",icon("plus"),"添加属性"),empty)].filter(Boolean),
     relations:[
+      duplicateBacklinks(ctx,ticket),
       parent && related("父工单",parent,code(parent)+" · "+parent.title),
       children.length > 0 && item("子工单",button(children.filter(t => t.status === "accepted").length+" / "+children.length+" 已验收","group",
         () => { ctx.closeModal(); document.querySelector(".ticket-family")?.scrollIntoView({block:"center"}) },"resource")),
@@ -285,6 +288,7 @@ export function ticketPage(ctx, ticket) {
     if (chip && previous.day !== ctx.board.calendarDay) chip.replaceWith(due(ticket))
     previous.day = ctx.board.calendarDay
     previous.querySelector("#ticket-wait")?.replaceWith(ticketWait(ctx, ticket))
+    previous.querySelector(".duplicate-banner")?.replaceWith(duplicateBanner(ctx,ticket))
     previous.querySelector(".ticket-family")?.replaceWith(family(ctx,ticket))
     previous.querySelector("#ticket-artifacts")?.sync(ctx, ticket)
     previous.syncActivity(ctx.board)
@@ -292,7 +296,7 @@ export function ticketPage(ctx, ticket) {
     return previous
   }
   const fail = h("p", { className: "error", role: "alert", hidden: true })
-  const fields = h("fieldset", "", ticketContent(ctx,ticket,"title"),
+  const fields = h("fieldset", "", duplicateBanner(ctx,ticket), ticketContent(ctx,ticket,"title"),
     !unscoped(ctx.board.projectId) && ticketWait(ctx, ticket),
     h("section", "issue-fields", config.fields, family(ctx,ticket), ticketArtifacts(ctx, ticket)),
     h("footer", { className: "issue-actions", hidden: !config.actions.length },
