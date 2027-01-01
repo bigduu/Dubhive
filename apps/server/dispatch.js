@@ -138,7 +138,7 @@ export function createDispatch(db, store, access, workflows) {
   }
 
   function continuation(p, ticket, latest, stepAt) {
-    if (!latest?.summary || latest.authorityLost || ticket.assignmentId !== latest.id ||
+    if (!latest?.summary || latest.pendingReview || latest.authorityLost || ticket.assignmentId !== latest.id ||
         !((ticket.status === 'review' && latest.status === 'review') ||
           (ticket.status === 'backlog' && latest.status === 'rework'))) return null
     // A native turn receives only new instructions. Never silently attribute
@@ -201,9 +201,10 @@ export function createDispatch(db, store, access, workflows) {
       return false
     }
     const failedCheck = (a.git?.check?.exitCode ?? 0) !== 0
-    const failed = failedCheck || /^DUBHIVE_REWORK(?:\r?\n|$)/.test(a.summary)
+    const manualReturn = a.decision === 'return'
+    const failed = manualReturn || failedCheck || /^DUBHIVE_REWORK(?:\r?\n|$)/.test(a.summary)
     a.outcome = failed ? 'fail' : 'pass'
-    const index = failed ? flow.steps[flow.index].onFailure : flow.index + 1
+    const index = manualReturn ? returnStep(flow) : failed ? flow.steps[flow.index].onFailure : flow.index + 1
     const next = flow.steps[index]
     if (!next && !failed) return false
     if (a.authorityLost || device.revoked || !access.allowed(a.actor, p, 'dispatch')) {
@@ -215,7 +216,11 @@ export function createDispatch(db, store, access, workflows) {
     if (!next) return stop(failedCheck ? '测试未通过。' : '智能体建议返工。')
     const reworks = flow.reworks ?? 0
     const maxReworks = flow.maxReworks ?? 2
-    if (failed && reworks >= maxReworks) return stop('已达到自动返工上限（' + maxReworks + ' 次）。')
+    if (failed && !manualReturn && reworks >= maxReworks) return stop('已达到自动返工上限（' + maxReworks + ' 次）。')
+    if (!failed && flow.steps[flow.index].reviewRequired && !a.decision) {
+      a.pendingReview = true
+      return false
+    }
     const prior = results.all(p, a.ticketId, flow.runId)
     let target, resume
     try {
@@ -225,7 +230,7 @@ export function createDispatch(db, store, access, workflows) {
         check(previous?.summary, '原步骤没有交付。', 409)
         const source = store.get(p, 'assignment', previous.id)
         // Only pre-thread clients retain their independent dispatch behavior.
-        if (source.sessions || source.sessionMode) {
+        if (manualReturn || source.sessions || source.sessionMode) {
           if (!hasNativeSession(source)) return stop('原步骤使用旧版会话，无法原生恢复，请退回后重新派工。')
           current(source.harnessId, target.harnessId)
           resume = source
@@ -241,19 +246,36 @@ export function createDispatch(db, store, access, workflows) {
     current(prior.length, sequence)
     // The completing receipt is still in memory. Never infer the step from the
     // row's position: a return can visit the same step more than once.
-    prior[sequence - 1] = { step: flow.index, outcome: a.outcome, summary: a.summary, instruction: a.instruction,
+    prior[sequence - 1] = { id: a.id, step: flow.index, outcome: a.outcome, summary: a.summary, instruction: a.instruction, note: a.note,
       head: a.git?.head, proof: JSON.stringify(a.git?.check) }
-    const text = handoff(flow, prior, resume)
+    // When the reviewer returns the very step that just completed, the
+    // author already knows that delivery. Send only the review as feedback,
+    // never a new dispatcher instruction carrying the reviewer's authority.
+    const text = manualReturn && resume.id === a.id
+      ? JSON.stringify({ feedback: a.note, head: a.git?.head }) : handoff(flow, prior, resume)
     if (Buffer.byteLength(text) > 128 * 1024) return stop('上游交付合计超过 128 KB，未截断转发。')
     const brief = !resume && store.get(p, 'workflow-run', flow.runId).brief
     if (a.progress) delete a.progress.preview
     store.put(p, 'assignment', { ...a, status: failed ? 'returned' : 'handed_off',
-      ...(failed && { returnTo: index }), updatedAt: a.completedAt })
+      ...(failed && { returnTo: index }), updatedAt: a.reviewedAt ?? a.completedAt })
     const metadata = { actor: a.actor, generation: a.generation + 1, knowledge: a.knowledge, overviewRevision: a.overviewRevision }
     enqueue(p, ticket, metadata, target, { brief, prior: text, previous: a, resume,
-      workflow: { ...flow, index, sequence, maxReworks, reworks: reworks + Number(failed) } })
+      workflow: { ...flow, index, sequence, maxReworks, reworks: reworks + Number(failed && !manualReturn) } })
     return true
   }
 
-  return { start, advance, blocked, continuation, followUp }
+  // A reviewer's vote confirms only this receipt. Keep the original
+  // dispatcher's authority and frozen plan for the subsequent execution.
+  function decide(p, a, user, input) {
+    current(a.id, input.assignmentId)
+    check(input.decision === 'approve' || input.decision === 'return', '请先审查当前交付，再交接下一步。', 409)
+    const device = store.get(p, 'device', a.deviceId)
+    Object.assign(a, { decision: input.decision, reviewer: user.name, reviewerId: user.id, reviewedAt: now(),
+      note: field(input.note, '审查意见', 2000, input.decision === 'approve') })
+    delete a.pendingReview
+    check(advance(p, a, device), a.notice || '当前交付不能继续，请核对工作流。', 409)
+    return store.get(p, 'ticket', a.ticketId)
+  }
+
+  return { start, advance, decide, blocked, continuation, followUp }
 }

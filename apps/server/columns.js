@@ -1,4 +1,5 @@
 import { check, current, distinct, field, list, now, requireRole } from './data.js'
+import { binding } from './column-handoff.js'
 
 // A manual column is a planning bucket. Only the existing work commands can
 // put a ticket into one of the execution or review states.
@@ -18,7 +19,7 @@ export function manualColumn(columns, value) {
   return target.id
 }
 
-export function createColumns(store) {
+export function createColumns(store, access) {
   function snapshot(project) {
     const saved = project && store.all(project, 'board-layout')[0]
     return { boardColumns: saved?.columns ?? standard, columnRevision: saved?.revision ?? 0 }
@@ -36,7 +37,12 @@ export function createColumns(store) {
         check(base || /^custom-[a-f0-9-]{36}$/.test(id), '列编号无效。')
         check(!/[\p{Cc}\p{Cs}]/u.test(name) && typeof item.hidden === 'boolean', '列设置无效。')
         check(item.stage === (base?.stage ?? 'backlog'), '系统状态不可替换。')
-        return { id, name, stage: base?.stage ?? 'backlog', hidden: item.hidden, builtin: !!base }
+        const column = { id, name, stage: base?.stage ?? 'backlog', hidden: item.hidden, builtin: !!base }
+        if (item.handoff != null) {
+          check(!base, '只能为自定义列配置交接。')
+          column.handoff = binding(scope, store, access, item.handoff)
+        }
+        return column
       })
       distinct(columns, '列编号', item => item.id)
       distinct(columns, '列名', item => item.name.toLowerCase())

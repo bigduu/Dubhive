@@ -2,6 +2,7 @@ import { choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js
 import { deadline } from "./deadline.js"
 import { priorities, priority } from "./project-profile.js"
 import { createDispatch } from "./create-dispatch.js"
+import { handoffChoices, selection } from "./column-handoff.js"
 
 export const code = ticket => "D-" + String(ticket.number).padStart(3, "0")
 
@@ -144,7 +145,33 @@ export function editTicket(ctx, ticket, options = {}) {
     ],
     actions: [save],
     init: form => {
-      if (!ticket) compose(form, save)
+      if (!ticket) {
+        compose(form, save)
+        const column = form.elements.columnId
+        if (column && manual.some(c=>c.handoff)) {
+          let applied
+          const choices = handoffChoices(board)
+          const person = owner.lastChild
+          const preset = () => {
+            const lane = manual.find(c=>c.id===column.value)
+            const target = selection(choices, lane?.handoff)
+            const unavailable = lane?.handoff && (!target || (target.preview && board.intake.paused))
+            const invalid = unavailable ? "该列的交接对象不可用，请选择其他列或手动指定负责人。" : ""
+            if (invalid && (!person.value || person.value===applied)) {
+              ctx.toast(invalid)
+              more.open = true
+            }
+            if (person.value && person.value!==applied) return
+            applied = !unavailable && target ? target.choice : ""
+            person.value = applied
+            person.dispatchEvent(new Event("change", {bubbles:true}))
+            column.setCustomValidity(invalid)
+          }
+          column.addEventListener("change",preset)
+          person.addEventListener("change",()=>column.setCustomValidity(""))
+          preset()
+        }
+      }
       const { startDate, dueDate } = form.elements
       if (!ticket) startDate.oninvalid = () => { more.open = true }
       startDate.onchange = () => { dueDate.min = startDate.value }
@@ -154,7 +181,7 @@ export function editTicket(ctx, ticket, options = {}) {
       if (options.focus) queueMicrotask(() => form.elements.namedItem(options.focus)?.focus())
     },
     watch: next => ticket ? next.tickets.find(t => t.id === ticket.id)?.version :
-      [next.triageSettings?.revision, dispatch?.changed(next)],
+      [next.triageSettings?.revision, dispatch?.changed(next), next.columnRevision],
     onSubmit: data => {
       const values = Object.fromEntries(data)
       for (const key of ["goalId", "assigneeId", "dueDate", "startDate", "parentId"]) values[key] ||= null

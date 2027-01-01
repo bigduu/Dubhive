@@ -42,7 +42,8 @@ function preview(flow, bots) {
     h("summary", "", icon("right"), h("span", "grow", h("strong", "", flow.name),
       h("span", "wf-rule", rule(flow)),
       h("span", { className: "wf-route", "aria-hidden": "true" },
-        ...flow.steps.map(step => h("span", "", step.name, icon("right"))), "人工验收")),
+        ...flow.steps.map(step => h("span", "", step.name, icon("right"),
+          step.reviewRequired && ["人工审查", icon("right")])), "人工验收")),
     h("small", "", flow.steps.length + " 步")),
     h("ol", "", flow.steps.map((step, index) => {
       const bot = bots?.get(step.botId)
@@ -54,6 +55,7 @@ function preview(flow, bots) {
           devices[index] && " · " + bot.harness.name,
           bot && invalid(bots, step) && " · 已更新至 v" + bot.revision),
         executionLocation(devices[index], devices[index - 1]?.machine),
+        step.reviewRequired && h("div", "wf-failure", icon("person"), "完成后先由验收人审查，再交给 " + flow.steps[index + 1].name),
         h("div", "wf-failure", icon("back"), target ? "失败回到第 " + (step.onFailure + 1) + " 步 · " + target.name : "失败交人工"),
         warning && h("p", "wf-alert", warning),
         step.instructions && h("p", "prose", step.instructions))
@@ -117,7 +119,7 @@ export function workflowLibrary(ctx) {
       h("div", "wf-default", icon("workflow"), h("div", "grow",
         h("small", "", "默认派工方式"), h("strong", "", current?.name ?? "单人派工"),
         current && h("span", "wf-rule", rule(current))), manage && current && single),
-      hint("派工前由你确认。每步成功后自动交给下一步，最终交付由人工验收。"),
+      hint("步骤之间可以自动交接，也可先由验收人审查。最终交付仍需人工验收。"),
       manage && !bots.size && h("div", "wf-empty row", h("span", "grow", "先为项目绑定可执行的智能体。"),
         button("配置智能体", "bot", () => ctx.navigate("bots"), "light")),
       h("section", "", h("div", "row", h("h3", "grow", "项目工作流"),
@@ -191,7 +193,8 @@ function editor(ctx, existing, source, shared) {
   }
 
   function updateStep(row, index) {
-    const { mode, agent, device, problem } = rules.get(row)
+    const { mode, agent, device, problem, review } = rules.get(row)
+    review.parentNode.hidden = review.disabled = !row.nextElementSibling
     mode.parentNode.hidden = mode.disabled = !git()
     if (git() && !mode.value) mode.value = index ? "read" : "write"
     const method = git() ? mode.value : "text"
@@ -244,9 +247,11 @@ function editor(ctx, existing, source, shared) {
     const mode = select("操作", "mode", Object.entries(modes).slice(1), step.mode)
     mode.lastChild.value = step.mode ?? ""
     const failure = select("失败时", "onFailure", [])
+    const review = select("成功时", "reviewRequired",
+      [["auto", "自动交给下一步"], ["manual", "人工审查通过后交接"]], step.reviewRequired ? "manual" : "auto")
     const notice = h("p", "wf-alert", "原返工目标已不符合条件，请重新选择。")
     const problem = h("p", "wf-alert")
-    const rule = { title, mode: mode.lastChild, failure: failure.lastChild, notice, problem,
+    const rule = { title, mode: mode.lastChild, failure: failure.lastChild, review: review.lastChild, notice, problem,
       target: step.onFailure == null ? null : list.children[step.onFailure] }
     rules.set(row, rule)
     title.oninput = () => routes([...list.children])
@@ -274,7 +279,7 @@ function editor(ctx, existing, source, shared) {
       action(tool("上移步骤", "chevron", () => move(true)), "up"),
       action(tool("下移步骤", "chevron", () => move(false)), "down"),
       action(tool("移除步骤", "cross", remove), "remove")))
-    row.append(h("div", "wf-conditions", mode, failure), notice)
+    row.append(h("div", "wf-conditions", mode, failure), notice, review)
     if (!shared) {
       const stale = step.botId && invalid(bots, step)
       const agent = select("执行智能体", "botId", [["", "选择项目智能体"], ...options], stale ? "" : step.botId)
@@ -311,7 +316,7 @@ function editor(ctx, existing, source, shared) {
       name, h("div", "wf-options", kind, limit), help,
       h("div", "wf-heading row", h("h3", "grow", "执行步骤"), count), list,
       h("div", "row wf-end", add, h("span", "", icon("person"), "人工验收")),
-      hint("成功后自动继续。首行单独返回 DUBHIVE_REWORK 或测试退出码非零时，按本步的失败规则处理。整轮返工达到上限后，下一次失败交人工处理。"),
+      hint("添加下一步后，可在「成功时」选择人工审查。首行单独返回 DUBHIVE_REWORK 或测试退出码非零时，按失败规则处理。达到自动返工上限后，下一次失败交人工处理。"),
       shared && h("label", "choice", approve, "已逐步复核，确认这些内容可在整个工作空间共享。"),
     ],
     actions: [button("返回工作流库", "back", () => workflowLibrary({ ...ctx, board: latest }), "quiet wf-return"), save],
@@ -336,6 +341,7 @@ function editor(ctx, existing, source, shared) {
           git() && rules.get(rule.target).mode.value !== "write")) throw new Error(rule.notice.textContent)
         if (git() && !index && mode !== "write") throw new Error("Git 工作流必须以写入步骤开始。")
         const step = { name, instructions, mode, onFailure }
+        if (!rule.review.disabled && rule.review.value === "manual") step.reviewRequired = true
         if (shared) return step
         const bot = bots.get(rule.agent.value)
         if (!bot) throw new Error("请为每一步选择可用的智能体。")

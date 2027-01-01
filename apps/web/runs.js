@@ -71,6 +71,7 @@ export function planPreview(bots, flow) {
       binding && hint([binding.harness.name, binding.device.name, binding.device.workspace].join(" / ")),
       git && hint([git.repository, index ? "接收上一步提交" : "输入 " + git.base.slice(0, 10),
         step.mode === "test" ? "测试 " + git.check : step.mode === "write" ? "开发写入" : "只读审查"].join(" · ")),
+      step.reviewRequired && h("small", "return-path", icon("person"), "完成后先由验收人审查"),
       step.onFailure != null && h("small", "return-path", icon("back"), "未通过时退回 " + flow.steps[step.onFailure].name)))
   })
   return h("section", "run-overview dispatch-plan",
@@ -78,7 +79,7 @@ export function planPreview(bots, flow) {
     h("ol", "run-stages", steps, h("li", "run-stage", marker(steps.length), h("strong", "", "人工验收"))),
     flow.steps.some(step => step.onFailure != null) && hint("本次最多自动返工 " + (flow.maxReworks ?? 2) + " 次，超出转人工核对。"),
     hint((flow.steps[0].mode === "write" ? "各设备使用各自配置的仓库与凭据，可混用本机和 SSH 传输。" : "") +
-      "确认后依次自动派工。每步接收所选资料和本轮全部上游交付，可能修改文件、调用模型并产生费用。"))
+      "每步接收所选资料和本轮全部上游交付，可能修改文件、调用模型并产生费用。"))
 }
 
 export function stepLabel(flow) {
@@ -110,8 +111,12 @@ export function gitRecord({ git }) {
 }
 
 export function requiresRework(a) {
-  return a?.git && (a.outcome !== "pass" || a.workflow.index + 1 !== a.workflow.steps.length)
+  return (a?.git || a?.workflow?.steps.some(step => step.reviewRequired)) &&
+    (a.outcome !== "pass" || a.workflow.index + 1 !== a.workflow.steps.length)
 }
+
+export const decisionLabel = decision =>
+  ({ accept: "验收通过", approve: "人工审查通过", return: "人工打回修复", rework: "退回返工" })[decision]
 
 // The immutable plan attached to this run may differ from today's project default.
 export function runTimeline(last, earlier, evidence, phases) {
@@ -137,18 +142,25 @@ export function runTimeline(last, earlier, evidence, phases) {
       item?.git && commits(item.git),
       proof && hint(proof.name + " · " + (proof.exitCode === 0 ? "测试通过" : "测试失败 · 退出码 " + proof.exitCode)))
     const style = failed ? " returned" : done ? " done" : ""
-    return h("li", { className: "run-stage" + style, "data-step-index": index,
+    const review = step.reviewRequired && (!item || item.pendingReview || ["approve", "return"].includes(item.decision))
+    return [h("li", { className: "run-stage" + style, "data-step-index": index,
       "aria-current": item === last && !finished ? "step" : null },
       failed ? h("span", "run-marker", icon("back")) : marker(index, done), h("div", "grow",
-        item && item !== last ? h("details", "run-info", h("summary", "", line), evidence(item)) : line))
+        item && item !== last ? h("details", "run-info", h("summary", "", line), evidence(item)) : line)),
+      review && h("li", { className: "run-stage" + (item?.decision === "approve" ? " done" : ""),
+        "aria-current": item?.pendingReview ? "step" : null },
+        h("span", "run-marker", icon("person")), h("div", "run-line grow",
+          h("strong", "grow", "人工审查"), item?.reviewer && h("span", "truncate", item.reviewer),
+          h("small", "hint", item?.decision ? (item.decision === "approve" ? "通过" : "打回修复") :
+            item?.pendingReview ? "等待审查" : "等待上一步")))]
   })
-  const human = last.status === "accepted" ? "已通过" : last.status === "rework" ? "已退回" :
+  const human = last.pendingReview ? "等待交付" : last.status === "accepted" ? "已通过" : last.status === "rework" ? "已退回" :
     last.status === "review" ? (stopped ? "流程中止，待核对" : "等待验收") : "等待交付"
   return h("section", { className: "run-overview", "data-run": flow.runId },
     h("div", "row", icon("workflow"), h("strong", "grow", flow.name),
       flow.reworks > 0 && badge("已返工 " + flow.reworks + "/" + flow.maxReworks, "amber"), h("small", "hint", "v" + flow.revision)),
     h("ol", "run-stages", stages, h("li", { className: "run-stage" + (last.status === "accepted" ? " done" : ""),
-      "aria-current": last.status === "review" ? "step" : null },
+      "aria-current": last.status === "review" && !last.pendingReview ? "step" : null },
       marker(flow.steps.length, last.status === "accepted"), h("div", "run-line grow",
         h("strong", "grow", "人工验收"), h("small", "hint", stopped && !finished ? "流程中止" : human)))))
 }
@@ -171,6 +183,7 @@ export function planSummary(ctx, ticketId) {
     h("strong", "", flow ? flow.name + " · v" + flow.revision : "单个智能体"),
     flow ? h("div", "run-path", flow.steps.map((step, index) =>
       h("span", index === flow.index ? "current-step" : "",
-        [step.name, active ? step.harness : bound(bots, step)?.harness.name].filter(Boolean).join(" · "), icon("right"))), "人工验收")
+        [step.name, active ? step.harness : bound(bots, step)?.harness.name].filter(Boolean).join(" · "), icon("right"),
+        step.reviewRequired && ["人工审查", icon("right")])), "人工验收")
       : hint("在工作流库中配置多个智能体，让它们按顺序交接。"))
 }

@@ -39,6 +39,7 @@ export function inbox({ board: b, openReview }) {
     return h("button", { className: "inbox-row", type: "button", onclick: event => openReview(row, event) },
       h("span", "project-name", mark(p), h("span", "truncate", p.name)),
       h("code", "", code(row)), h("strong", "grow", row.title),
+      h("span", "badge", row.pendingReview ? "待审查" : "待验收"),
       h("span", "attachment", icon(row.kind === "human" ? "person" : "bot"), row.botName + " · 第 " + row.generation + " 轮"),
       h("time", "hint", stamp(row.completedAt)), icon("right"))
   }))] : [empty("inbox", "没有待验收的交付", "你有验收权限的项目收到交付后，会在这里显示。")]
@@ -117,10 +118,10 @@ function nextWork(ctx) {
   const todo=b.tickets.filter(row=>row.needsTriage && ctx.can("dispatch"))
   if (reviews.length || todo.length) {
     const items=reviews.length ? reviews : todo
-    const text=reviews.length ? "待我验收" : "待分配"
+    const text=reviews.length ? (reviews.some(r=>r.pendingReview) ? "审查与验收" : "待我验收") : "待分配"
     return section(ctx,"nextWork",text,h("div","section-list",items.slice(0,3).map(item=>button([
       icon(reviews.length?"accept":"triage"),h("code","hint",code(item)),h("span","grow truncate",item.title),
-      reviews.length && h("span","hint truncate",item.botName),icon("right")],null,
+      reviews.length && h("span","hint truncate",(item.pendingReview ? "审查 · " : "")+item.botName),icon("right")],null,
       e=>ctx.openTicket({id:item.id,projectId:b.projectId},"overview",e),"goal-line"))),
       button([reviews.length ? "查看待验收" : "前往待分配",icon("right")],null,
         ()=>reviews.length ? showTickets(ctx,"review") : ctx.navigate("triage"),"section-action"),items.length)
@@ -156,7 +157,9 @@ function events(ctx, limit) {
     const by = a.actorName ?? a.submitterName ?? a.botName
     const glyph = a.actorName ? a.kind === "comment" ? "chat" : "edit" : a.kind === "human" ? "person" : "bot"
     const detail = a.actorName ? a.kind === "comment" ? "评论　" + a.body : a.body :
-      (a.workflow ? a.workflow.steps[a.workflow.index].name : "第 " + a.generation + " 轮") + " · " + messages[a.status]
+      (a.workflow ? a.workflow.steps[a.workflow.index].name : "第 " + a.generation + " 轮") + " · " +
+      (a.pendingReview ? "待人工审查" : a.decision === "return" ? "人工打回" :
+        a.decision === "approve" ? "审查通过并交接" : messages[a.status])
     return button([
       h("span", "timeline-dot " + (a.status || a.kind), icon(symbols[a.status] || glyph)),
       h("span", "grow", h("strong", "", t.title),

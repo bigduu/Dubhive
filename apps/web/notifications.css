@@ -1,0 +1,50 @@
+#notifications { max-width:1150px; margin:auto }
+.notice-bar { position:sticky; top:0; z-index:3; padding:12px 0; gap:4px; flex-wrap:wrap; background:var(--surface); border-bottom:1px solid var(--line) }
+.notice-bar .quiet { font-size:13px; min-height:28px; padding:4px 9px; color:var(--muted) }
+.notice-bar .quiet[aria-pressed=true] { background:var(--active); color:var(--ink) }
+.notice-bar .counter { margin-left:3px; font-variant-numeric:tabular-nums }
+.notice-list > .hint { display:block; margin:20px 0 }
+.notice-row { display:flex; align-items:center; gap:10px; padding:0 8px; border-bottom:1px solid var(--line) }
+.notice-row:hover, .notice-row:focus-within { background:var(--hover) }
+.notice-open { display:grid; grid-template-columns:7px 20px minmax(0,1fr) auto; gap:12px; padding:14px 0; min-width:0; flex:1; align-items:center; color:var(--muted); text-decoration:none }
+.notice-open time { font-size:12px }
+.notice-row[data-unread=true] .notice-dot { width:6px; height:6px; border-radius:50%; background:var(--ink) }
+.notice-copy { min-width:0; display:grid; gap:3px; font-size:13px }
+.notice-copy strong { font-size:14px; font-weight:440; color:var(--copy) }
+.notice-row[data-unread=true] strong { font-weight:560; color:var(--ink) }
+.notice-context { display:flex; align-items:center; gap:9px; font-size:12px }
+.notice-event, .notice-context code { flex:none }
+.notice-event { display:inline-flex; align-items:center; gap:9px; color:var(--copy) }
+.notice-event::before { content:""; width:1px; height:10px; background:var(--border) }
+.notice-gate, .notice-row:is([data-kind=gate],[data-kind=review],[data-kind=returned],[data-kind=mention]) .notice-event {
+  border:1px solid var(--border); border-radius:5px; color:var(--ink); padding:1px 6px; font-size:11px; white-space:nowrap }
+.notice-row:is([data-kind=gate],[data-kind=review],[data-kind=returned],[data-kind=mention]) .notice-event::before { display:none }
+.notice-actions { display:flex; gap:3px; opacity:0; transition:opacity .12s }
+.notice-row:is(:hover,:focus-within) .notice-actions { opacity:1 }
+.notice-actions .tool { width:27px; height:27px; color:var(--muted) }
+.notice-actions .tool:hover { color:var(--ink); background:var(--active) }
+.notice-actions .icon { width:15px }
+.notice-delays { z-index:5 }
+.notice-list > .actions { margin:12px 0; justify-content:center }
+.notice-mention { background:var(--wash); border-radius:4px; padding-inline:3px; color:var(--ink); font-weight:500 }
+#ticket-comment { position:relative }
+#ticket-comment .mention-menu { position:absolute; bottom:calc(100% + 2px); z-index:5; left:0; background:var(--panel);
+  border:1px solid var(--border); border-radius:10px; padding:5px; width:min(290px,100%); max-height:200px; overflow:auto; box-shadow:0 8px 18px #0002 }
+#ticket-comment .mention-menu button { display:flex; align-items:center; gap:8px; justify-content:flex-start; width:100%; padding:6px; font-size:13px; overflow-wrap:anywhere }
+#ticket-comment .mention-menu button:is(:focus,:hover) { background:var(--hover) }
+#ticket-comment .row .hint { flex:1; min-width:0; overflow-wrap:anywhere; text-align:right }
+#ticket-comment .quiet { font-size:12px; padding:2px 6px; min-height:25px }
+.reply-banner { display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--line); padding-bottom:5px; font-size:12px; color:var(--muted) }
+.reply-banner span { flex:1 }
+.activity-entry .reply-quote { display:flex; margin:6px 0; gap:6px; align-items:center; max-width:100%; min-height:25px; padding:4px 7px; border-radius:4px; background:var(--layer); border-left:2px solid var(--border); color:var(--muted); font-size:12px }
+.reply-quote .icon { width:13px; height:13px }
+.activity-entry .reply-quote:hover { color:var(--ink); background:var(--hover) }
+@media(max-width:800px),(hover:none){.notice-actions { opacity:1 }}
+@media(max-width:680px){
+ .notice-row { display:block; padding:0 }
+ .notice-open { grid-template-columns:7px minmax(0,1fr); padding-bottom:0; gap:4px 8px }
+ .notice-open .icon { display:none }
+ .notice-open time { grid-column:2 }
+ .notice-actions { justify-content:end; margin:-20px 0 6px auto; width:max-content }
+ .notice-bar .grow { display:none }
+}

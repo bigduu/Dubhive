@@ -5,6 +5,7 @@ import { phases } from "./work.js"
 import { saveView, sidebarViews } from "./saved-views.js"
 
 export const workspace = {
+  notifications:["通知","bell"],
   views: ["全部视图", "stack"],
   created:["我创建的","new"], subscribed:["已订阅","bell"],
   projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
@@ -138,6 +139,8 @@ export function renderShell(ctx, project) {
   const rail = document.querySelector("#rail")
   const scroll = rail.scrollTop
   const inbox = nav("inbox")
+  const notices = nav("notifications")
+  if (b.notifications?.unread) notices.append(h("span", "counter", b.notifications.unread))
   const triage = nav("triage")
   if (b.triage?.length) triage.append(h("span", "counter", b.triage.length))
   const checks = nav("checks")
@@ -148,8 +151,8 @@ export function renderShell(ctx, project) {
   rail.replaceChildren(
     h("div", "rail-head", h("strong", "", "工作"), tool("收起导航", "panel", () => menu(false))),
     h("div", "rail-label", h("span", "", "收件箱"), tool("刷新", "refresh", ctx.refresh, "refresh")),
-    triage, inbox,
-    ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), h("span", "truncate", row.title)],
+    notices, triage, inbox,
+    ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), row.pendingReview && h("small","notice-gate","审查"), h("span", "truncate", row.title)],
       null, event => ctx.openReview(row, event), "nav-link preview-item")),
     checks,
     h("div", "rail-label", "视图", tool("新建视图", "plus", () => saveView(ctx), "create-view")),

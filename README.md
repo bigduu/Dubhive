@@ -61,7 +61,8 @@ If the Client cannot confirm, a project administrator can check the original pro
 - Open **项目属性 → 工作流** on the overview or **… → 工作流** in the project header. Each row explains who handles a stage. In ticket properties, click the workflow name to see the current stage. Click a column in the overview progress section to filter tickets. Switch between board and list in **工单看板**.
 - Project administrators can rename, hide, and reorder columns under **工作流 → 自定义列**. They can also add and remove manual columns for that project. Removal uses **待办** when visible, then the first visible manual column. With every manual column hidden, tickets remain accessible in **待办** through the list. Built-in columns cannot be deleted. The list includes hidden columns.
 - **待规划** is the backlog. **待办** is the default for new tickets. Dispatchers can sort in a column and move tickets between these columns, **已阻塞**, and custom columns. Use the move handle for keyboard access. A drop on **待执行** or **进行中** requires agent selection and confirmation. Only the device can start execution.
-- Drag scheduled or queued tickets back to a manual column to confirm cancellation. Reviewers can drag a delivery from **待验收** to **已验收** to confirm acceptance, or back to a manual column to request rework with a reason. Moving between manual columns never starts an agent.
+- Drag scheduled or queued tickets back to a manual column to confirm cancellation. Reviewers can drag a delivery from **待验收** to **已验收** to confirm acceptance, or back to a manual column to request rework with a reason.
+- Set **进入时交给** on a custom column to the project lead, a member, an agent or a workflow. Moving from another manual column previews the assignment or dispatch for confirmation. Cancelling and sorting within a column never dispatch. New tickets can override the preselection. Rebind after agent or workflow revisions change.
 - Click a ticket to open its permanent page. Shift-click previews it on the right. Cmd/Ctrl-click opens a new tab. During execution, the project event stream updates elapsed time, tool activity, and partial response text. The page continues polling during a disconnect.
 
 ### Run a sequence of agents
@@ -76,6 +77,12 @@ If the Client cannot confirm, a project administrator can check the original pro
 Link to the library with `/?project=<project-id>&view=workflows`. Dispatch takes either `workflowId` and `workflowRevision`, or `botId` and `botRevision`. Recording a delivery and enqueuing the next step share one SQLite transaction. Replaying the same receipt never enqueues another copy.
 
 Automatic returns preserve the latest write and include earlier reviews and test output. Expand any attempt on the ticket. **停止后续交接**, lost permissions, changed bindings, exhausted returns or more than 128 KiB of serialized upstream evidence stop automatic routing for inspection. Failed or incomplete Git workflows require rework. A new dispatch after human rework starts at the pinned base with the return note.
+
+### Human checkpoints, notifications and files
+
+- In the workflow library, set the development step to **成功时 → 人工审查通过后交接**. Follow it with QA and route failures back to development. Review the submitted revision on the ticket and approve the handoff or return it with feedback. After a failed check, the developer resumes the original session and submits the fix for another review. The last step still requires human acceptance.
+- Reply to a ticket comment or use @ to select a member. Filter unread notifications, snooze or archive them. Open an event to jump to the corresponding ticket, comment or file. Notifications start when the feature is enabled.
+- Under **交付物与附件**, preview, download or link to each attempt's delivery and QA report. Uploading the same filename creates a version. Each ticket accepts 64 uploads of up to 1 MiB each in UTF-8 text (txt, md, log, csv, json, patch, diff), PNG or JPEG. Uploaded files stay available to project members and are excluded from agent prompts.
 
 ### Git handoff and QA
 

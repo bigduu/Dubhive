@@ -1,6 +1,7 @@
 import { button, h, hint, icon, submit, tool } from "./ui.js"
 import { planSummary } from "./runs.js"
 import { dismiss } from "./popup.js"
+import { handoffChoices, handoffSelect, selection } from "./column-handoff.js"
 
 const rules = {
   planning: ["Backlog", "收集待评估的需求，确定优先级后再安排执行。"],
@@ -18,8 +19,11 @@ export function workflow(ctx, ticketId) {
   const project = b.projects.find(p => p.id === b.projectId)
   const current = board => ticketId && board.boardColumns.find(c => board.ticketOrder[c.id].ids.includes(ticketId))?.id
   const selected = current(b)
+  const choices = handoffChoices(b)
   const steps = b.boardColumns.map(c => {
-    const [who, action] = rules[c.id] ?? ["手动整理", "自定义列，移入时不派工。"]
+    const [who, action] = rules[c.id] ?? (c.handoff ?
+      ["进入时交给", selection(choices,c.handoff)?.label ?? "当前无可用交接对象"] :
+      ["手动整理", "自定义列，移入时不派工。"])
     return h("li", { className: "workflow-step", "data-step": c.id, "aria-current": c.id === selected ? "step" : null },
       h("i", "point " + c.stage),
       h("div", "grow", h("div", "row", h("strong", "grow", c.name),
@@ -39,6 +43,7 @@ export function editColumns(ctx, focusId) {
   if (!ctx.can("manage")) return
   dismiss()
   const columns = structuredClone(b.boardColumns)
+  const choices = handoffChoices(b)
   const rows = h("div", "column-editor")
   const notice = h("p", { className: "hint", role: "status" })
   const add = button("添加自定义列", "plus", () => {
@@ -86,7 +91,8 @@ export function editColumns(ctx, focusId) {
       const kind = column.id === "planning" ? "Backlog" : column.stage === "backlog" ? "手动" :
         ({ queued: "派工", running: "执行", review: "验收", accepted: "完成" })[column.stage]
       rows.append(h("div", { className: "column-line", "data-column": column.id }, visible, input,
-        h("small", "", kind), prev, next, column.builtin ? h("span", "fixed-column", icon("lock")) : remove))
+        column.builtin ? h("small", "", kind) : handoffSelect(choices,column),
+        prev, next, column.builtin ? h("span", "fixed-column", icon("lock")) : remove))
     }
     preview()
     add.disabled = columns.length >= 24
@@ -95,7 +101,7 @@ export function editColumns(ctx, focusId) {
   render()
   dialog({
     title: "看板列设置", eyebrow: "项目工作流", className: "column-dialog",
-    fields: [hint("勾选要显示的列。自定义列用于手动整理待办，执行和验收状态由真实操作更新。"), rows, add, notice],
+    fields: [hint("勾选显示列。自定义列可设置进入时交给谁。移入时确认交接，新建时预选该对象。"), rows, add, notice],
     actions: [submit("保存设置")], watch: next => next.columnRevision,
     init: () => queueMicrotask(() => {
       if (focusId) rows.querySelector('[data-column="' + focusId + '"] input[name]')?.select()
@@ -108,11 +114,19 @@ export function editColumns(ctx, focusId) {
 }
 
 export function laneControls(ctx, container) {
-  if (!ctx.can("manage")) return
+  const choices = handoffChoices(ctx.board)
   for (const lane of container.querySelectorAll(".lane[data-lane]")) {
     const column = ctx.board.boardColumns.find(c => c.id === lane.dataset.lane)
     if (!column) continue
     const header = lane.querySelector(".lane-head")
+    if (column.handoff && ctx.can("dispatch")) {
+      const label = selection(choices,column.handoff)?.label ?? "请重新配置"
+      const chip = button([icon("right"),h("span","truncate",label)],null,() =>
+        ctx.can("manage") ? editColumns(ctx,column.id) : workflow(ctx),"column-handoff")
+      chip.title = "进入时交给 " + label
+      header.after(chip)
+    }
+    if (!ctx.can("manage")) continue
     if (column.id === "planning") header.title = "Backlog · 待规划"
     const settings = tool("编辑「" + column.name + "」列", "more", () => editColumns(ctx, column.id))
     settings.classList.add("column-options")

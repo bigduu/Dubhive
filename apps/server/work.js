@@ -99,6 +99,22 @@ export function createWork(db, store, access, workflows) {
 
   function recheck(projectId) {
     routing.recheck(projectId)
+    // A suspended handoff is still bound to the original dispatch grant.
+    // Revoking it even briefly must prevent a later approval from resuming it.
+    for (const { project, body } of db.query(`SELECT project, body FROM entities
+      WHERE kind='assignment' AND json_extract(body,'$.pendingReview')=1
+      AND (?1 IS NULL OR project=?1)`).all(projectId ?? null)) {
+      const a = JSON.parse(body)
+      if (a.authorityLost || a.handoffStopped) continue
+      const device = store.get(project, 'device', a.deviceId)
+      const revoked = device.revoked || !access.allowed(a.actor, project, 'dispatch')
+      const reason = revoked ? '原派工人或设备授权已变化。' : dispatch.blocked(project, a, device)
+      if (!reason) continue
+      if (revoked) a.authorityLost = true
+      a.handoffStopped = true
+      a.notice = reason + ' 请退回待办并重新派工。'
+      update(project, a, 'review')
+    }
     if (projectId) return reconcile(projectId)
     planning.clearDeparted()
     for (const { project } of db.query(`SELECT DISTINCT project FROM entities WHERE kind='assignment'
@@ -150,6 +166,7 @@ export function createWork(db, store, access, workflows) {
     json_extract(c.body,'$.actorId') creatorId, json_extract(c.body,'$.actorName') creatorName,
     json_extract(a.body,'$.botId') botId, json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
     json_extract(a.body,'$.workflow.id') workflowId, json_extract(a.body,'$.workflow.name') workflowName,
+    json_extract(a.body,'$.pendingReview') pendingReview,
     json_extract(t.body,'$.assigneeId') assigneeId, json_extract(t.body,'$.assigneeName') assigneeName,
     json_extract(t.body,'$.version') version, json_extract(t.body,'$.priority') priority,
     json_extract(t.body,'$.triageDeferred') triageDeferred, length(json_extract(t.body,'$.acceptance')) > 0 hasAcceptance,
@@ -208,7 +225,7 @@ export function createWork(db, store, access, workflows) {
             ...(mode !== 'off' && { routingMode: mode }), ...(routes[row.id] && { routing: routes[row.id] }),
             updatedAt: row.updatedAt, priority: row.priority ?? 'none', dueDate, hasAcceptance: !!row.hasAcceptance })
         }
-        const human = kind === 'human' ? { kind } : {}
+        const human = kind === 'human' ? { kind } : row.pendingReview ? { pendingReview: true } : {}
         const checking = item.status === 'unknown' || (item.status === 'running' && (stopRequestedAt || !online.has(deviceId)))
         const columnId = laneOf(row, boardColumns)
         const personal = personalFlags(row.version, row)
@@ -299,7 +316,16 @@ export function createWork(db, store, access, workflows) {
         return update(p, a, 'cancelled', 'backlog', manualColumn(board.boardColumns, input.columnId))
       }
       check(a.status === 'review' && t.status === 'review' && a.summary, '没有可供验收的交付。', 409)
+      if (a.pendingReview) {
+        if (input.decision !== 'rework') return dispatch.decide(p, a, user, input)
+        current(a.id, input.assignmentId)
+        delete a.pendingReview
+      }
       const accept = input.decision === 'accept'
+      if (accept && a.workflow?.steps.some(step => step.reviewRequired)) {
+        check(a.outcome === 'pass' && a.workflow.index + 1 === a.workflow.steps.length,
+          '必须完成审查和后续步骤才能验收。', 409)
+      }
       check(!accept || !a.git || (a.outcome === 'pass' && a.workflow.index + 1 === a.workflow.steps.length),
         'Git 工作流尚未通过，请退回后重新派工。', 409)
       check(accept || input.decision === 'rework', '验收决定无效。')

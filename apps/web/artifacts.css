@@ -1,0 +1,37 @@
+#ticket-artifacts { margin-top: 10px; border-top: 1px solid var(--line); padding: 13px 0 0; min-width: 0; }
+#ticket-artifacts:focus-visible { outline: none; }
+#ticket-artifacts:focus-visible h3 { text-decoration: underline; text-underline-offset: 4px; }
+#ticket-artifacts .quiet { min-height: 28px; font-size: 12px; padding: 3px 8px; }
+#ticket-artifacts .icon { width: 15px; height: 15px; }
+#ticket-artifacts .hint { font-size: 12px; }
+.artifact-row { display: flex; align-items: center; gap: 3px; min-width: 0; padding: 3px 0; border-radius: 7px; }
+#ticket-artifacts > .row + .artifact-row { margin-top: 6px; }
+.artifact-row:is(:hover,:focus-within) { background: var(--hover); }
+.artifact-row .artifact-open { flex: 1; min-width: 0; padding: 5px; gap: 10px; text-align: left; font-size: 13px; }
+.artifact-open .row { gap: 6px; }
+.artifact-open small { font-size: 10px; color: var(--muted); font-weight: 450; background: var(--layer); border-radius: 4px; border: 1px solid var(--line); padding: 0 4px; }
+.artifact-open > .icon { color: var(--muted); flex: none; }
+.artifact-open .hint { font-weight: 400; }
+.artifact-open .artifact-size { white-space: nowrap; }
+.artifact-row .tool, .artifact-preview a.light { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; gap: 6px; }
+.artifact-row .artifact-versions { font-variant-numeric: tabular-nums; }
+.artifact-upload input[type=file] { width: 100%; height: auto; border-radius: 8px; padding: 10px; }
+.artifact-upload input::file-selector-button { background: var(--active); color: var(--ink); font: inherit; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+#modal.artifact-preview { width: min(880px, 96vw); }
+.artifact-preview .dialog-body { padding-block: 12px 18px; gap: 12px; }
+.artifact-preview .dialog-body > .row { flex-wrap: wrap; font-size: 13px; }
+.artifact-preview .dialog-body > .row > .grow { flex-basis: 180px; min-width: 0; }
+.artifact-preview .field { display: flex; flex-direction: row; align-items: center; font-size: 12px; white-space: nowrap; }
+.artifact-preview .field select { font-size: 12px; width: auto; }
+.artifact-reference { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
+.artifact-reference code { min-width: 0; overflow-wrap: anywhere; color: var(--copy); }
+.artifact-content { background: var(--layer); border: 1px solid var(--line); border-radius: 8px; padding: 15px; min-height: 200px; max-height: 56vh; overflow: auto; }
+.artifact-content pre { font: 13px/1.7 ui-monospace, monospace; color: var(--ink); margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.artifact-content img { display: block; max-width: 100%; margin: auto; }
+@media(max-width:650px) {
+  .artifact-size { display: none; }
+  #ticket-artifacts > .row { gap: 3px; flex-wrap: wrap; }
+  #ticket-artifacts .quiet { padding-inline: 4px; }
+  .artifact-open small { display: none; }
+  .artifact-preview .dialog-foot .actions { flex-wrap: wrap; }
+}

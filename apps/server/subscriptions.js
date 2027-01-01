@@ -26,7 +26,8 @@ export function createSubscriptions(db, store, access) {
     const key = [user.id, projectId, ticketId]
     const row = read.get(...key) ?? { subscribed: 0, readVersion: 0 }
     const field = action === 'follow' ? 'subscribed' : 'version'
-    check(Object.keys(input).every(k => k === field || k === 'operationId'), '请只提交当前工单的个人状态。')
+    check(Object.keys(input).every(k => k === field || k === 'operationId' ||
+      (action === 'read' && k === 'noticeCursor')), '请只提交当前工单的个人状态。')
     if (action === 'follow') {
       check(typeof input.subscribed === 'boolean', '请选择是否订阅。')
       if (row.subscribed === Number(input.subscribed)) return personalFlags(version, row)
@@ -34,6 +35,12 @@ export function createSubscriptions(db, store, access) {
     } else {
       check(Number.isSafeInteger(input.version) && input.version > 0, '请提供已读的工单版本。')
       check(input.version <= version, '工单版本无效，请刷新后重试。', 409)
+      if (input.noticeCursor != null) {
+        check(Number.isSafeInteger(input.noticeCursor) && input.noticeCursor > 0, '通知游标无效。')
+        db.query(`UPDATE notifications SET unread=0 WHERE recipient=? AND project=? AND ticket=?
+          AND id<=? AND archived=0 AND (wakeAt IS NULL OR wakeAt<=?)`)
+          .run(...key, input.noticeCursor, new Date().toISOString())
+      }
       if (input.version <= row.readVersion) return personalFlags(version, row)
       row.readVersion = input.version
     }

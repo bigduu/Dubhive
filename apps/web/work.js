@@ -1,5 +1,5 @@
 import { badge, block, button, choice, empty, executionLocation, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
-import { agentPreview, gitRecord, requiresRework, planPreview, resources, runTimeline, stepLabel, workflowPicker } from "./runs.js"
+import { agentPreview, decisionLabel, gitRecord, requiresRework, planPreview, resources, runTimeline, stepLabel, workflowPicker } from "./runs.js"
 import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"
 import { swimBoard, swimControl } from "./swimlanes.js"
@@ -22,8 +22,10 @@ export const phases = {
 const find = (list, id) => list.find(item => item.id === id)
 const label = (b, ticket) => find(b.goals, ticket.goalId)?.title ?? "未归类"
 const latest = (b, ticket) => b.assignments.findLast(a => a.ticketId === ticket.id)
-const status = name => badge(phases[name], name)
+const status = a => badge(a.pendingReview ? "待人工审查" :
+  a.decision === "return" ? "人工打回" : phases[a.status], a.status)
 export function ticketState(board, ticket) {
+  if (ticket.pendingReview || (ticket.status === "review" && ticket.assignmentId && latest(board, ticket)?.pendingReview)) return "待人工审查"
   if (ticket.status !== "backlog") return phases[ticket.status]
   return find(board.boardColumns, ticket.columnId ?? "backlog")?.name ?? phases.backlog
 }
@@ -125,7 +127,7 @@ function evidence(item) {
     hint((human ? "提交时间　" : "派工时间　") + stamp(item.createdAt)),
     item.runAt && hint("预约时间　" + stamp(item.runAt)))
   return h("article", { className: "evidence", "data-assignment": item.id, tabIndex: -1 },
-    h("div", "row", h("h3", "grow", item.workflow ? stepLabel(item.workflow) + " · 交付记录" : "第 " + item.generation + " 轮"), status(item.status)),
+    h("div", "row", h("h3", "grow", item.workflow ? stepLabel(item.workflow) + " · 交付记录" : "第 " + item.generation + " 轮"), status(item)),
     human ? h("p", "byline", "人工交付 · " + item.submitterName + " · " + stamp(item.createdAt))
       : h("p", "byline", [source(item), sessionLabel(item)].filter(Boolean).join(" · "), executionLocation(item)),
     resources(item),
@@ -135,7 +137,7 @@ function evidence(item) {
     item.summary && h("div", "delivery prose", delivery(item.summary)),
     human && item.source && h("div", "decision", h("strong", "", "交付依据"), h("p", "prose", item.source)),
     item.decision && h("div", "decision",
-      h("strong", "", item.decision === "accept" ? "验收通过" : "退回返工"),
+      h("strong", "", decisionLabel(item.decision)),
       h("span", "hint", " · " + item.reviewer + " · " + stamp(item.reviewedAt)),
       item.note && h("p", "prose", item.note)),
     snapshot && h("details", "ticket-snapshot", h("summary", "", "当时的工单要求 · v" + snapshot.version),
@@ -322,9 +324,27 @@ export function ticketActions(ctx, id, move) {
     actions.push(h("details", "stop-handoff", h("summary", "", "停止后续交接"),
       hint("当前智能体会继续执行。收到交付后将转给人核对，不再启动后续步骤。"),
       submit("确认停止交接", null, "stop", "light")))
+  } else if (last?.pendingReview && current === "review") {
+    const { index, steps } = last.workflow
+    const next = steps[index + 1]
+    const commit = last.git ? "提交 " + last.git.head.slice(0, 10) : "本次交付"
+    const end = move?.action === "rework" || last.authorityLost || last.handoffStopped
+    fields.push(h("section", "requirements", h("h3", "", "人工审查 · " + steps[index].name),
+      hint(end ? "退回待办会中止工作流。重新派工时须再次确认执行计划。" :
+        "通过后将" + commit + "交给「" + next.name + "」的 " + next.botName + "。完成后仍需最终验收。")))
+    if (can("review")) {
+      fields.push(field("审查意见（退回时必填）", "note", { rows: 3, required: !!end, maxLength: 2000,
+        placeholder: "说明审查结论或要修复的问题" }))
+      actions.push(submit(end ? "中止并退回待办" : "退回待办", null, "rework", "quiet"))
+      if (!end) {
+        actions.push(submit("打回原会话修复", "back", "return", "light"),
+          submit("通过并交给 " + next.name, "check", "approve"))
+        fields.push(hint("打回修复会续接原会话并重新审查。无法续接时，可退回待办结束本轮。"))
+      }
+    } else fields.push(hint("等待具备项目验收权限的成员审查。"))
   } else if (current === "review" && can("review")) {
     const blocked = requiresRework(last)
-    if (blocked) fields.push(warning("Git 工作流尚未通过。请核对记录，填写意见并退回返工。"))
+    if (blocked) fields.push(warning((last.git ? "Git " : "") + "工作流尚未通过。请核对记录，填写意见并退回返工。"))
     else if (last.handoffStopped) fields.push(warning("流程提前停止。若要人工验收通过，请在意见中说明原因。"))
     fields.push(field(move?.action === "rework" ? "返工意见" : move ? "验收意见" : last.handoffStopped ? "处理意见（必填）" : "验收意见（退回时必填）",
       "note", { rows: 3, required: move?.action === "rework" || !!last.handoffStopped, maxLength: 2000, placeholder: "说明仍需改进的内容或验收结论" }))
@@ -357,9 +377,10 @@ export function ticketActions(ctx, id, move) {
         if (!config.payload) return
         Object.assign(values, config.payload(data))
       }
-      if (action === "accept" || action === "rework") {
+      if (["accept", "rework", "approve", "return"].includes(action)) {
         values.note = data.get("note").trim()
-        if (!values.note && action === "rework") throw new Error("请说明退回返工的原因。")
+        if (last.pendingReview) values.assignmentId = last.id
+        if (!values.note && ["rework", "return"].includes(action)) throw new Error("请说明退回返工的原因。")
         values.decision = action
         action = "review"
       }

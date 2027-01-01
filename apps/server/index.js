@@ -14,6 +14,8 @@ import { createWorkflows } from './workflows.js'
 import { createWork } from './work.js'
 import { createViews } from './views.js'
 import { tableEdit } from './table.js'
+import { createArtifacts } from './artifacts.js'
+import { createNotifications } from './notifications.js'
 
 const root = resolve(import.meta.dir, '../..')
 const maxJson = 2 * 1024 * 1024
@@ -62,8 +64,10 @@ export function createServer({
   const catalog = createCatalog(db, store, access)
   const workflows = createWorkflows(store)
   const work = createWork(db, store, access, workflows)
+  const notifications = createNotifications(db, store, access)
+  const artifacts = createArtifacts(db, store, access)
 
-  const layout = createColumns(store)
+  const layout = createColumns(store, access)
   const order = createOrder(store, work)
   const events = projectEvents(access, work)
 
@@ -74,10 +78,11 @@ export function createServer({
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return { ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
+    return notifications.project({ ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
+      artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
       ...stateWork, ...work.portfolio(state, stateWork.ticketActions), ...columns, ...workflows.snapshot(state.projectId),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
-      cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch }
+      cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
   })
 
   const mutate = db.transaction((req, path, b, origin, event) => {
@@ -92,6 +97,7 @@ export function createServer({
       return work.client(client[1], auth, b)
     }
     if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)
+    if (path === '/api/notifications') return notifications.command(access.current(req), b)
     const view = /^\/api\/views(?:\/([^/]+)(\/delete)?)?$/.exec(path)
     if (view) return views.command(access.current(req), view[1], !!view[2], b, event)
     const project = /^\/api\/projects\/([^/]+)\/(.+)$/.exec(path)
@@ -103,6 +109,8 @@ export function createServer({
     const scope = access.snapshot(req, p)
     check(scope.user, '请先登录。', 401)
     Object.assign(event, { project: p, action: route })
+    const upload = /^tickets\/([^/]+)\/artifacts$/.exec(route)
+    if (upload) return artifacts.upload(scope, upload[1], b)
     if (route === 'workflows' || route.startsWith('workflows/')) {
       const result = workflows.command(scope, route, b)
       if (route === 'workflows') work.recheck(p)
@@ -145,6 +153,8 @@ export function createServer({
     // transaction boundary, but has no account, project UI or file routes.
     if (clientsOnly) check(req.method === 'POST' && clientPath.test(path), '操作不存在。', 404)
     if (req.method === 'GET') {
+      const artifact = /^\/api\/projects\/([^/]+)\/tickets\/([^/]+)\/artifacts\/([^/]+)$/.exec(path)
+      if (artifact) return artifacts.download(req, ...artifact.slice(1))
       if (path === '/api/events') {
         const response = events.subscribe(req, url.searchParams.get('project'))
         server.timeout(req, 0)

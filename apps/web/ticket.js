@@ -7,6 +7,7 @@ import { bindings } from "./harnesses.js"
 import { code, due, editTicket } from "./ticket-edit.js"
 import { priority } from "./project-profile.js"
 import { ticketActivity } from "./ticket-activity.js"
+import { artifactShortcut, ticketArtifacts } from "./artifacts.js"
 
 export const issueCode = code
 
@@ -69,6 +70,7 @@ export function ticketProperties(ctx, ticket) {
       button("未分配", "bot", assign, "resource unassigned")
       : "未分配"),
     item("项目", link(p.name, "folder", "overview")),
+    artifactShortcut(ctx, ticket),
     human ? item("交付方式", "人工交付") :
       item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
     ticket.canEdit ? edit("目标", "goalId", h("span", "truncate", goal?.title || "未归类"))
@@ -104,6 +106,7 @@ export function ticketPage(ctx, ticket) {
     if (chip && previous.day !== ctx.board.calendarDay) chip.replaceWith(due(ticket))
     previous.day = ctx.board.calendarDay
     previous.querySelector(".ticket-family")?.replaceWith(family(ctx,ticket))
+    previous.querySelector("#ticket-artifacts")?.sync(ctx, ticket)
     previous.syncActivity(ctx.board)
     config.sync(ctx, previous)
     return previous
@@ -112,6 +115,7 @@ export function ticketPage(ctx, ticket) {
   const fields = h("fieldset", "", h("h1", "", ticket.title),
     h("section", "issue-fields", config.fields),
     family(ctx,ticket),
+    ticketArtifacts(ctx, ticket),
     h("footer", { className: "issue-actions", hidden: !config.actions.length },
       fail, h("div", "actions", config.actions)))
   const form = h("form", { id: "ticket-detail", key }, fields)

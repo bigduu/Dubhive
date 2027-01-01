@@ -1,5 +1,6 @@
 import { requiresRework } from "./runs.js"
 import { h, select, submit } from "./ui.js"
+import { confirmHandoff } from "./column-handoff.js"
 
 // Cross-column drops select a command. Only the existing ticket forms may
 // submit commands that change a ticket's execution or review state.
@@ -35,6 +36,7 @@ function destination(ctx, source, target) {
   }
   if (action === "accept") {
     const id = source.cards[source.index].assignmentId
+    if (ctx.board.assignments.find(a => a.id === id)?.pendingReview) return { error: "请先打开工单完成审查，再交接下一步。" }
     if (requiresRework(ctx.board.assignments.find(a => a.id === id))) return { error: "Git 工作流尚未通过，请退回返工。" }
   }
   const [permission, prompt] = actions[action]
@@ -62,6 +64,8 @@ async function apply(ctx, source, move, confirm) {
     ...move, operationId: crypto.randomUUID(), version: item.version,
     revision: ctx.board.ticketOrder[move.columnId].revision, sourceRevision: ctx.board.ticketOrder[source.id].revision,
   }
+  const target = ctx.board.boardColumns.find(c => c.id === move.columnId)
+  if (source.id !== move.columnId && target?.handoff) return confirmHandoff(ctx, target, item, path, data)
   saving = true
   try {
     await ctx.reorder(path, data)
@@ -196,7 +200,7 @@ function track(event, ctx, columns, column, wrap, card, confirm) {
     target.classList.add(drop.error ? "drop-invalid" : "drop-target")
     const rect = target.getBoundingClientRect()
     const area = page.getBoundingClientRect()
-    tip.textContent = drop.error ?? (allowed.sort ? "移至「" + to.name + "」" : "松开后" + drop.prompt)
+    tip.textContent = drop.error ?? (allowed.sort ? (to.handoff ? "确认交接 · " : "移至") + "「" + to.name + "」" : "松开后" + drop.prompt)
     tip.hidden = false
     const half = tip.offsetWidth / 2 + 8
     tip.style.left = Math.max(half, Math.min(innerWidth - half, rect.left + rect.width / 2)) + "px"

@@ -33,7 +33,7 @@ const presets = [
 // Projects have non-empty IDs. Only explicitly published templates use this namespace.
 const space = ''
 const documentKeys = ['operationId', 'id', 'revision', 'name', 'steps', 'maxReworks']
-const stepKeys = ['name', 'instructions', 'mode', 'onFailure']
+const stepKeys = ['name', 'instructions', 'mode', 'onFailure', 'reviewRequired']
 const resourceId = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i
 
 function fields(data, allowed) {
@@ -118,9 +118,14 @@ export function createWorkflows(store) {
         step.mode = item.mode
       }
       if (item.onFailure !== undefined) step.onFailure = item.onFailure
+      if (item.reviewRequired !== undefined) {
+        check(typeof item.reviewRequired === 'boolean', '请指定交接前是否需要人工审查。')
+        if (item.reviewRequired) step.reviewRequired = true
+      }
       return publish ? step : { ...step, botId: item.botId, botRevision: item.botRevision }
     })
     check(steps.length, '至少需要一个步骤。')
+    check(!steps.at(-1).reviewRequired, '末步交付直接进入人工验收，无需额外审查。')
     const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, name, steps }
     const git = steps[0].mode === 'write'
     steps.forEach(({ mode = 'text', onFailure }, i) => {

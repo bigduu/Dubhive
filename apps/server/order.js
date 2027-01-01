@@ -1,4 +1,5 @@
 import { check, current, digest, id, now, requireRole } from './data.js'
+import { handoff } from './column-handoff.js'
 
 const defaults = ['backlog', 'queued', 'running', 'review', 'accepted'].map(stage => ({ id: stage, stage }))
 const stageOf = status => status === 'scheduled' ? 'queued' : status === 'unknown' ? 'running' : status
@@ -17,7 +18,7 @@ export function createOrder(store, work) {
     const saved = new Map(store.all(project, 'ticket-order').map(row => [row.id, row]))
     const groups = new Map(columns.map(c => [c.id, []]))
     for (const ticket of tickets) groups.get(laneOf(ticket, columns))?.push(ticket)
-    const ticketOrder = Object.fromEntries(columns.map(({ id: lane, stage, hidden }) => {
+    const ticketOrder = Object.fromEntries(columns.map(({ id: lane, stage, hidden, handoff }) => {
       const previous = saved.get(lane)
       const cards = groups.get(lane)
       const versions = new Map(cards.map(t => [t.id, t.version]))
@@ -27,16 +28,18 @@ export function createOrder(store, work) {
       const ids = additions.concat(retained)
       // Include membership and ticket versions so an intervening transition
       // invalidates old drops even if the lane later looks identical.
-      const revision = digest(JSON.stringify([project, lane, stage, !!hidden, previous?.stamp, ids.map(key => [key, versions.get(key)])]))
+      const revision = digest(JSON.stringify([project, lane, stage, !!hidden, handoff,
+        previous?.stamp, ids.map(key => [key, versions.get(key)])]))
       return [lane, { ids, revision }]
     }))
     return { ticketOrder }
   }
 
-  function move({ projectId: project, user, permissions }, ticketId, input, columns = defaults) {
+  function move(scope, ticketId, input, columns = defaults) {
+    const { projectId: project, user, permissions } = scope
     requireRole(permissions, 'dispatch')
     return store.once(project, user.id, 'tickets/' + ticketId + '/order', input, () => {
-      const { tickets } = work.snapshot(project)
+      const { tickets, intake } = work.snapshot(project)
       const ticket = tickets.find(t => t.id === ticketId)
       check(ticket, '当前项目中找不到该工单。', 404)
       current(ticket.version, input.version)
@@ -60,7 +63,9 @@ export function createOrder(store, work) {
       if (changing) {
         const remaining = ticketOrder[source.id].ids.filter(key => key !== ticketId)
         store.put(project, 'ticket-order', { id: source.id, ids: remaining, stamp: id() })
-        store.put(project, 'ticket', { ...ticket, columnId: target.id, version: ticket.version + 1, updatedAt: now() })
+        const moved = store.put(project, 'ticket', { ...store.get(project, 'ticket', ticket.id),
+          columnId: target.id, version: ticket.version + 1, updatedAt: now() })
+        handoff(scope, work, moved, target, input, intake)
       } else ids.splice(original, 1)
       const index = append ? ids.length : ids.indexOf(input.anchorId) + (input.side === 'after' ? 1 : 0)
       if (index !== original) {

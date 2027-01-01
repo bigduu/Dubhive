@@ -2,6 +2,11 @@ import { avatar, button, h, hint, icon, stamp } from "./ui.js"
 
 function events(board, id) {
   const rows = (board.activity ?? []).filter(row => row.ticketId === id)
+  for (const file of board.artifacts ?? []) {
+    if (file.ticketId === id && file.kind === "upload") rows.push({
+      ...file, body:"上传了 "+file.name+" · v"+file.revision, glyph:"doc",
+    })
+  }
   for (const item of board.assignments) {
     if (item.ticketId !== id) continue
     const add = (createdAt, action, glyph, actorName) => {
@@ -19,38 +24,97 @@ function events(board, id) {
       if (result[item.status]) add(item.updatedAt, result[item.status], "history", item.botName)
     }
     if (item.decision) {
-      const accept = item.decision === "accept"
-      add(item.reviewedAt, accept ? "验收通过" : "退回返工", accept ? "check" : "back", item.reviewer)
+      const accept = ["accept","approve"].includes(item.decision)
+      add(item.reviewedAt, item.decision === "approve" ? "审查通过" : accept ? "验收通过" : "退回返工", accept ? "check" : "back", item.reviewer)
     }
   }
   return rows.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
 }
 
-function entry(form, row) {
-  const comment = row.kind === "comment"
-  const jump = () => {
-    const delivery = form.querySelector('[data-assignment="' + CSS.escape(row.item.id) + '"]')
-    if (!delivery) return
-    for (let node = delivery.parentElement; node && node !== form; node = node.parentElement) {
-      if (node.tagName === "DETAILS") node.open = true
-    }
-    delivery.focus({ preventScroll: true })
-    delivery.scrollIntoView({ block: "center" })
+function locate(form, key, id) {
+  const node = form.querySelector('[data-' + key + '="' + CSS.escape(id) + '"]')
+  if (!node) return
+  for (let el = node.parentElement; el && el !== form; el = el.parentElement) {
+    if (el.tagName === "DETAILS") el.open = true
   }
-  return h("li", { className: "activity-entry", "data-kind": row.kind || "assignment" },
+  node.focus({ preventScroll: true })
+  node.scrollIntoView({ block:"center" })
+  node.animate([{ backgroundColor:getComputedStyle(node).getPropertyValue("--active") },{ backgroundColor:"transparent" }],1600)
+}
+
+function bodyText(row) {
+  const names=row.mentions?.map(m=>"@"+m.name)
+  if (!names?.length) return row.body
+  const pattern = new RegExp("("+names.map(name=>name.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|")+")","g")
+  return row.body.split(pattern).map(text=>names.includes(text) ? h("strong","notice-mention",text) : text)
+}
+
+function entry(form, row, original, jumpTo, reply) {
+  const comment = row.kind === "comment"
+  const jump = () => locate(form,"assignment",row.item.id)
+  return h("li", { className: "activity-entry", tabIndex:-1, "data-activity":row.id, "data-kind": row.kind || "assignment" },
     comment ? avatar({ id: row.actorId, name: row.actorName })
       : h("span", "activity-mark", icon(row.glyph || (row.kind === "created" ? "plus" : "edit"))),
     h("div", "activity-content",
       h("div", "activity-info", h("strong", "", row.actorName), !comment && row.body,
         row.item && button("第 " + row.item.generation + " 轮", "arrow", jump, "quiet"),
-        h("time", { dateTime: row.createdAt, title: new Date(row.createdAt).toLocaleString() }, stamp(row.createdAt))),
-      comment && h("p", "prose", row.body)))
+        h("time", { dateTime: row.createdAt, title: new Date(row.createdAt).toLocaleString() }, stamp(row.createdAt)),
+        comment && reply && button("回复","back",()=>reply(row),"quiet notice-reply")),
+      original && button(h("span","truncate",original.actorName+"　"+original.body),"chat",()=>jumpTo(original.id),"reply-quote"),
+      comment && h("p", "prose", bodyText(row))))
 }
 
 function composer(ctx, ticket, form, state) {
   const error = h("p", { className: "error", role: "alert", hidden: true })
   const input = h("textarea", { name: "body", maxLength: 4000, rows: 2, value: state.draft,
-    placeholder: "添加评论…", "aria-label": "工单评论" })
+    placeholder: "添加评论，输入 @ 提及项目成员…", "aria-label": "工单评论" })
+  const replying=h("div","reply-banner")
+  const options=h("div",{ className:"mention-menu", hidden:true })
+  const audience=h("span","hint")
+  // Match the longest project name at a token boundary. Neither an email
+  // address nor a longer name that starts with the same letters is a mention.
+  function recipients() {
+    const people = new Set()
+    for (const token of state.draft.matchAll(/(?:^|\s)@/g)) {
+      const tail = state.draft.slice(token.index + token[0].length)
+      const user = state.people.find(p=>tail.startsWith(p.name) &&
+        /^[\s，。！？、：；,.!?:;)]|^$/.test(tail.slice(p.name.length)))
+      if (user) people.add(user)
+    }
+    return [...people]
+  }
+  function reply(row) {
+    state.reply=row
+    state.operationId=null
+    replying.hidden=!row
+    replying.replaceChildren()
+    if(row) replying.append(h("span","truncate","回复 "+row.actorName+"　"+row.body),
+      button("取消回复",null,()=>reply(null),"quiet"))
+    input.focus()
+  }
+  if (state.reply) reply(state.reply)
+  else replying.hidden=true
+  form.replyTo=reply
+  function propose() {
+    const text=input.value.slice(0,input.selectionStart)
+    const query=text.match(/(?:^|\s)@([^@\n]*)$/)?.[1]
+    options.hidden=query===undefined
+    if (options.hidden) return
+    const matches=state.people.filter(p=>p.name.toLowerCase().includes(query.toLowerCase())).slice(0,10)
+    options.hidden=!matches.length
+    options.replaceChildren(...matches.map(p=>button([avatar(p),p.name],null,()=>{
+      input.setRangeText("@"+p.name+" ",text.length-query.length-1,text.length,"end")
+      options.hidden=true
+      input.focus()
+      input.oninput()
+      options.hidden=true
+    },"nav-link")))
+  }
+  options.onkeydown=e=>{
+    if(e.key==="Escape"){ options.hidden=true; input.focus() }
+    if(e.key==="ArrowDown") { e.preventDefault(); e.target.nextElementSibling?.focus() }
+    if(e.key==="ArrowUp") { e.preventDefault(); (e.target.previousElementSibling||input).focus() }
+  }
   const submit = button("发送评论", "send", post, "primary", "post-comment")
   const confirm = button("确认当前版本", "check", () => {
     state.version = ticket.version
@@ -59,6 +123,7 @@ function composer(ctx, ticket, form, state) {
   }, "light")
   const stale = h("div", "row", hint("工单已更新，请核对后再发送。"), confirm)
   function update() {
+    audience.textContent=recipients().map(p=>"@"+p.name).join(" ") || "⌘ / Ctrl + Enter 发送"
     stale.hidden = !state.draft || state.version === ticket.version
     submit.disabled = !stale.hidden || !input.value.trim()
   }
@@ -67,8 +132,10 @@ function composer(ctx, ticket, form, state) {
     state.operationId ||= crypto.randomUUID()
     ctx.submitCommand({
       path: "tickets/" + encodeURIComponent(ticket.id) + "/comment",
-      data: { operationId: state.operationId, version: ticket.version, body: input.value.trim() },
+      data: { operationId: state.operationId, version: ticket.version, body: input.value.trim(),
+        mentions:recipients().map(p=>p.id),replyTo:state.reply?.id },
       after() {
+        reply(null)
         input.value = ""
         input.oninput()
       },
@@ -78,17 +145,30 @@ function composer(ctx, ticket, form, state) {
     if (!state.draft) state.version = ticket.version
     state.draft = input.value
     state.operationId = null
+    propose()
     update()
   }
   input.onkeydown = event => {
+    if(!event.isComposing && !options.hidden) {
+      if(event.key==="Escape") { options.hidden=true; event.stopPropagation(); return }
+      if(event.key==="ArrowDown") { event.preventDefault(); options.firstElementChild?.focus(); return }
+    }
     if (!event.isComposing && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
       event.preventDefault()
       post()
     }
   }
   update()
-  return h("div", { id: "ticket-comment" }, input, stale, error,
-    h("div", "row", hint("⌘ / Ctrl + Enter 发送"), submit))
+  const mention=button("@ 提及",null,()=>{
+    input.focus()
+    const start=input.selectionStart
+    input.setRangeText(start && !/\s/.test(input.value[start-1])?" @":"@",start,input.selectionEnd,"end")
+    input.oninput()
+  },"quiet")
+  const editor=h("div", { id: "ticket-comment" }, replying, options, input, stale, error,
+    h("div", "row", mention, audience, submit))
+  editor.onfocusout=e=>{if(!editor.contains(e.relatedTarget))options.hidden=true}
+  return editor
 }
 
 // Keep the editor mounted on incoming comments. Drafts survive work status
@@ -96,6 +176,8 @@ function composer(ctx, ticket, form, state) {
 export function ticketActivity(ctx, ticket, form, previous) {
   const scope = [ctx.board.user.id, ctx.board.projectId, ticket.id].join("/")
   const state = form.feed = previous?.feed?.scope === scope ? previous.feed : { scope, draft: "" }
+  const sortedPeople = board => [...(board.mentionable ?? [])].sort((a,b)=>b.name.length-a.name.length)
+  state.people=sortedPeople(ctx.board)
   const rows = h("ol", "activity-rows")
   const all = button("全部", null, () => filter(false), "quiet")
   const comments = button("评论", null, () => filter(true), "quiet", "filter-comments")
@@ -118,15 +200,31 @@ export function ticketActivity(ctx, ticket, form, previous) {
     comments.textContent = "评论 " + discussion.length
     more.hidden = state.expanded || visible.length <= 8
     const lines = more.hidden ? visible : visible.slice(-8)
-    rows.replaceChildren(...(lines.length ? lines.map(row => entry(form, row))
+    const byId = new Map(discussion.map(e=>[e.id,e]))
+    const jumpTo=id=>{ if(!state.expanded){state.expanded=true;draw()} locate(form,"activity",id) }
+    rows.replaceChildren(...(lines.length ? lines.map(row => entry(form, row, byId.get(row.replyTo), jumpTo, form.replyTo))
       : [h("li", "hint", state.comments ? "还没有评论" : "暂无动态")]))
   }
   form.syncActivity = board => {
-    const ids = (board.activity ?? []).filter(row => row.ticketId === ticket.id).map(row => row.id).join("/")
+    state.people=sortedPeople(board)
+    const ids = [...(board.activity ?? []),...(board.artifacts ?? [])]
+      .filter(row => row.ticketId === ticket.id).map(row => row.id).join("/")
     if (signature === ids) return
     signature = ids
     entries = events(board, ticket.id)
     draw()
   }
+  const params=new URL(location.href).searchParams
+  const activity=params.get("activity"), assignment=params.get("assignment")
+  const link = activity || assignment
+  if(activity && state.link !== link) {state.expanded=true;state.comments=false}
   form.syncActivity(ctx.board)
+  if(link && state.link !== link && params.get("ticket")===ticket.id) {
+    requestAnimationFrame(()=>{
+      if(form.isConnected) {
+        state.link=link
+        locate(form,activity?"activity":"assignment",link)
+      }
+    })
+  }
 }

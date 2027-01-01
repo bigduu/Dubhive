@@ -74,12 +74,34 @@ export function createTickets(db, store) {
         if (event.kind === 'routing') event.body = '更新了工单分配进度'
       }
     }
-    return { ticketActions, members: dispatch ? dispatchMembers(db, p) : [], activity }
+    return { ticketActions, members: dispatch ? dispatchMembers(db, p) : [], activity,
+      mentionable: canComment ? projectPeople(p) : [] }
   }
 
-  function activity(p, ticket, user, kind, body) {
+  function projectPeople(p) {
+    return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r
+      ON u.id=r.userId WHERE r.projectId=? ORDER BY u.name`).all(p)
+  }
+
+  function comment(p, ticket, user, input) {
+    const body = field(input.body, '评论', 4000)
+    const people = projectPeople(p)
+    const mentions = distinct(list(input.mentions ?? [], '提及', 16), '提及').map(key => {
+      const person = people.find(m => m.id === key)
+      check(person && body.includes('@' + person.name), '提及的成员或正文已发生变化。', 409)
+      return person
+    })
+    const replyTo = input.replyTo ?? null
+    if (replyTo !== null) {
+      const parent = store.get(p, 'activity', replyTo)
+      check(parent.ticketId === ticket.id && parent.kind === 'comment', '请回复当前工单中的评论。', 409)
+    }
+    return activity(p, ticket, user, 'comment', body, { mentions, replyTo })
+  }
+
+  function activity(p, ticket, user, kind, body, detail = {}) {
     return store.put(p, 'activity', { id: id(), ticketId: ticket.id, version: ticket.version,
-      actorId: user.id, actorName: user.name, kind, body, createdAt: now() })
+      actorId: user.id, actorName: user.name, kind, body, createdAt: now(), ...detail })
   }
 
   function triage(p, ticket, user, { decision }) {
@@ -140,7 +162,8 @@ export function createTickets(db, store) {
     if (!previous) {
       const { number } = db.query("SELECT COUNT(*)+1 AS number FROM entities WHERE project=? AND kind='ticket'").get(p)
       ticket = { id: ticketId, number, ...values, columnId, version: 1, status: 'backlog', createdAt: at, updatedAt: at }
-      activity(p, ticket, user, 'created', '创建了工单' + (assignee ? '，指派给 ' + assignee.name : ''))
+      activity(p, ticket, user, 'created', '创建了工单' + (assignee ? '，指派给 ' + assignee.name : ''),
+        assignee ? { assignedTo: assignee.id } : {})
     } else {
       check(previous.status === 'backlog', '请先取消预约或退回工单，再修改本轮要求。', 409)
       const changes = Object.keys(labels).filter(k => JSON.stringify(values[k]) !== JSON.stringify(base[k]))
@@ -148,7 +171,8 @@ export function createTickets(db, store) {
       ticket = { ...previous, ...values, version: previous.version + 1, updatedAt: at }
       if (assignee) delete ticket.triageDeferred
       const detail = changes.map(k => k !== 'assigneeId' ? labels[k] : assignee ? '负责人为 ' + assignee.name : '负责人为空')
-      activity(p, ticket, user, 'edited', '更新了' + detail.join('、'))
+      activity(p, ticket, user, 'edited', '更新了' + detail.join('、'),
+        changes.includes('assigneeId') ? { assignedTo: ticket.assigneeId, removedFrom: previous.assigneeId } : {})
     }
     return store.put(p, 'ticket', ticket)
   }
@@ -185,6 +209,5 @@ export function createTickets(db, store) {
     }
   }
 
-  return { snapshot, clearDeparted, ready, save, submit, triage, activity,
-    comment: (p, ticket, user, input) => activity(p, ticket, user, 'comment', field(input.body, '评论', 4000)) }
+  return { snapshot, clearDeparted, ready, save, submit, triage, activity, comment }
 }

@@ -4,6 +4,7 @@ import { dismiss, popup } from "./popup.js"
 import { activity, directory, inbox, overview, properties } from "./projects.js"
 import { projectForm } from "./onboarding.js"
 import { navigation, workspace, workList, renderShell, findWork } from "./shell.js"
+import { notificationPage } from "./notifications.js"
 import { createTicket, renderWork, detail } from "./work.js"
 import { triageList, triageKey } from "./triage.js"
 import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from "./ticket.js"
@@ -137,7 +138,9 @@ function chooseProject(id) {
     url.searchParams.delete("saved")
   }
   if (tab !== "ticket" || url.searchParams.get("ticket") !== ticketId ||
-      url.searchParams.get("project") !== id) url.searchParams.delete("thread")
+      url.searchParams.get("project") !== id) {
+    for (const key of ["thread", "activity", "assignment", "artifact"]) url.searchParams.delete(key)
+  }
   if (tab === "ticket" && ticketId) url.searchParams.set("ticket", ticketId)
   else url.searchParams.delete("ticket")
   if (id && localView(tab)) url.searchParams.set("project", id)
@@ -313,6 +316,7 @@ async function openTicket(row, target = "board", event) {
   savePosition()
   ticketId = row.id
   const url = ticketUrl(row)
+  if (row.notice) url.searchParams.set(row.notice.target, row.notice.targetId)
   if (url.href !== location.href) history.pushState({ fromWork: true }, "", url)
   await activate(row.projectId, "ticket")
 }
@@ -405,7 +409,7 @@ async function scopedSave(command, target = projectId) {
 }
 
 function context() {
-  return { board, tab, can: name => board.permissions.includes(name),
+  return { board, tab, api, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openReview, openTicket, openResource, redraw: display, toast,
     newProject, newTicket, scope, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
     newAgent: after => configureAgent(context(), typeof after === "function" ? after : null),
@@ -539,6 +543,7 @@ function display() {
     }
   }
   const content = ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
+    : tab === "notifications" ? notificationPage(ctx)
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
     : tab === "triage" ? triageList(ctx, triageProject)
     : ["issues", "mine", "checks", "running", "scheduled", "subscribed", "created"].includes(tab) ? workList(ctx,topbar)
@@ -578,10 +583,11 @@ function display() {
 
 const reading = new Set()
 function markRead(ticket) {
-  const key = [board.user.id,projectId,ticket.id,ticket.version].join("/")
+  const noticeCursor = board.noticeCursors?.[ticket.id]
+  const key = [board.user.id,projectId,ticket.id,ticket.version,noticeCursor].join("/")
   if (reading.has(key)) return
   reading.add(key)
-  api("/projects/"+encodeURIComponent(projectId)+"/tickets/"+encodeURIComponent(ticket.id)+"/read",{version:ticket.version})
+  api("/projects/"+encodeURIComponent(projectId)+"/tickets/"+encodeURIComponent(ticket.id)+"/read",{version:ticket.version,noticeCursor})
     .catch(()=>toast("暂时无法更新阅读状态。"))
     .finally(()=>reading.delete(key))
 }

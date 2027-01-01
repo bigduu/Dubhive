@@ -1,6 +1,6 @@
 import { button, h, hint, icon, stamp, warning } from "./ui.js"
 import { execution } from "./live.js"
-import { gitRecord } from "./runs.js"
+import { decisionLabel, gitRecord } from "./runs.js"
 
 const modes = { new: "新会话", resumed: "原会话续接", loaded: "原生会话恢复", restored: "从本地历史恢复（旧版）" }
 function storage(item) {
@@ -26,7 +26,7 @@ function message(kind, glyph, author, caption, time, ...body) {
 
 function decision(item) {
   if (!item.decision) return null
-  return message("human", "person", item.reviewer, item.decision === "accept" ? "验收通过" : "退回返工",
+  return message("human", "person", item.reviewer, decisionLabel(item.decision),
     item.reviewedAt, item.note && h("p", "prose", item.note))
 }
 
@@ -65,6 +65,7 @@ function conversation(ticket, items, phases, render) {
 }
 
 function readOnly(ctx, ticket, item) {
+  if (item.pendingReview) return "请回到工单审查交付。需要修改时可选择「打回原会话修复」。"
   if (!ctx.can("dispatch")) return "需要项目派工权限才能发送消息。"
   if (ticket.status === "accepted") return "工单已验收。"
   if (["queued", "scheduled", "running", "unknown"].includes(ticket.status)) return "请等当前任务结束后再继续。"

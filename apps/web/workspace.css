@@ -108,7 +108,11 @@ main > .properties.sheet {
 }
 .side-head .icon { width: 15px; color: var(--muted); }
 .side-head .quiet { min-height: 26px; padding-block: 3px; font-size: 12px; background: var(--hover); }
-#modal.column-dialog { width: min(486px,95vw); }
+#modal.column-dialog { width: min(586px,95vw); }
+.column-line select { font-size:12px; width:clamp(96px,23vw,176px); min-width:0; }
+.column-handoff { display:flex; align-items:center; text-align:left; gap:5px; color:var(--muted); font-size:12px; padding:3px 7px; margin:0 3px 7px; max-width:calc(100% - 6px); border-radius:6px; }
+.column-handoff:hover { color:var(--ink); background:var(--hover); }
+.column-handoff .icon { width:12px; height:12px; }
 .column-editor { display: grid; gap: 6px; }
 .column-line { display: flex; align-items: center; gap: 6px; }
 .column-line input[name] { flex: 1; min-width: 0; font-size: 13px; padding: 6px 8px; }

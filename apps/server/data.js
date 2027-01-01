@@ -68,7 +68,10 @@ export function records(db) {
   const write = db.query(`INSERT INTO entities VALUES (?,?,?,?) ON CONFLICT(project,kind,id)
     DO UPDATE SET body=excluded.body`)
   const receipt = db.query('SELECT * FROM receipts WHERE project=? AND actor=? AND operation=?')
+  const observers = new Set()
   return {
+    // Synchronous projections participate in the same transaction and idempotency boundary.
+    observe(fn) { observers.add(fn) },
     get(p, kind, key) {
       const found = typeof key === 'string' && read.get(p, kind, key)
       check(found, '当前项目中找不到该记录。', 404)
@@ -79,6 +82,7 @@ export function records(db) {
     },
     put(p, kind, row) {
       write.run(p, kind, row.id, JSON.stringify(row))
+      for (const observe of observers) observe(p, kind, row)
       return row
     },
     once(p, actor, action, body, command) {

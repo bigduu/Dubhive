@@ -278,3 +278,63 @@ test('revoking a device returns its queued ticket to the first visible manual co
   expect(board.ticketOrder.backlog?.ids ?? []).toEqual([])
   expect(board.ticketOrder.queued?.ids ?? []).toEqual([])
 })
+
+test('entry rules confirm the exact target and move or dispatch in a single transaction', async () => {
+  await using server = workspace()
+  const { owner, post, project, defaults, read } = await fixture(server)
+  const { user } = await read()
+  const { code } = await post('pair', {})
+  const { deviceId } = await owner.request('client/register', { code, workspace: 'demo', name: 'QA', harness: 'ACP' })
+  const bot = await post('bots', { name: '检查员', instructions: '测试', deviceId })
+  const workflow = await post('workflows', { operationId:'flow', name:'测试流程',
+    steps:[{name:'检查',botId:bot.id,botRevision:bot.revision}] })
+  const dev = { ...column('安排开发'), handoff:{kind:'lead'} }
+  const qa = { ...column('测试'), handoff:{kind:'workflow',id:workflow.id,revision:workflow.revision} }
+  const columns = [...defaults,dev,qa]
+  await post('columns',{ operationId:'cols', revision:0, columns })
+  const t = await post('tickets', ticket('交付'))
+  const path = 'tickets/'+t.id+'/order'
+  const move = async (src,to,handoff) => {
+    const b = await read()
+    return { operationId:crypto.randomUUID(), version:b.tickets[0].version, side:'after', anchorId:null,
+      sourceRevision:b.ticketOrder[src].revision,revision:b.ticketOrder[to.id].revision,columnId:to.id,handoff }
+  }
+  const x=await move('backlog',dev,{kind:'lead',id:user.id})
+  await post(path,{...x,handoff:{kind:'lead',id:'old'}},409)
+  expect((await read()).tickets[0].columnId).toBe('backlog')
+  await post(path,x)
+  expect((await read()).tickets[0]).toMatchObject({columnId:dev.id,assigneeId:user.id})
+  const y=await move(dev.id,qa,qa.handoff)
+  await post(path,{...y,handoff:undefined},409)
+  await post(path,{...y,handoff:{kind:'bot',id:bot.id,revision:1}},409)
+  expect((await read()).assignments).toHaveLength(0)
+  expect((await read()).tickets[0].columnId).toBe(dev.id)
+  await post(path,y)
+  await server.restart()
+  await post(path,y)
+  const b=await read()
+  expect(b.assignments).toHaveLength(1)
+  expect(b.assignments[0].workflow.id).toBe(workflow.id)
+  expect(b.tickets[0].status).toBe('queued')
+  const other = await owner.request('projects',{name:'独立'})
+  await owner.project(other,'columns',{revision:0,columns:[...defaults,qa],operationId:'no-cross'},404)
+})
+
+test('unavailable or changed agents never receive work from a stale column drop', async () => {
+  await using server = workspace()
+  const { owner, post, defaults, read } = await fixture(server)
+  const { code }=await post('pair',{})
+  const { deviceId }=await owner.request('client/register',{code,workspace:'qa',name:'测试机',harness:'ACP'})
+  const bot=await post('bots',{name:'协助',instructions:'校对',deviceId})
+  const lane={...column('提交校对'),handoff:{kind:'bot',id:bot.id,revision:bot.revision}}
+  await post('columns',{operationId:'config',revision:0,columns:[...defaults,lane]})
+  const t=await post('tickets',ticket('校对请求'))
+  const {ticketOrder}=await read()
+  const data={operationId:'drop',version:t.version,side:'after',anchorId:null,columnId:lane.id,
+    sourceRevision:ticketOrder.backlog.revision,revision:ticketOrder[lane.id].revision,handoff:lane.handoff}
+  await post('bots',{id:bot.id,revision:bot.revision,name:'更新',instructions:'新要求',deviceId})
+  await post('tickets/'+t.id+'/order',data,409)
+  const b=await read()
+  expect(b.tickets[0]).toMatchObject({columnId:'backlog',version:t.version})
+  expect(b.assignments).toHaveLength(0)
+})
