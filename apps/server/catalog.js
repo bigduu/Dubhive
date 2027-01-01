@@ -269,6 +269,35 @@ export function createCatalog(db, store, access) {
   return { documentIndex, pair, register, authenticate, refresh, snapshot, manage, invalidatePairings, privateDocument, privateDocuments, workspaceDocument, workspaceDocuments }
 }
 
+// No remote image fetching. Only a single emoji or a tiny normalized
+// WebP thumbnail is copied into the authorized directory.
+function agentAvatar(value) {
+  if (!value) return {}
+  check(typeof value === 'string' && value.length <= 16384, '头像无效或过大。')
+  if (/^\p{Extended_Pictographic}\uFE0F?$/u.test(value)) return {avatar:value}
+  const prefix = 'data:image/webp;base64,'
+  check(value.startsWith(prefix), '请选择有效的头像。')
+  const bytes = Buffer.from(value.slice(prefix.length),'base64')
+  check(bytes.length >= 30 && prefix + bytes.toString('base64') === value &&
+    bytes.toString('latin1',0,4)==='RIFF' && bytes.readUInt32LE(4)===bytes.length-8 &&
+    bytes.toString('latin1',8,12)==='WEBP','头像格式无效。')
+  // Chromium may include a colour profile before the VP8 image chunk.
+  let offset = 12
+  if (bytes.toString('latin1',12,16)==='VP8X') {
+    check(bytes.readUInt32LE(16)===10 && (bytes[20] & ~32)===0 &&
+      bytes.readUIntLE(24,3)===79 && bytes.readUIntLE(27,3)===79,'头像格式无效。')
+    offset = 30
+    if (bytes.length >= 38 && bytes.toString('latin1',30,34)==='ICCP') {
+      const length = bytes.readUInt32LE(34)
+      offset += 8 + length + length%2
+    }
+  }
+  check(bytes.length >= offset+18 && bytes.toString('latin1',offset,offset+4)==='VP8 ' &&
+    bytes.readUIntLE(offset+11,3)===0x2a019d &&
+    bytes.readUInt16LE(offset+14)===80 && bytes.readUInt16LE(offset+16)===80,'头像格式无效。')
+  return {avatar:value}
+}
+
 export function defineBot(access,board,prior,data,device,resolve) {
   if (prior) current(prior.revision, data.revision)
   const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, updatedAt: now() }
@@ -282,7 +311,7 @@ export function defineBot(access,board,prior,data,device,resolve) {
   const modelId = field(data.modelId === undefined ? prior?.modelId : data.modelId, 'ACP 模型 ID', 120, true)
   check(!/\s/.test(modelId), '模型 ID 请勿包含空白字符。')
   const projectSkills = resolve(pins).map(({id,revision})=>({id,revision}))
-  return { ...entry, deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
+  return { ...entry, ...agentAvatar(data.avatar === undefined ? prior?.avatar : data.avatar), deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
     ...invocationPolicy(access, board, prior, data.access),
     description: field(description, '智能体简介', 500, true), projectSkills,
     ...(selected.id && { harnessId: selected.id }),

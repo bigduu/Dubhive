@@ -18,7 +18,7 @@ export function describe(resource, read) {
   if (kind==='mcp') item.tools=r.tools
   if (kind==='skill') item.description=r.description
   if (kind==='bot') Object.assign(item,{
-    description:r.description,modelId:r.modelId,sharingRevision:r.sharingRevision??0,workspaceShared:r.workspaceShared===true,allowChat:r.allowChat===true,personal:r.access?.mode==='private',
+    avatar:r.avatar,description:r.description,modelId:r.modelId,sharingRevision:r.sharingRevision??0,workspaceShared:r.workspaceShared===true,allowChat:r.allowChat===true,personal:r.access?.mode==='private',
     harness:d?.harnesses?.find(h=>h.id===r.harnessId)?.name ?? d?.harness,
     skills:[...(r.projectSkills??[]).map(s=>read(s.id)?.body.versions?.find(v=>v.revision===s.revision)?.name),
       ...(r.skills??[]).map(s=>d?.skills.find(m=>m.id===s.id)?.name)].filter(Boolean),
@@ -40,7 +40,7 @@ function sharedAgents(db,store,user) {
   return agents.map(bot=>{
     const device=store.get(WORKSPACE_SCOPE,'device',bot.deviceId)
     const selected=device.harnesses?.find(h=>h.id===(bot.harnessId ?? device.defaultHarnessId))
-    return {id:bot.id,resourceId:bot.id,kind:'bot',name:bot.name,description:bot.description,
+    return {id:bot.id,resourceId:bot.id,kind:'bot',name:bot.name,avatar:bot.avatar,description:bot.description,
       ownerId:bot.ownerId,ownerName:bot.ownerName,revision:bot.revision,
       deviceName:device.name,harness:selected?.name ?? device.harness,online:seen.get(device.id)>Date.now()-20000,
       projectId:null,grants:[],workspaceShared:bot.workspaceShared,allowChat:canChat(bot,user.id),canInvoke:canInvoke(bot,user.id),canEdit:false,canShare:false}
@@ -144,7 +144,7 @@ export function directory(db,store,access,{projects,user,users},agent) {
       const stamp=db.query('SELECT seen FROM devices WHERE device=?').get(g.device)?.seen
       Object.assign(item,{name:body.name,deviceId,deviceName:device?.name,harness:device?.harness,
         online:!!stamp && stamp>Date.now()-20000,version:body.version,tools:body.tools})
-      if (bot) Object.assign(item,{ownerId:bot.ownerId,ownerName:users.find(u=>u.id===bot.ownerId)?.name,
+      if (bot) Object.assign(item,{avatar:bot.avatar,ownerId:bot.ownerId,ownerName:users.find(u=>u.id===bot.ownerId)?.name,
         personal:bot.access?.mode==='private',modelId:bot.modelId})
       grant.targetDeviceId=deviceId
     }

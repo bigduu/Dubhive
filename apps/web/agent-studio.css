@@ -182,3 +182,18 @@
   .agent-studio .dialog-foot button { padding-inline: 8px; }
   .studio-draft > .icon { display: none; }
 }
+
+.avatar-photo { width:100%; height:100%; object-fit:cover; border-radius:inherit; }
+.studio-name .popup { flex:none; }
+.studio-name .studio-avatar { padding:0; width:36px; height:36px; font-size:18px; }
+.avatar-options.pop-body { width:212px; z-index:4; }
+.avatar-symbols { display:grid; grid-template-columns:repeat(5,1fr); }
+.agent-studio .avatar-symbols .quiet { font-size:19px; padding:5px; }
+.avatar-options [role=alert] { color:var(--amber); padding-inline:5px; }
+.author-panel { padding:14px 16px; display:grid; gap:10px; }
+.author-panel .row { flex-wrap:wrap; }
+.author-panel textarea { width:100%; }
+.author-panel > .hint:empty, .author-preview:empty, .avatar-options small:empty { display:none; }
+.author-preview { display:grid; gap:8px; border-top:1px solid var(--line); padding-top:14px; }
+.author-preview .prose { margin:0; max-height:200px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.author-preview button { justify-self:end; }

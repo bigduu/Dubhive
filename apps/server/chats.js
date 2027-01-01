@@ -5,6 +5,7 @@ import { selectHarness } from './harnesses.js'
 import { threadFor } from './threads.js'
 import { resolveProjectSkills, skillInstructions } from './project-skills.js'
 import { createCollaboration, roster } from './collaboration.js'
+import { agentDesign } from './agent-design.js'
 import { createChatClient } from './chat-client.js'
 
 // A chat is never a ticket or an assignment. Only the explicitly confirmed
@@ -34,8 +35,10 @@ export function createChats(db, store, access, work, layout) {
 
   // A withdrawn chat consent retires shared sessions even when re-enabled.
   const consent = (p,bot,actor) => p===WORKSPACE_SCOPE && bot.ownerId!==actor ? bot.chatRevision : undefined
+  const design = agentDesign(db,store,access,paused)
   function authorized(p, chat) {
     try {
+      if (chat.design) return design.authorized(p,chat)
       const { bot, device, harness } = target(p, chat.actor, chat.botId, chat.botRevision)
       if (chat.chatRevision !== consent(p,bot,chat.actor)) return false
       return device.id === chat.deviceId && harness.name === chat.harness && harness.id === chat.harnessId
@@ -95,7 +98,7 @@ export function createChats(db, store, access, work, layout) {
           const {bot,device,harness} = target(projectId,user.id,candidate.id)
           if (personal) accessible.add(bot.id)
           const alias=aliases.get(bot.id)
-          bots.push({id:bot.id,name:bot.name,revision:bot.revision,description:bot.description ?? '',
+          bots.push({id:bot.id,name:bot.name,avatar:bot.avatar,revision:bot.revision,description:bot.description ?? '',
             workspaceBotId:personal ? bot.id : accessible.has(alias) ? alias : undefined,
             device:{name:device.name},harness:{name:harness.name}})
         } catch (err) {
@@ -154,6 +157,8 @@ export function createChats(db, store, access, work, layout) {
   function command(scope, route, input) {
     const { projectId:p, user:{id:actor} } = scope
     requireRole(scope.permissions,'dispatch')
+    const designTurn = /^chats\/design\/([^/]+)\/(read|cancel)$/.exec(route)
+    if (designTurn) return design.result(p,actor,designTurn[1],designTurn[2]==='cancel')
     const read = /^chats\/([^/]+)\/read$/.exec(route)
     if (read) {
       const chat = own(p, actor, read[1])
@@ -164,6 +169,7 @@ export function createChats(db, store, access, work, layout) {
       return { turns }
     }
     return store.once(p, actor, route, input, () => {
+      if (route === 'chats/design') return design.start(p,actor,input)
       if (route === 'chats/lead') {
         if (input.botId !== null) target(p, actor, input.botId)
         store.put(p,'chat-lead',{ id:actor, botId:input.botId })

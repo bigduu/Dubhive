@@ -30,6 +30,7 @@ export function createChatClient(db, store, work, access, { authorized, paused }
       if (turn.progress) delete turn.progress.preview
     }
     store.put(p, 'chat-turn', turn)
+    if (turn.design) return ok
     if (turn.assist) {
       if (!live(turn)) publishAssistance(store,p,turn)
       return ok
@@ -72,7 +73,7 @@ export function createChatClient(db, store, work, access, { authorized, paused }
     if (!ready || (t.harnessId && !b.harnesses && t.harnessId !== device.defaultHarnessId)) return { job:null }
     const job = { id:t.id, projectId:p, generation:t.generation, started:!!t.claimId }
     return { job:t.cancelled ? { ...job, revoked:true, stopRequested:true, prompt:'', skills:[], mcp:[] } :
-      { ...job, thread:t.thread, nativeSessions:true, retainSession:!t.assist, harnessId:t.harnessId,
+      { ...job, thread:t.thread, nativeSessions:true, retainSession:!t.assist && !t.design, harnessId:t.harnessId,
         prompt:t.prompt, skills:t.skills, mcp:t.mcp } }
   }
 

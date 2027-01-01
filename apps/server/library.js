@@ -7,7 +7,7 @@ import { directory } from './workspace-directory.js'
 import { workspaceGrants } from './workspace-grants.js'
 
 // Compare server-validated values only. The member list denotes a set.
-function recipe({revision,updatedAt,workspaceShared,allowChat,chatRevision,sharingRevision,access,...config}) {
+function recipe({avatar,revision,updatedAt,workspaceShared,allowChat,chatRevision,sharingRevision,access,...config}) {
   return {...config,access:{...access,memberIds:[...access.memberIds].sort()}}
 }
 
@@ -41,6 +41,14 @@ export function createLibrary(db, store, access, catalog, recheck) {
     return skill
   }
 
+  // A cosmetic change must never restart a running agent or revoke project grants.
+  function updateAvatars(links,avatar) {
+    for (const link of links) {
+      const existing = store.get(link.target,'bot',link.direct ? link.resource : link.id)
+      store.put(link.target,'bot',{...existing,avatar})
+    }
+  }
+
   function saveBot(user,data,event) {
     const prior=data.id==null ? null : own(user,data.id,'bot').body
     // A sharing change does not invalidate recipe pins, but it must still
@@ -71,13 +79,15 @@ export function createLibrary(db, store, access, catalog, recheck) {
     }
     const chatChanged=prior && bot.allowChat !== (prior.allowChat ?? false)
     bot.chatRevision=(prior?.chatRevision ?? 0)+(chatChanged ? 1 : 0)
-    const changed=chatChanged || (prior && bot.workspaceShared !== (prior.workspaceShared ?? false))
+    const avatarChanged=prior && bot.avatar!==prior.avatar
+    const changed=avatarChanged || chatChanged || (prior && bot.workspaceShared !== (prior.workspaceShared ?? false))
     bot.sharingRevision=sharingRevision+(changed ? 1 : 0)
     if (prior) {
       const links=rules.byResource.all(bot.id)
       if (isDeepStrictEqual(recipe(prior),recipe(bot))) {
         if (!changed) return prior
         bot.revision=prior.revision
+        if (avatarChanged) updateAvatars(links,bot.avatar)
         // Project aliases have independent invocation policies. Re-check
         // inherited workflows immediately without invalidating those aliases.
         event.projects=links.map(link=>link.target)
@@ -166,8 +176,17 @@ export function createLibrary(db, store, access, catalog, recheck) {
       if (device?.[2]==='revoke') check(!rules.byDevice.all(key).some(g=>g.target!==p),
         '运行时正在跨项目使用，请在工作空间中管理授权。',409)
     }
+    const prior = path==='bots' && r && store.get(p,'bot',key)
     const saved=catalog.manage(scope,path,data,origin)
     if (path==='bots') {
+      if (prior && prior.avatar!==saved.avatar && isDeepStrictEqual(recipe(prior),recipe(saved))) {
+        const links=rules.byResource.all(saved.id)
+        store.put(p,'bot',{...prior,avatar:saved.avatar})
+        resources.save('bot',user.id,{...r.body,avatar:saved.avatar,sharingRevision:(r.body.sharingRevision ?? 0)+1})
+        updateAvatars(links.filter(g=>!g.direct),saved.avatar)
+        event.projects=links.map(link=>link.target)
+        return {...prior,avatar:saved.avatar}
+      }
       resources.attach(user.id,p,'bot',saved,saved.deviceId)
       recheck(WORKSPACE_SCOPE)
       event.projects=rules.revokeAll(rules.byResource.all(saved.id).filter(g=>!g.direct))

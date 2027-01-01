@@ -47,7 +47,7 @@ function configuration(board) {
 function workspaceEditor(ctx) {
   const board=configuration(ctx.board)
   return {
-    board,workspace:true,tab:ctx.tab,navigate:ctx.navigate,closeModal:ctx.closeModal,toast:ctx.toast,
+    board,workspace:true,api:ctx.api,tab:ctx.tab,navigate:ctx.navigate,closeModal:ctx.closeModal,toast:ctx.toast,
     can:action=>action==="manage" && board.library.canCreate,
     showResource:(kind,id,grant)=>showResource(ctx,kind,id,grant),
     showAgent:id=>openAgent(ctx,board.library.items.find(row=>row.kind==="bot" && row.id===id)),

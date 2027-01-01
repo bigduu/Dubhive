@@ -148,9 +148,15 @@ export function listRow(glyph, title, description, ...actions) {
   return h("div", "list-row", glyph && h("div", "glyph", icon(glyph)),
     h("div", "grow", h("h3", "", title), description && h("div", "hint", description)), ...actions)
 }
+export function portrait(item) {
+  return item.avatar?.startsWith("data:image/webp;base64,")
+    ? h("img", {className:"avatar-photo",src:item.avatar,alt:""})
+    : item.avatar || Array.from(item.name.trim())[0]?.toUpperCase() || icon("bot")
+}
+
 export function avatar(item, className = "") {
   return h("span", { className: "avatar " + className, "aria-hidden": true },
-    Array.from(item.name.trim())[0]?.toUpperCase())
+    portrait(item))
 }
 export const badge = (text, color = "") => h("span", "badge " + color, text)
 // A device can be one of several execution profiles on the same machine.

@@ -1,4 +1,6 @@
 import { avatar, button, field, h, hint, icon, submit, tool, warning } from "./ui.js"
+import { agentWriting } from "./agent-writing.js"
+import { agentPortrait } from "./agent-portrait.js"
 import { bindings } from "./harnesses.js"
 import { chooseRuntime, runtimeSettings, studioSteps } from "./agent-runtime.js"
 import { workflowLibrary } from "./workflows.js"
@@ -27,12 +29,12 @@ function localDraft(board, bot, source) {
   let saved
   try {
     const data = JSON.parse(sessionStorage.getItem(key))
-    if (data && ["name", "description", "instructions"].every(k => typeof data[k] === "string")) saved = textOf(data)
+    if (data && ["name", "description", "instructions"].every(k => typeof data[k] === "string")) saved = { ...textOf(data), avatar:data.avatar }
   } catch { /* The editor also works when browser storage is disabled. */ }
   function write(value) {
     saved = null
     try {
-      if (value) sessionStorage.setItem(key, JSON.stringify(textOf(value)))
+      if (value) sessionStorage.setItem(key, JSON.stringify(value))
       else sessionStorage.removeItem(key)
       return true
     } catch { return false }
@@ -77,22 +79,22 @@ function templatePicker(board, bot, read, apply) {
 }
 
 function identity(board, bot, initial, draft) {
-  const name = h("input", { name: "name", value: initial.name, maxLength: 120, required: true,
+  const name = h("input", { name: "name", "aria-label":"名称", value: initial.name, maxLength: 120, required: true,
     placeholder: "例如，前端审查员", autocomplete: "off" })
   const description = h("textarea", { rows: 2, name: "description", value: initial.description,
     placeholder: "向团队介绍它擅长的工作", maxLength: 500 })
   const instructions = h("textarea", { name: "instructions", rows: 6, maxLength: 4000, required: true,
     value: initial.instructions, placeholder: "写明职责、工作范围、检查方法和交付要求。每次派工都会附上这份指令。" })
-  const read = () => ({ name: name.value, description: description.value, instructions: instructions.value })
+  const read = () => ({ avatar:portrait.value, name: name.value, description: description.value, instructions: instructions.value })
   const counter = h("small")
   const length = h("small")
-  const portrait = h("span", "studio-avatar")
+  const portrait = agentPortrait(name, initial.avatar, update)
   const status = h("span", "studio-autosave")
   const conflict = h("span", "studio-conflict", "已有同名智能体，建议使用容易区分的名称。")
   let restore
   function update(store = true) {
     const value = name.value.trim()
-    portrait.replaceChildren(value ? Array.from(value)[0].toUpperCase() : icon("bot"))
+    portrait.draw()
     counter.textContent = description.value.length + " / 500"
     length.textContent = instructions.value.length + " / 4000"
     conflict.hidden = !board.bots.some(b => b.id !== bot?.id && b.name === value)
@@ -105,6 +107,7 @@ function identity(board, bot, initial, draft) {
     status.textContent = draft.write(empty ? null : text) ? (empty ? "" : "文字已暂存到本页签") : "此浏览器无法暂存文字"
   }
   function apply(text) {
+    if ("avatar" in text) portrait.restore(text.avatar)
     name.value = text.name
     description.value = text.description
     instructions.value = text.instructions
@@ -114,9 +117,9 @@ function identity(board, bot, initial, draft) {
   update(false)
   restore = draft.restore(apply)
   return {
-    read, status, restore,
+    read, status, restore, apply,
     identity: h("div", "studio-card",
-      h("label", "studio-property", h("span", "", "名称", h("small", "", "必填")), h("span", "studio-name", portrait, name)),
+      h("div", "studio-property", h("span", "", "名称", h("small", "", "必填")), h("span", "studio-name", portrait.picker, name)),
       conflict,
       h("label", "studio-property", h("span", "", "简介", h("small", "", "用于展示，不加入任务指令")),
         h("span", "studio-text", description, counter))),
@@ -179,7 +182,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
     .filter(ref=>ctx.board.projectSkills?.some(s=>s.id===ref.id && !s.botOnly))
     .map(s => [s.id, s.revision]))
   if (projectSkill) pins.set(projectSkill.id, projectSkill.revision)
-  let text = source ? duplicate(source) : textOf(proposal ?? bot)
+  let text = source ? duplicate(source) : { ...textOf(proposal ?? bot), avatar: bot?.avatar }
   let modelId = bot?.modelId ?? ""
   function selectRuntime(current, state) {
     chooseRuntime(current, { title, project, state, configure, editing: !!bot, connect: fresh => connect(fresh, bot?.id),
@@ -211,6 +214,9 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
       updateScope()
       save.replaceChildren(icon("check"), device ? bot ? current.workspace ? "保存更改" : "保存新版本" : "创建智能体" : ctx.workspace ? "保存草稿" : "保存项目草稿")
     } })
+    const writing = agentWriting(current, runtime, fields, () => modelId)
+    for (const section of runtime.fields) section.addEventListener("change", () => writing.sync())
+    model.addEventListener("input", () => writing.sync())
     const change = button("更换环境", "device", () => {
       text = fields.read()
       selectRuntime(current, runtime.selection())
@@ -221,10 +227,10 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
       title, eyebrow: project,
       className: "agent-studio agent-editor", expand: bot ? h("span", "hint", "当前版本 v" + bot.revision) : studioSteps(1),
       fields: [
-        h("div", "studio-title", h("h2", "grow", "配置智能体"), fields.templates),
+        h("div", "studio-title", h("h2", "grow", "配置智能体"), writing.ask, fields.templates), writing.panel,
         proposal && hint("来自私人对话，仅提取名称、简介和指令。请核对后再与项目共享。"),
         fields.restore, source && hint("复制了名称、简介和指令，保留同设备可用的本地 Skill。项目 Skill 与 MCP 需要重新选择。"),
-        bot && warning(current.workspace ? "只调整派工或对话开关会保留版本和项目授权。修改配置或调用范围会生成新版本，需要重新授权。"
+        bot && warning(current.workspace ? "只更换头像或调整派工、对话开关会保留版本和项目授权。修改配置或调用范围会生成新版本，需要重新授权。"
           : "本项目会使用新版本。其他项目对旧版的授权将撤销，如需继续使用请重新授权。"),
         bot && (affected.length > 0 || routing) && warning("保存新版本后，请重新确认" +
           [affected.length && affected.length + " 条工作流", routing && "自动分配"].filter(Boolean).join("和") + "的绑定。"),
@@ -251,7 +257,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
       watch: b => [b.bots.find(item => item.id === bot?.id)?.revision,
         b.bots.find(item => item.id === bot?.id)?.sharingRevision, b.members,
         b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp, d.sharedProjects, d.borrowed])],
-      sync: fresh => runtime.sync(fresh.board),
+      sync: fresh => { runtime.sync(fresh.board); writing.sync(fresh.board) },
       onSubmit: data => {
         const policy = borrowed() ? {mode:"private",memberIds:[]} : access.payload()
         if (!policy) return
