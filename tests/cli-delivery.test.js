@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { openJournal } from '../apps/cli/journal.js';
 import { sessionPool } from '../apps/cli/sessions.js';
-import { execute, setup } from '../apps/cli/service.js';
+import { daemon, execute, setup } from '../apps/cli/service.js';
 import { createServer } from '../apps/server/index.js';
 import { connection } from './http.js';
 
@@ -45,6 +45,11 @@ for (const variant of ['legacy', 'live', 'restarted', 'checkpoint']) test(
   const journals = [], pools = [], retained = new Set();
   try {
     const { origin, base } = seed(root);
+    const destination = join(root,'ci.git');
+    if (checkpoint) {
+      git(root,'init','--bare','--initial-branch=main',destination);
+      git(join(root,'write'),'remote','add','checks',destination);
+    }
     expect(server.clientUrl).not.toBe(server.url);
     const tunnel = connection({ url: server.clientUrl });
     await tunnel.request('board', undefined, 404);
@@ -63,6 +68,8 @@ for (const variant of ['legacy', 'live', 'restarted', 'checkpoint']) test(
         args: [join(import.meta.dir, 'client-peer.js'), 'delivery', trace, answer, ...(threaded ? ['resumable'] : [])] };
       const check = mode === 'test' ? { name: 'bun test', command: process.execPath, args: ['test'] } : undefined;
       writeFileSync(config, JSON.stringify({ harness, machine: mode === 'write' ? 'Laptop' : 'Desk', git: {
+        ...(checkpoint && {branch:'main'}),
+        ...(checkpoint && mode==='write' && {publish:{repo:'example/addition',prefix:'ci/',remote:'checks',transport:'local'}}),
         repository: 'addition', remote: 'origin', base, files: ['sum.js'], check,
       } }));
       const journal = openJournal(workspace + '.client');
@@ -111,18 +118,29 @@ for (const variant of ['legacy', 'live', 'restarted', 'checkpoint']) test(
         const prompt = messages.findLast(row => row.method === 'session/prompt').params.prompt[0].text;
         return { id: job.id, prompt, ...receipt.git };
       }
-      return { step, run };
+      return { step, run, journal, profile };
     }
 
     const dev = await register('write', '开发');
     const review = checkpoint ? null : await register('read', 'Review');
     const qa = await register('test', 'QA');
-    const flow = await post('workflows', { operationId: 'plan', name: '研发', maxReworks: 1,
+    let github;
+    if(checkpoint){
+      const resource={name:'加法',branch:'main',base,alias:'addition',deviceIds:[dev.profile.deviceId,qa.profile.deviceId],revision:0}
+      await post('repositories',{...resource,operationId:'resource'})
+      await post('repositories',{...resource,operationId:'stale'},409)
+      github=await post('connections',{operationId:'github',action:'create',kind:'github',name:'加法检查',
+        repo:'example/addition',alias:'addition',prefix:'ci/',workflow:'.github/workflows/ci.yml'})
+    }
+    const flow = await post('workflows', { operationId: 'plan', name: '研发', maxReworks: checkpoint ? 2 : 1,
       steps: checkpoint ? [{ ...dev.step, reviewRequired: true }, qa.step] : [dev.step, review.step, qa.step] });
-    const ticket = await post('tickets', { operationId: 'ticket', title: '实现加法', acceptance: '加法用例通过' });
+    const parent = await post('tickets', { operationId: 'ticket', title: '实现加法', acceptance: '加法用例通过' });
+    const leader = checkpoint ? await delegateGit({root,server,post,flow,parent,journals,pools}) : null;
+    const ticket = checkpoint ? (await board()).tickets.find(t=>t.parentId===parent.id) : parent;
     const path = 'tickets/' + ticket.id + '/';
-    const { workflow } = await post(path + 'dispatch', { operationId: 'dispatch', version: ticket.version,
-      workflowId: flow.id, workflowRevision: flow.revision });
+    const { workflow } = checkpoint ? (await board()).assignments.find(a=>a.id===ticket.assignmentId) :
+      await post(path + 'dispatch', { operationId: 'dispatch', version: ticket.version,
+        workflowId: flow.id, workflowRevision: flow.revision });
 
     const checks = [];
     let input = base, sourceId = null;
@@ -143,7 +161,7 @@ for (const variant of ['legacy', 'live', 'restarted', 'checkpoint']) test(
         const pending = await board();
         expect(pending.assignments.at(-1)).toMatchObject({ id: sourceId, pendingReview: true, git: { head: input } });
         await post(path + 'review', { operationId: 'approve-' + sourceId, assignmentId: sourceId,
-          version: pending.tickets[0].version, decision: 'approve', note: '核对提交 ' + input });
+          stageTarget:{lane:'step:QA',index:1},version: pending.tickets.find(t=>t.id===ticket.id).version, decision: 'approve', note: '核对提交 ' + input });
       }
       // The same positive response must not mask the first non-zero exit.
       const result = await qa.run('核对通过', input, sourceId);
@@ -151,7 +169,8 @@ for (const variant of ['legacy', 'live', 'restarted', 'checkpoint']) test(
       expect(result.check.output).toContain(exitCode ? '1 fail' : '1 pass');
       checks.push({ revision: checks.length + 1, assignmentId: result.id, head: input, exitCode });
       expect(result.prompt).toContain(JSON.stringify(result.check));
-      const { assignments, tickets: [item] } = await board();
+      const { assignments, tickets } = await board();
+      const item=tickets.find(t=>t.id===ticket.id);
       const current = assignments.find(a => a.id === result.id);
       expect(current.git).toMatchObject({ input, head: input, check: result.check });
       if (exitCode) {
@@ -161,12 +180,50 @@ for (const variant of ['legacy', 'live', 'restarted', 'checkpoint']) test(
       } else {
         expect(current).toMatchObject({ status: 'review', outcome: 'pass' });
         expect(item.status).toBe('review');
-        await post(path + 'review', { operationId: 'accept', version: item.version, decision: 'accept', note: '核验通过' });
+        if(checkpoint){
+          const wait = {ticketId:ticket.id,version:item.version,deadline:new Date(Date.now()+3600000).toISOString(),
+            kind:'ci',ciMode:'repair',sha:input,instruction:'修复检查',connectionId:github.id,publishRevision:1}
+          await post('automations',{...wait,publishRevision:2,operationId:'stale-rule'},409)
+          const rule=await post('automations',{...wait,operationId:'rule'})
+          const client=connection(server,dev.profile.token).client
+          const poll=async()=> (await client('poll',{canPublish:true,sessions:true,nativeSessions:true})).publication
+          const offer=await poll()
+          expect(offer).toMatchObject({sha:input,ruleId:rule.id,branch:'ci/'+workflow.runId})
+          expect(await poll()).toEqual(offer)
+          const other=connection({url:server.clientUrl},qa.profile.token).client
+          expect((await other('poll',{canPublish:true})).publication).toBeUndefined()
+          await other('publication',{...offer,status:'published'},409)
+          await client('publication',{...offer,status:'failed'})
+          expect(await poll()).toBeUndefined()
+          const failed=(await board()).automations.find(r=>r.id===rule.id)
+          await post('repositories/retry',{operationId:'retry',revision:failed.revision,ruleId:rule.id})
+          const stop=new AbortController()
+          await daemon(dev.journal,dev.profile,stop.signal,{wait:async()=>stop.abort()})
+          expect(git(destination,'rev-parse',offer.branch)).toBe(input)
+          expect(await poll()).toBeUndefined()
+          expect((await board()).automations.find(r=>r.id===rule.id).publication.status).toBe('published')
+          await post(path+'review',{operationId:'before-green',version:item.version,decision:'accept'},409)
+          await connection(server,github.token).request('links/'+github.id,{eventId:'github:1:1',repo:offer.repo,
+            branch:offer.branch,workflow:'.github/workflows/ci.yml',sha:input,status:'success'})
+        }
+        await post(path + 'review', { operationId: 'accept', assignmentId:result.id, stageTarget:{lane:'accepted'}, version: item.version, decision: 'accept', note: '核验通过' });
       }
     }
 
-    const final = await board();
-    expect(final.tickets[0].status).toBe('accepted');
+    if (leader) {
+      const summary=await leader.run('合并前请确认测试报告。');
+      expect(summary.receipt.sessionId).toBe(leader.initial.receipt.sessionId);
+      expect(summary.job.thread.previousId).toBe(leader.initial.job.id);
+      expect(summary.job.prompt).toContain(input);
+      expect(summary.job.prompt).toContain('bun test');
+      const pending=(await board()).tickets.find(t=>t.id===parent.id);
+      expect(pending.status).toBe('review');
+      await post('tickets/'+parent.id+'/review',{operationId:'parent-accept',version:pending.version,
+        assignmentId:pending.assignmentId,decision:'accept',note:'核验完成'});
+    }
+    const state = await board();
+    const final={...state,assignments:state.assignments.filter(a=>a.ticketId===ticket.id)};
+    expect(final.tickets.every(t=>t.status==='accepted')).toBe(true);
     expect(final.artifacts.filter(file => file.kind === 'check')).toMatchObject(checks);
     if (threaded) {
       const [first, repair] = final.assignments.filter(a => a.git.mode === 'write');
@@ -192,4 +249,40 @@ for (const variant of ['legacy', 'live', 'restarted', 'checkpoint']) test(
     rmSync(root, { recursive: true, force: true });
     expect([...retained].some(cwd => existsSync(cwd))).toBe(false);
   }
-}, 20000);
+}, variant === 'checkpoint' ? 45000 : 20000);
+
+// Exercise one project end to end. The leader has a non-Git Client, with a
+// single, explicitly approved Git flow available in addition to the roster.
+async function delegateGit({root,server,post,flow,parent,journals,pools}){
+  const workspace=join(root,'lead'), config=workspace+'.json', reply=workspace+'.reply';
+  mkdirSync(workspace);
+  writeFileSync(config,JSON.stringify({harness:{name:'Scripted ACP',command:process.execPath,
+    args:[join(import.meta.dir,'client-peer.js'),'delivery',workspace+'.trace',reply,'resumable']}}));
+  const journal=openJournal(workspace+'.client'), sessions=sessionPool();
+  pools.push(sessions);
+  journals.push(journal);
+  await setup(journal,{server:server.clientUrl,name:'队长',code:(await post('pair',{})).code,workspace,config});
+  const profile=journal.profile();
+  const member=async name=>{
+    const bot=await post('bots',{name,deviceId:profile.deviceId,instructions:name});
+    return {botId:bot.id,botRevision:bot.revision};
+  };
+  const squad=await post('collaboration/squads',{operationId:'team',name:'研发小队',leader:await member('队长'),
+    members:[{...await member('撰稿人'),role:'文档'}]});
+  const args={ticketId:parent.id,version:parent.version,squadId:squad.id,squadRevision:1,autonomous:true,confirm:true};
+  const gitWorkflow={workflowId:flow.id,workflowRevision:flow.revision};
+  await post('collaboration/assign',{...args,operationId:'stale-delegation',gitWorkflow:{...gitWorkflow,workflowRevision:99}},409);
+  await post('collaboration/assign',{...args,operationId:'delegate',gitWorkflow});
+  async function run(answer) {
+    const {job}=await connection({url:server.clientUrl},profile.token).client('poll',{sessions:true,nativeSessions:true});
+    expect(job?.thread.ticketId).toBe(parent.id);
+    writeFileSync(reply,answer);
+    await execute(journal,profile,job,undefined,sessions);
+    const {receipt}=journal.status();
+    expect(receipt.status).toBe('completed');
+    return {job,receipt};
+  }
+  const initial=await run(JSON.stringify({tasks:[{workflowId:flow.id,title:'修复加法',acceptance:'通过回归测试'}]}));
+  expect(initial.job.prompt).toContain(flow.id);
+  return {run,initial};
+}

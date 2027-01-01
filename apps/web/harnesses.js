@@ -34,6 +34,8 @@ export function bindings(board, { includeRestricted = false } = {}) {
   for (const bot of board.bots) {
     if (!includeRestricted && bot.canInvoke === false) continue
     const device = devices.get(bot.deviceId)
+    const repo = device?.git && board.repositories?.find(r=>r.id===device.git.repository)
+    if (repo && (repo.base!==device.git.base || !repo.deviceIds.includes(device.id))) continue
     const harness = harnessFor(device, bot.harnessId)
     if (harness?.status === "ready" && (!bot.mcp?.length || harness.supportsMcp))
       result.set(bot.id, { ...bot, device, harness, projectSkills:bot.projectSkills?.map(ref => ({

@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { configureGit, checkoutGit } from '../apps/cli/git.js';
+import { configureGit, checkoutGit, publishDelivery } from '../apps/cli/git.js';
 
 const cleanup = [];
 afterEach(async () => {
@@ -49,6 +49,37 @@ async function fixture(count = 1) {
   }
   return { root, origin, dev, base, runId, config, job, open };
 }
+
+test('automatic publication requires the local receipt, project, branch and unchanged destination', async () => {
+  const { root, dev, config, runId, job, open } = await fixture();
+  const mirror = join(root, 'mirror.git');
+  git(root, 'init', '--bare', mirror);
+  git(dev, 'remote', 'add', 'mirror', mirror);
+  const publish = { remote: 'mirror', repo: 'org/demo', prefix: 'checks/', transport: 'local' };
+  const profile = {
+    git: await configureGit({ ...config, branch: 'main', publish }, dev),
+    workspace: { real: dev }, projectId: crypto.randomUUID(),
+  };
+  const assignment = job('write'), checkout = await open(assignment);
+  writeFileSync(join(checkout.cwd, 'tracked'), 'approved change');
+  const receipt = await checkout.finish();
+  const request = {
+    projectId: profile.projectId, repository: config.repository, repo: publish.repo,
+    runId, assignmentId: assignment.id, ref: receipt.ref, sha: receipt.head, branch: publish.prefix + runId,
+  };
+  for (const override of [{ projectId: crypto.randomUUID() }, { repo: 'other/demo' },
+    { repository: 'other' }, { branch: 'main' }, { ref: 'refs/heads/main' }, { sha: config.base }]) {
+    await assert.rejects(publishDelivery(profile, { ...request, ...override }, receipt));
+  }
+  await assert.rejects(publishDelivery(profile, request, null));
+  git(dev, 'remote', 'set-url', 'mirror', git(dev, 'remote', 'get-url', 'origin'));
+  await assert.rejects(publishDelivery(profile, request, receipt));
+  assert.equal(git(mirror, 'branch', '--list'), '');
+  git(dev, 'remote', 'set-url', 'mirror', mirror);
+  await publishDelivery(profile, request, receipt);
+  await publishDelivery(profile, request, receipt);
+  assert.equal(git(mirror, 'rev-parse', 'refs/heads/' + request.branch), receipt.head);
+});
 
 test('three independent clients hand off exact commits without copying local files or touching user trees', async () => {
   const { origin, dev, base, runId, job, open } = await fixture(3);

@@ -194,6 +194,8 @@ export function metadata(profile) {
     name: profile.name, workspace: basename(profile.workspace.real),
     ...(profile.machine && { machine: profile.machine }),
     ...(profile.git && { git: { repository: profile.git.repository, base: profile.git.base,
+      ...(profile.git.branch && {branch:profile.git.branch}),
+      ...(profile.git.publish && {publish:{repo:profile.git.publish.repo,prefix:profile.git.publish.prefix,transport:profile.git.publish.transport}}),
       ...(profile.git.transport && { transport: profile.git.transport }), check: profile.git.check?.name ?? null } }),
     harness: profile.harness.name, supportsMcp: profile.supportsMcp, ...inventory(profile),
     skills: profile.skills.map(({ id, name, version }) => ({ id, name, version })),

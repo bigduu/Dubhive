@@ -132,6 +132,11 @@ export function openJournal(home, readonly = false) {
         return db.query('SELECT receipt FROM assignments WHERE receipt IS NOT NULL AND acknowledged=0 ORDER BY rowid')
           .all().map(row => JSON.parse(row.receipt));
       },
+      confirmedGit(id) {
+        const row=db.query("SELECT receipt FROM assignments WHERE id=? AND acknowledged=1").get(id);
+        const receipt=row?.receipt && JSON.parse(row.receipt);
+        return receipt?.status==='completed' ? receipt.git : null;
+      },
       acknowledge(id) {
         db.query('UPDATE assignments SET acknowledged=1 WHERE id=?').run(id);
       },

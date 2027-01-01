@@ -5,7 +5,7 @@ import { endpoint, transport } from './endpoint.js';
 import { acpConversation } from '../../packages/acp/index.js';
 import { disposeSession, nativeLauncher, nativeProfile, sessionPool, threadBinding } from './sessions.js';
 import { check, configure, inventory, label, metadata, preflight, scan } from './local.js';
-import { checkoutGit } from './git.js';
+import { checkoutGit, publishDelivery } from './git.js';
 import { runCheck } from './check.js';
 import { sourceFiles } from './files.js';
 import { progressReporter } from './progress.js';
@@ -267,13 +267,23 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
     failures = 0;
   }
   async function poll(stop, executing) {
-    const { job, refreshId } = await post(profile, 'poll', {
+    const { job, refreshId, publication } = await post(profile, 'poll', {
+      ...(profile.git?.publish && {canPublish:true}),
       ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
       ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
     }, stop);
     check(job === null || (job && typeof job === 'object' && !Array.isArray(job)), '轮询回执无效。');
     journal.heartbeat();
-    // The only remote operation is a parameterless discovery on an idle client.
+    if (!executing && !job && profile.git?.publish && publication && !stop.aborted) {
+      const {ruleId, assignmentId, sha} = publication;
+      let status = 'failed';
+      try {
+        await publishDelivery(profile, publication, journal.confirmedGit(assignmentId));
+        status = 'published';
+      } catch { log('交付分支发布未确认，请检查本机交付记录、远端和仓库权限。'); }
+      await post(profile, 'publication', {ruleId, assignmentId, sha, status}, stop);
+    }
+    // Discovery is parameterless and runs only while the client is idle.
     // Verification, paths, executable names and arguments remain local.
     if (!executing && !job && profile.harnesses && !stop.aborted && profile.refreshed !== refreshId &&
         typeof refreshId === 'string' && /^[a-f0-9-]{36}$/.test(refreshId)) {

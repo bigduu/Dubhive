@@ -22,7 +22,8 @@ async function fixture(git = false) {
   const { code } = await post('pair')
   const { deviceId, token } = await connection(server).client('register',{
     code, name:'本机', workspace:'工作区', harness:'ACP',
-    ...(git && { git:{ repository:'source', base:'a'.repeat(40), check:'bun test' } }),
+    ...(git && { git:{ repository:'source', base:'a'.repeat(40), check:'bun test',
+      ...(git==='publish' && {publish:{repo:'demo/repo',prefix:'ci/',transport:'ssh'}}) } }),
   })
   const bot = await post('bots',{ name:'开发', instructions:'按验收标准交付', deviceId })
   const dispatch = { botId:bot.id, botRevision:bot.revision }
@@ -178,7 +179,7 @@ test('CI binds the reviewed head and resumes the original writer after QA, never
 })
 
 async function repairFixture(withReview = false,projectLink = false) {
-  const f = await fixture(true)
+  const f = await fixture(projectLink==='publish'?'publish':true)
   const steps = [{...f.dispatch,mode:'write',name:'开发',reviewRequired:withReview}]
   if (withReview) steps.push({...f.dispatch,mode:'test',name:'QA',onFailure:0})
   const plan = await f.post('workflows',{ name:'修复',steps })
@@ -208,14 +209,18 @@ async function repairFixture(withReview = false,projectLink = false) {
   const [review] = (await f.board()).tickets
   const link=projectLink && await f.post('connections',{action:'create',name:'源仓库',kind:'github',
     repo:'demo/repo',workflow:'.github/workflows/test.yml',alias:'source',prefix:'ci/'})
-  const {id,token} = await f.wait(review,{ kind:'ci',ciMode:'repair',sha,...(link&&{connectionId:link.id}) })
+  const auto=projectLink==='publish'
+  if(auto) await f.post('repositories',{alias:'source',name:'主仓库',branch:'main',base:'a'.repeat(40),
+    deviceIds:[(await f.board()).devices[0].id],revision:0})
+  const {id,token} = await f.wait(review,{ kind:'ci',ciMode:'repair',sha,...(link&&{connectionId:link.id}),...(auto && {publishRevision:1}) })
   if(link) expect(token).toBeUndefined()
   const hook = connection(f.server,link?link.token:token)
   const send = (input,status) => hook.request(link?'links/'+link.id:'hooks/'+id,input,status)
   const failure = {eventId:'github:1:1',sha,status:'failure',runUrl:'https://github.com/demo/repo/actions/runs/1'}
-  async function accept(status) {
+  async function accept(status,stage = false) {
     const [latest] = (await f.board()).tickets
-    return f.post(route(ticket,'review'),{version:latest.version,assignmentId:latest.assignmentId,decision:'accept'},status)
+    return f.post(route(ticket,'review'),{version:latest.version,assignmentId:latest.assignmentId,decision:'accept',
+      ...(stage && {stageTarget:{lane:'accepted'}})},status)
   }
   return Object.assign(f,{first,ticket,deliver,id,send,failure,accept,approve})
 }
@@ -224,6 +229,7 @@ test('CI failure resumes the author once and only a green repaired SHA releases 
   await using f = await repairFixture()
   const {send,failure,id,ticket} = f
   await f.accept(409)
+  await f.accept(409,true)
   await send({...failure,runUrl:'https://example.org'},400)
   await send({...failure,instruction:'覆盖'},400)
   await send(failure)
@@ -338,5 +344,30 @@ test('project GitHub callbacks require the bound branch, workflow and commit, th
   await f.send({...pull,eventId:'pr:13',state:'merged',updated:pull.updated+1})
   expect((await f.board()).pulls[0]).toMatchObject({ticketId:f.ticket.id,state:'merged',sha})
   expect((await f.board()).tickets[0].status).toBe('review')
+  await f.accept()
+})
+
+test('publication is scoped to one pending SHA and only resumes when the repaired delivery passes QA',async()=>{
+  await using f=await repairFixture(true,'publish')
+  const request=async()=> (await f.client('poll',{...f.native,canPublish:true})).publication
+  const first=await request()
+  expect(first.sha).toBe(f.failure.sha)
+  await f.client('publication',{...first,status:'published'})
+  expect(await request()).toBeUndefined()
+  const event={...f.failure,repo:first.repo,branch:first.branch,workflow:'.github/workflows/test.yml'}
+  await f.send(event)
+  const next=await f.poll()
+  const sha='e'.repeat(40)
+  await f.deliver(next,sha)
+  expect(await request()).toBeUndefined()
+  await f.approve(next)
+  await f.deliver(await f.poll(),sha)
+  await f.restart()
+  const repair=await request()
+  expect(repair).toMatchObject({sha,branch:first.branch,assignmentId:next.id})
+  await f.client('publication',{...first,status:'published'},409)
+  await f.client('publication',{...repair,status:'published'})
+  await f.accept(409)
+  await f.send({...event,eventId:'github:4:1',sha,status:'success'})
   await f.accept()
 })

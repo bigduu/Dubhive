@@ -63,6 +63,8 @@ async function scenario(t,named) {
     await page.locator("[name=humanMember]").first().selectOption(id)
     await page.locator("[name=humanTask]").first().fill("请补充发布时间")
   }
+  await page.locator(".wf-impact").getByText("保存影响 · v1 → v2").waitFor()
+  if (named) await page.locator(".wf-impact").getByText("实现 → 发布清单 → QA → 人工验收").waitFor()
   assert.ok(await gates.last().isHidden())
   if (process.env.DUBHIVE_TEST_SHOTS) await page.screenshot({ path:join(process.env.DUBHIVE_TEST_SHOTS,"gate-config.png") })
   await page.locator("#save-workflow").click()
@@ -70,7 +72,8 @@ async function scenario(t,named) {
   assert.equal(await gates.first().inputValue(), named?"human":"manual")
   if (named) assert.equal(await page.locator("[name=humanMember]").first().inputValue(),id)
   await page.keyboard.press("Escape")
-  await command("tickets/" + ticket.id + "/dispatch", { version: 1, workflowId: flow.id, workflowRevision: 2 })
+  if (named) await command("workflows/default",{revision:0,defaultId:flow.id})
+  else await command("tickets/" + ticket.id + "/dispatch", { version: 1, workflowId: flow.id, workflowRevision: 2 })
   const protocol = { sessions: true, nativeSessions: true }
   async function deliver(sessionId, summary, previousId) {
     const { job } = await post("client/poll", protocol, token)
@@ -82,12 +85,39 @@ async function scenario(t,named) {
     return job.id
   }
   const lane = key => page.locator('[data-lane="'+key+'"] [data-ticket="'+ticket.id+'"]')
-  if (named) {
+  async function stageBoard() {
     await page.goto(addr+"&view=board&layout=board")
     await page.locator("#display").click()
     await page.locator("[name=issueGroup]").selectOption("stage")
+    await page.keyboard.press("Escape")
+  }
+  async function drag(from,to) {
+    await lane(from).hover()
+    await page.mouse.down()
+    await page.locator('[data-lane="'+to+'"] .lane-head h3').hover()
+    await page.locator(".ticket-ghost").waitFor()
+    await page.mouse.up()
+  }
+  if (named) {
+    await stageBoard()
+    await drag("column:backlog","step:QA")
+    assert.equal(await page.locator("#modal[open]").count(),0)
+    const confirm = page.getByRole("button",{name:"确认并派工"})
+    await drag("column:backlog","step:实现")
+    await confirm.waitFor()
+    await page.keyboard.press("Escape")
+    assert.equal((await post("client/poll",protocol,token)).job,null)
+    await drag("column:backlog","step:实现")
+    await confirm.click()
     await lane("step:实现").waitFor()
-    assert.equal(await page.locator(".ticket-grip").count(),0)
+    await page.goto(addr+"&view=workflows")
+    await edit.click()
+    await page.locator(".wf-impact").getByText(/1 张进行中的工单保留原版本/).waitFor()
+    await page.locator("[name=boardStage]").last().fill("新版验测")
+    await page.locator("#save-workflow").click()
+    await edit.waitFor()
+    await stageBoard()
+    await lane("step:实现").waitFor()
   }
   const first = await deliver("author", "首稿")
   if (named) {
@@ -112,18 +142,42 @@ async function scenario(t,named) {
     await action("approve").scrollIntoViewIfNeeded()
     await page.screenshot({ path:join(process.env.DUBHIVE_TEST_SHOTS,"gate-pending.png") })
   }
-  await action("return").click()
-  await action("approve").waitFor({state:"hidden"})
+  if (named) {
+    await stageBoard()
+    await drag("human:发布清单","step:实现")
+    assert.equal(await page.locator("#modal [value=approve]").count(),0)
+    await page.locator("#modal [name=note]").fill("补上交付时间")
+    await page.locator("#modal [value=return]").click()
+    await lane("step:实现").waitFor()
+  } else {
+    await action("return").click()
+    await action("approve").waitFor({state:"hidden"})
+  }
   await deliver("author", "明日交付", first)
-  await action("approve").waitFor()
-  await sheet.locator("[name=note]").fill("交期已复核")
-  await action("approve").click()
-  await action("approve").waitFor({state:"hidden"})
-  await deliver("check", "检查通过")
-  await action("accept").waitFor()
-  await action("accept").click()
-  await action("accept").waitFor({state:"hidden"})
-  await page.reload()
+  if (named) {
+    await lane("human:发布清单").waitFor()
+    await drag("human:发布清单","step:QA")
+    await page.locator("#modal [name=note]").fill("交期已复核")
+    assert.equal(await page.locator("#modal [value=return]").count(),0)
+    await page.locator("#modal [value=approve]").click()
+    await lane("step:QA").waitFor()
+    await deliver("check","检查通过")
+    await lane("review").waitFor()
+    await drag("review","accepted")
+    await page.locator("#modal [value=accept]").click()
+    await lane("accepted").waitFor()
+    await page.goto(addr+"&view=ticket&ticket="+ticket.id)
+  } else {
+    await action("approve").waitFor()
+    await sheet.locator("[name=note]").fill("交期已复核")
+    await action("approve").click()
+    await action("approve").waitFor({state:"hidden"})
+    await deliver("check", "检查通过")
+    await action("accept").waitFor()
+    await action("accept").click()
+    await action("accept").waitFor({state:"hidden"})
+    await page.reload()
+  }
   await sheet.locator(".run-stage.done").getByText("已通过", { exact:true }).waitFor()
   const board = await (await page.request.get(url + "/api/board?project=" + project.id)).json()
   assert.equal(board.tickets[0].status, "accepted")

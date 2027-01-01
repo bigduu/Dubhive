@@ -1,4 +1,5 @@
 import { button, empty, field, h, hint, icon, select, stamp, submit, warning } from "./ui.js"
+import { repositoryList } from "./repositories.js"
 import { showHook } from "./ticket-wait.js"
 
 const kinds = { github:"GitHub", read:"管理 CLI / MCP", intake:"外部建单" }
@@ -43,10 +44,6 @@ export function connectionsPage(ctx) {
         h("a",{className:"light",href:"/api/download/manage",download:"dubhive-manage"},"下载管理 CLI · "+ctx.board.cliPlatform),
         hint("在调用端配置连接地址和密钥后，运行 dubhive-manage list 或 dubhive-manage mcp。")),
       kind==="intake" && hint("为每个消息渠道单独建连接。接入服务只接收 /dubhive 命令。"),
-      kind==="github" && items.map(c=>{
-        const devices=ctx.board.devices.filter(d=>!d.revoked && d.git?.repository===c.alias)
-        return hint(c.alias+" · "+(devices.map(d=>d.name+" ("+d.git.base.slice(0,8)+")").join("、")||"未发现已登记设备"))
-      }),
       items.map(c=>h("div","auto-row",icon(kind==="github"?"workflow":"terminal"),
         h("div","grow auto-copy",h("strong","truncate",c.name),
           c.repo && h("code","truncate",c.repo+"  ·  "+c.alias+"  ·  "+c.workflow+"  ·  "+c.prefix),
@@ -56,7 +53,7 @@ export function connectionsPage(ctx) {
   })
   return h("section","project-tools",h("div","row",h("h2","grow","项目连接"),
     button("查看自动化","clock",()=>ctx.navigate("automations"),"quiet")),
-    hint("每个密钥只用于当前项目和选定的操作。请为每个调用方单独创建。"),sections)
+    hint("每个密钥只用于当前项目和选定的操作。请为每个调用方单独创建。"),repositoryList(ctx),sections)
 }
 
 export function usagePage(ctx){

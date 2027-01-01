@@ -48,6 +48,10 @@ export function createAutomations(db, store, access, work, layout, rules) {
   function context(p,r) {
     check(access.allowed(r.actor,p,'dispatch') && (!recurring(r) || access.allowed(r.actor,p,'manage')),
       '规则创建者的项目权限已变化。',403)
+    if (r.publisher) {
+      check(access.allowed(r.actor,p,'manage') && !store.get(p,'device',r.publisher.deviceId).revoked,
+        '自动发布的管理权限或开发机授权已失效。',409)
+    }
     if (r.dispatch) work.previewDispatch(p,r.actor,r.dispatch)
     return { projectId:p,user:{id:r.actor,name:r.actorName},permissions:['dispatch'] }
   }
@@ -109,9 +113,10 @@ export function createAutomations(db, store, access, work, layout, rules) {
     const result = store.once(p,user.id,route,input,()=>{
       if (route === 'automations') {
         const rule = configure(scope,input)
+        check(input.publishRevision===undefined || input.connectionId!==undefined,'请先选择项目仓库。')
         if(input.connectionId !== undefined) {
           check(rule.kind==='ci','只有 CI 等待可绑定仓库。')
-          bind(p,rule,input.connectionId)
+          bind(p,rule,input.connectionId,input.publishRevision)
         }
         rules.save(p,rule)
         if (hookKind(rule) && !rule.connectionId) token = rules.rotate(rule)

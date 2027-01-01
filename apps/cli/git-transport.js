@@ -112,3 +112,19 @@ export async function publish(cwd, origin, ref, head, transport) {
   }
   throw new GitError(unavailable);
 }
+
+// CI delivery branches follow the workflow across repair rounds. An ordinary
+// push allows creation or fast-forward only. A lost acknowledgement is safe.
+export async function advanceBranch(cwd, url, ref, head, transport) {
+  const read=()=>run(cwd,transport,['ls-remote','--refs','--',url,ref]);
+  const expected=head+'\t'+ref;
+  if(await read()===expected) return;
+  try {
+    await run(cwd,transport,['push','--porcelain','--no-follow-tags','--recurse-submodules=no',
+      '--',url,head+':'+ref]);
+  } catch {
+    if(await read()!==expected) throw new GitError('交付分支推送未确认，请检查远端和分支历史。');
+    return;
+  }
+  if(await read()!==expected) throw new GitError('远端交付分支已变化。');
+}

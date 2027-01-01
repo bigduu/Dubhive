@@ -1,4 +1,5 @@
 import { badge, button, executionLocation, field, gitTransportName, h, hint, icon, select, submit, tool } from "./ui.js"
+import { impactPreview } from "./workflow-impact.js"
 import { dismiss } from "./popup.js"
 import { bindings, mayInvoke } from "./harnesses.js"
 
@@ -176,6 +177,45 @@ function editor(ctx, existing, source, shared) {
   save.id = "save-workflow"
   save.disabled = !shared && !bots.size
 
+  function readSteps(validate) {
+    const rows = [...list.children]
+    return rows.map((row, index) => {
+      const name = row.querySelector("input").value.trim()
+      if (validate && !name) throw new Error("请填写每一步的名称。")
+      const instructions = row.querySelector("[name=stepInstructions]").value.trim()
+      const rule = rules.get(row)
+      const mode = git() ? rule.mode.value : "text"
+      const onFailure = rule.target ? rows.indexOf(rule.target) : null
+      if (validate && onFailure != null && (onFailure < 0 || onFailure >= index ||
+        git() && rules.get(rule.target).mode.value !== "write")) throw new Error(rule.notice.textContent)
+      if (validate && git() && !index && mode !== "write") throw new Error("Git 工作流必须以写入步骤开始。")
+      const step = { name, instructions, mode, onFailure }
+      const stage = rule.stage.value.trim()
+      if (stage) step.boardStage = stage
+      if (!rule.review.disabled && rule.review.value !== "auto") {
+        step.reviewRequired = true
+        if (rule.review.value === "human") {
+          const read = key => rule.human.querySelector("[name="+key+"]").value.trim()
+          step.humanStep = { name:read("humanName"), instructions:read("humanTask"),
+            ...(!shared && { memberId:read("humanMember") }) }
+        }
+      }
+      if (shared) return step
+      const bot = bots.get(rule.agent.value)
+      if (!validate && !bot) return step
+      if (!bot) throw new Error("请为每一步选择可用的智能体。")
+      const error = capability(mode, bot, bots.get(rules.get(rows[0]).agent?.value)?.device.git)
+      if (validate && error) throw new Error(error)
+      return { ...step, botId: bot.id, botRevision: bot.revision }
+    })
+  }
+
+  const impact = !shared && existing ? impactPreview(existing,()=>({
+    steps:readSteps(false),name:name.lastChild.value.trim(),maxReworks:Number(limit.lastChild.value),
+  })) : null
+  const updateImpact = () => impact?.refresh(latest)
+  if (impact) for (const el of [name,list,limit]) el.addEventListener("input",updateImpact)
+
   function routes(rows) {
     rows.forEach((row, i) => {
       const { failure, target, notice } = rules.get(row)
@@ -245,6 +285,7 @@ function editor(ctx, existing, source, shared) {
       updateStep(row, i)
     })
     routes(rows)
+    updateImpact()
     focus?.querySelector("input")?.focus()
   }
 
@@ -331,7 +372,7 @@ function editor(ctx, existing, source, shared) {
       shared && hint("模板共享步骤、指引和返工规则。请移除项目专属信息，空间成员都能查看并复制。"),
       !shared && source && hint("已复制「" + source.name + "」，请为每步指定本项目的智能体。"),
       !shared && !bots.size && h("p", "wf-alert", "当前没有可用的智能体。请先在智能体设置中绑定执行设备。"),
-      name, h("div", "wf-options", kind, limit), help,
+      name, h("div", "wf-options", kind, limit), help, impact?.root,
       h("div", "wf-heading row", h("h3", "grow", "执行步骤"), count), list,
       h("div", "row wf-end", add, h("span", "", icon("person"), "人工验收")),
       hint("看板可在「显示设置 → 分组 → 流程阶段」按同名阶段汇总。添加下一步后，可在「成功时」选择人工审查或插入指定成员的人工处理步骤。首行单独返回 DUBHIVE_REWORK 或测试退出码非零时，按失败规则处理。达到自动返工上限后，下一次失败交人工处理。"),
@@ -340,6 +381,7 @@ function editor(ctx, existing, source, shared) {
     actions: [button("返回工作流库", "back", () => workflowLibrary({ ...ctx, board: latest }), "quiet wf-return"), save],
     watch: next => {
       latest = next
+      updateImpact()
       return [shared ? next.user.admin : versions(next), !shared && next.workflowReviewers,
         existing && (shared ? next.workflowTemplates : next.workflows).find(item => item.id === existing.id)?.revision]
     },
@@ -347,35 +389,7 @@ function editor(ctx, existing, source, shared) {
       const title = data.get("name").trim()
       if (!title) throw new Error("请填写名称。")
       if (shared && !approve.checked) throw new Error("请先复核模板内容。")
-      const rows = [...list.children]
-      const steps = rows.map((row, index) => {
-        const name = row.querySelector("input").value.trim()
-        if (!name) throw new Error("请填写每一步的名称。")
-        const instructions = row.querySelector("[name=stepInstructions]").value.trim()
-        const rule = rules.get(row)
-        const mode = git() ? rule.mode.value : "text"
-        const onFailure = rule.target ? rows.indexOf(rule.target) : null
-        if (onFailure != null && (onFailure < 0 || onFailure >= index ||
-          git() && rules.get(rule.target).mode.value !== "write")) throw new Error(rule.notice.textContent)
-        if (git() && !index && mode !== "write") throw new Error("Git 工作流必须以写入步骤开始。")
-        const step = { name, instructions, mode, onFailure }
-        const stage = rule.stage.value.trim()
-        if (stage) step.boardStage = stage
-        if (!rule.review.disabled && rule.review.value !== "auto") {
-          step.reviewRequired = true
-          if (rule.review.value === "human") {
-            const read = key => rule.human.querySelector("[name="+key+"]").value.trim()
-            step.humanStep = { name:read("humanName"), instructions:read("humanTask"),
-              ...(!shared && { memberId:read("humanMember") }) }
-          }
-        }
-        if (shared) return step
-        const bot = bots.get(rule.agent.value)
-        if (!bot) throw new Error("请为每一步选择可用的智能体。")
-        const error = capability(mode, bot, bots.get(rules.get(rows[0]).agent?.value)?.device.git)
-        if (error) throw new Error(error)
-        return { ...step, botId: bot.id, botRevision: bot.revision }
-      })
+      const steps = readSteps(true)
       const ref = existing ? { id: existing.id, revision: existing.revision } : {}
       const maxReworks = Number(limit.lastChild.value)
       // Older servers accept only the original, unconditional handoff format.

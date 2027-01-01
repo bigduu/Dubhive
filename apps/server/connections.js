@@ -2,7 +2,7 @@ import { check, current, field, id, secret, now, digest, requireRole } from './d
 
 // Separate credentials for event ingress, creating unassigned tickets and querying the project.
 // An integration cannot choose a dispatcher, agent, instruction or authorization scope.
-export function createConnections(db, store, access, work, layout, rules, automations) {
+export function createConnections(db, store, access, work, layout, rules, automations, repos) {
   db.exec(`CREATE TABLE IF NOT EXISTS project_connections (
     id TEXT PRIMARY KEY, project TEXT NOT NULL, fingerprint TEXT, body TEXT NOT NULL
   ) STRICT;
@@ -81,12 +81,13 @@ export function createConnections(db, store, access, work, layout, rules, automa
       save.run(c.id,row.project,null,JSON.stringify(c))
     }
   }
-  function bind(p,r,connectionId) {
+  function bind(p,r,connectionId,publishRevision) {
     const c=list(p).find(item=>item.id===connectionId && item.kind==='github' && !item.disabled)
     const a=store.get(p,'assignment',r.assignmentId)
     check(c && a.git?.repository===c.alias && a.git.mode==='write' && a.git.head===r.sha,
       '交付仓库与项目连接不匹配。',409)
     check(access.allowed(c.actor,p,'manage'),'连接创建者已失去管理权限。',409)
+    if(publishRevision!==undefined) repos.enable(p,r,c,a,publishRevision)
     Object.assign(r,{connectionId:c.id, branch:c.prefix+a.git.runId, repository:c.repo})
   }
   function github(p,c,b) {

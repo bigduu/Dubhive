@@ -52,7 +52,7 @@ function displayMenu(ctx,change) {
   menu.append(h("div","view-layouts",modes))
   if (m.tab==="issues") menu.append(line("范围",field("工单范围","base",workScopes,"base")))
   if (v.mode!=="timeline") menu.append(line(groupTitle,groupsControl))
-  if (!p && board && v.boardGroup==="stage") menu.append(h("p","hint","阶段随执行结果更新。切回「状态」分组可手动移动工单。"))
+  if (!p && board && v.boardGroup==="stage") menu.append(h("p","hint",m.local?"拖入默认流程首步派工。人工审查、打回和最终验收都需确认。":"跨项目阶段仅供查看。进入项目后可拖动交接。"))
   menu.append(line("排序",direction,sort))
   if (!m.project) menu.append(line("显示子工单",h("input",{type:"checkbox",checked:v.children,"aria-label":"显示子工单",onchange:e=>{v.children=e.target.checked;change()}})))
   if (v.mode==="gantt") menu.append(line("时间刻度",field("时间刻度","zoom",{day:"日",week:"周",month:"月"},"zoom")))

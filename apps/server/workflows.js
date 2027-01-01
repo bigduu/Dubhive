@@ -1,3 +1,4 @@
+import { assertMapping } from './repositories.js'
 import { compatible } from './git.js'
 import { selectHarness } from './harnesses.js'
 import { check, current, field, id, list, requireRole } from './data.js'
@@ -93,6 +94,7 @@ export function createWorkflows(store, db) {
       check(!device.revoked, '智能体的设备授权已撤销。', 409)
       selectHarness(device, bot)
       repo = compatible(device, step, repo)
+      assertMapping(store,p,device)
     }
     return flow
   }

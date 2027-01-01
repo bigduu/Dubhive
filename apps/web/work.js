@@ -12,20 +12,24 @@ import { bindings } from "./harnesses.js"
 import { sessionLabel, ticketThreads } from "./threads.js"
 import { attributes, code as number, editTicket, humanDelivery, receipt, triageDecision } from "./ticket-edit.js"
 import { runControls, intakeControls, runNotes } from "./control.js"
+import { squadEntry } from "./collaboration.js"
+import { squadProgress, squadState } from "./squad.js"
 import { syncRouting } from "./routing.js"
 
 export const phases = {
-  handed_off: "已交接", returned: "自动打回", continued: "已继续", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
+  waiting: "等待子单验收", handed_off: "已交接", returned: "自动打回", continued: "已继续", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
   review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
   stopped: "已停止", resolved: "已核对",
 }
 const find = (list, id) => list.find(item => item.id === id)
 const label = (b, ticket) => find(b.goals, ticket.goalId)?.title ?? "未归类"
 const latest = (b, ticket) => b.assignments.findLast(a => a.ticketId === ticket.id)
-const status = a => badge(a.pendingReview ? "待人工审查" :
+const status = a => badge(a.autonomy?.phase==="blocked" && a.status==="review" ? "需退回" : a.pendingReview ? "待人工审查" :
   a.decision === "return" ? "人工打回" : phases[a.status], a.status)
 export function ticketState(board, ticket) {
-  const current = ticket.status === "review" && ticket.assignmentId && latest(board,ticket)
+  const current = ticket.assignmentId && ["queued","running","review"].includes(ticket.status) && latest(board,ticket)
+  const squad = squadState(ticket,current)
+  if (squad) return squad
   if (ticket.humanStage || (current?.pendingReview && current.workflow.steps[current.workflow.index].humanStep)) return "待人工处理"
   if (ticket.pendingReview || current?.pendingReview) return "待人工审查"
   if (ticket.status === "review" && board.ciBlocked?.[ticket.id]) return "等待 CI 通过"
@@ -135,9 +139,11 @@ function evidence(item) {
       : h("p", "byline", [source(item), sessionLabel(item)].filter(Boolean).join(" · "), executionLocation(item)),
     resources(item),
     item.instruction && h("div", "decision", h("strong", "", "追加消息"), h("p", "prose", item.instruction)),
-    item.notice && warning(item.notice), gitRecord(item), execution(item),
+    item.notice && item.autonomy?.notice!==item.notice && warning(item.notice), gitRecord(item), execution(item),
     !human && runNotes(item),
-    item.summary && h("div", "delivery prose", delivery(item.summary)),
+    item.summary && (item.autonomy && ["waiting","blocked"].includes(item.autonomy.phase) ?
+      h("details","ids",h("summary","","查看队长原始回复"),h("div","delivery prose",delivery(item.summary))) :
+      h("div", "delivery prose", delivery(item.summary))),
     human && item.source && h("div", "decision", h("strong", "", "交付依据"), h("p", "prose", item.source)),
     item.decision && h("div", "decision",
       h("strong", "", decisionLabel(item.decision)),
@@ -228,7 +234,7 @@ function prepare(ctx, previous, ticket, move) {
   scheduled.onchange = target.onchange = picker.selector.onchange = update
   update()
   return {
-    fields: [h("div", "row", h("h3", "grow", "派工设置"), picker.manage, makeAgent),
+    fields: [h("div", "row", h("h3", "grow", "派工设置"), !move && squadEntry(ctx,ticket), picker.manage, makeAgent),
       h("div","dispatch-target",picker.field,target), info, extras],
     actions: [send],
     payload: values => {
@@ -302,8 +308,11 @@ export function ticketActions(ctx, id, move) {
   if (waiting) fields.push(hint((last.runAt ? "预约 " + stamp(last.runAt) : "等待设备接单") +
     (device?.online ? "" : " · 设备离线") + (last.expiresAt ? " · 最晚开始 " + stamp(last.expiresAt) : "")))
   if (current === "unknown") fields.push(warning("请在原执行端核对任务状态。确认前不会重复派工。"))
+  const squad = last?.id===ticket.assignmentId && last?.autonomy
+  if (squad) fields.push(squadProgress(ctx,ticket,last,ticketState))
   if (last?.workflow) fields.push(runTimeline(last, older.filter(sameRun), evidence, phases, ciBlocked))
   if (last) fields.push(evidence(last))
+  if (move?.stageTarget) fields.push(hint(move.prompt+" · 目标阶段「"+move.label+"」"))
   if (move?.columnId) fields.push(hint("确认后移至「" + move.label + "」。"))
   if (move?.action === "dispatch" && ready) fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
   const actions = []
@@ -341,25 +350,26 @@ export function ticketActions(ctx, id, move) {
     fields.push(h("section", "requirements", h("h3", "", human ? human.name + " · " + human.memberName : "人工审查 · " + steps[index].name),
       human && h("p", "prose", human.instructions),
       hint(end ? "退回待办会中止工作流。重新派工时须再次确认执行计划。" :
+        move?.action==="return" ? "将意见发给「"+steps[last.returnIndex].name+"」的 "+steps[last.returnIndex].botName+"，续接原会话修复并重新检查。" :
         "通过后将" + commit + "交给「" + next.name + "」的 " + next.botName + "。完成后仍需最终验收。")))
     if (can("review") && (assigned || can("manage"))) {
       fields.push(field(!assigned ? "中止原因" : human ? "人工处理结果" : "审查意见（退回时必填）", "note",
-        { rows: 3, required: !!end || !!human, maxLength: 2000,
+        { rows: 3, required: !!end || !!human || move?.action === "return", maxLength: 2000,
         placeholder: "说明审查结论或要修复的问题" }))
-      actions.push(submit(end ? "中止并退回待办" : "退回待办", null, "rework", "quiet"))
+      if (!move || end) actions.push(submit(end ? "中止并退回待办" : "退回待办", null, "rework", "quiet"))
       if (!assigned) fields.push(hint("等待「"+human.memberName+"」提交结果。管理员可中止流程并退回待办。"))
       if (!end && assigned) {
-        actions.push(submit("打回原会话修复", "back", "return", "light"),
-          submit((human ? "提交结果并交给 " : "通过并交给 ") + next.name, "check", "approve"))
+        if (!move || move.action==="return") actions.push(submit("打回原会话修复", "back", "return", move?"primary":"light"))
+        if (!move || move.action==="approve") actions.push(submit((human ? "提交结果并交给 " : "通过并交给 ") + next.name, "check", "approve"))
         fields.push(hint("打回修复会续接原会话并重新审查。无法续接时，可退回待办结束本轮。"))
       }
     } else fields.push(hint(human ? "等待「"+human.memberName+"」提交结果。" : "等待具备项目验收权限的成员审查。"))
   } else if (current === "review" && can("review")) {
-    const blocked = requiresRework(last)
-    if (blocked) fields.push(warning((last.git ? "Git " : "") + "工作流尚未通过。请核对记录，填写意见并退回返工。"))
+    const blocked = requiresRework(last) || (squad && squad.phase!=="review")
+    if (blocked && !squad) fields.push(warning((last.git ? "Git " : "") + "工作流尚未通过。请核对记录，填写意见并退回返工。"))
     else if (ciBlocked) fields.push(hint("CI 通过后才能验收。若需人工接管，请在工单详情中取消 CI 等待。"))
-    else if (last.handoffStopped) fields.push(warning("流程提前停止。若要人工验收通过，请在意见中说明原因。"))
-    fields.push(field(move?.action === "rework" ? "返工意见" : move ? "验收意见" : last.handoffStopped ? "处理意见（必填）" : "验收意见（退回时必填）",
+    else if (last.handoffStopped && !squad) fields.push(warning("流程提前停止。若要人工验收通过，请在意见中说明原因。"))
+    fields.push(field(squad?.phase==="blocked" ? "返工意见（必填）" : move?.action === "rework" ? "返工意见" : move ? "验收意见" : last.handoffStopped ? "处理意见（必填）" : "验收意见（退回时必填）",
       "note", { rows: 3, required: move?.action === "rework" || !!last.handoffStopped, maxLength: 2000, placeholder: "说明仍需改进的内容或验收结论" }))
     if (move?.action !== "accept") actions.push(submit(move ? "确认退回返工" : "退回返工", "back", "rework", move ? "primary" : "light"))
     if (!blocked && !ciBlocked && move?.action !== "rework") actions.push(submit(move ? "确认验收通过" : "验收通过", "check", "accept"))
@@ -375,6 +385,10 @@ export function ticketActions(ctx, id, move) {
     threads: agentHistory.length ? (form, previous) => ticketThreads(ctx, ticket, form, previous, agentHistory.toReversed(), phases, delivery) : null,
     // A read receipt or a follow toggle must not invalidate an in-progress review.
     watch: next => [{ ...find(next.tickets, id), unread: undefined, subscribed: undefined }, latest(next, ticket),
+      squad && squad.childIds.map(key=>{
+        const child=find(next.tickets,key)
+        return [child?.version, child?.status, next.ciBlocked?.[key]]
+      }),
       next.ciBlocked?.[id], preconditions.map(row => find(next.tickets, row.id)?.version),
       next.assignments.find(a => a.ticketId === id && a.canContinue)?.id,
       prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
@@ -385,6 +399,7 @@ export function ticketActions(ctx, id, move) {
     onSubmit: (data, action) => {
       if (!action || (move && action !== move.action)) return
       const values = { version: ticket.version }
+      if (move?.stageTarget) Object.assign(values,{stageTarget:move.stageTarget,assignmentId:last.id})
       if (move?.columnId && (action === "cancel" || action === "rework")) values.columnId = move.columnId
       if (action === "dispatch") {
         if (!config.payload) return
@@ -398,7 +413,7 @@ export function ticketActions(ctx, id, move) {
         action = "review"
       }
       return { ...command("tickets/" + encodeURIComponent(id) + "/" + action, values),
-        reopen: next => detail(next, id) }
+        reopen: move?.stageTarget ? undefined : next => detail(next, id) }
     },
   }
 }
@@ -463,8 +478,9 @@ function ticketBoard(ctx,items) {
   const { model:m,value:v,collapsed }=ctx.view
   const swim=v.mode==="swimlane"
   const status=swim || v.boardGroup==="status"
-  const controlled=m.local && status
-  const columns=status?statusColumns(ctx,items):sections(m,items,v.boardGroup,v.boardGroup==="stage" && v.empty).map(s=>({id:s.id,name:s.label,cards:s.items,stage:"group"}))
+  const staged=m.local && !swim && v.boardGroup==="stage"
+  const controlled=m.local && (status || staged)
+  const columns=status?statusColumns(ctx,items):sections(m,items,v.boardGroup,v.boardGroup==="stage" && v.empty).map(s=>({id:s.id,name:s.label,cards:s.items,stage:staged?"workflow":"group"}))
   if (!columns.length || (items.length && !columns.some(c=>c.cards.length))) {
     return empty("board","对应的看板列已隐藏",null,button("切换到列表","list",()=>ctx.view.layout("list")))
   }
@@ -503,7 +519,7 @@ function ticketBoard(ctx,items) {
   const grid=h("div",columns.length===1?"lanes single":"lanes",columns.map(c=>
     h("section",{className:"lane "+c.stage,"data-lane":c.id},heading(c),
       c.cards.length?cards(columns,c):h("p","lane-empty","暂无工单"))))
-  if (controlled) laneControls(ctx,grid)
+  if (controlled && !staged) laneControls(ctx,grid)
   return grid
 }
 

@@ -20,12 +20,13 @@ import { createNotifications } from './notifications.js'
 import { executionPolicy } from './capacity.js'
 import { createChats } from './chats.js'
 import { automationStore } from './automation-store.js'
+import { repositories } from './repositories.js'
 import { createConnections } from './connections.js'
 import { createAutomations } from './automations.js'
 
 const root = resolve(import.meta.dir, '../..')
 const maxJson = 2 * 1024 * 1024
-const clientPath = /^\/api\/client\/(register|poll|start|progress|report|identity)$/
+const clientPath = /^\/api\/client\/(register|poll|start|progress|report|identity|publication)$/
 
 function protectedResponse(response) {
   const h = response.headers
@@ -85,7 +86,8 @@ export function createServer({
   const events = projectEvents(access, work)
   const automations = createAutomations(db, store, access, work, layout, rules)
 
-  const links = createConnections(db, store, access, work, layout, rules, automations)
+  const repos = repositories(store,access,rules)
+  const links = createConnections(db, store, access, work, layout, rules, automations, repos)
   const board = db.transaction((req, selected) => {
     const state = access.snapshot(req, selected)
     if (!state.user) return state
@@ -97,6 +99,7 @@ export function createServer({
     return notifications.project({ ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage'), state.user.id),
       ...chats.snapshot(state),
       ...automations.snapshot(state), ...links.snapshot(state),
+      repositories: state.projectId ? store.all(state.projectId,'repository') : [],
       ticketFields: state.projectId ? store.all(state.projectId, 'ticketField') : [],
       ...(state.permissions.includes('manage') && {capacity:policy.capacity(state.projectId)}),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
@@ -115,7 +118,12 @@ export function createServer({
         Object.assign(event, { project: auth.project, action: client[1] })
       }
       if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
+      if (client[1] === 'publication') return repos.acknowledge(auth,b)
       const result = policy.client(chats.client, client[1], auth, b, event)
+      if (client[1] === 'poll' && b.canPublish === true && !b.executing && !result.job) {
+        const publication = repos.offer(auth)
+        if(publication) return {...result,publication}
+      }
       if (client[1] === 'poll' && b.supportsRefresh === true && !b.executing && !result.job && auth.device.refreshId) {
         return { ...result, refreshId: auth.device.refreshId }
       }
@@ -144,6 +152,8 @@ export function createServer({
       return chats.command(scope, route, b)
     }
     Object.assign(event, { project: p, action: route })
+    if (route === 'repositories') return repos.save(scope,b)
+    if (route === 'repositories/retry') return repos.retry(scope,b)
     if (route === 'connections') return links.command(scope,b)
     if (route === 'automations' || route.startsWith('automations/')) return automations.command(scope, route, b, links.bind)
     if (route === 'capacity') return policy.configure(scope,b)

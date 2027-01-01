@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { privateDirectory } from '../../packages/acp/session-home.js';
-import { GitError, git, probe, publish, transfer, validSshAddress } from './git-transport.js';
+import { GitError, git, probe, publish, transfer, validSshAddress, advanceBranch } from './git-transport.js';
 
 const alias = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
 const sha = /^[0-9a-f]{40}$/;
@@ -102,10 +102,19 @@ async function temporary({ root, origin }, stable) {
 
 export async function configureGit(config, workspace) {
   return safe(async () => {
-    check(only(config, ['repository', 'remote', 'base', 'transport']));
-    const { repository, remote, base, transport = 'local' } = config;
-    check(matches(alias, repository) && matches(sha, base) && base !== zero);
+    check(only(config, ['repository', 'remote', 'base', 'transport', 'branch', 'publish']));
+    const { repository, remote, branch, transport = 'local' } = config;
+    check(matches(alias, repository));
     const local = await binding(workspace, remote, transport);
+    let base = config.base;
+    if (branch !== undefined) {
+      check(typeof branch === 'string' && branch.length <= 120 &&
+        branch.split('/').every(s => /^[a-zA-Z0-9_][\w.-]*$/.test(s) && !s.includes('..') && !s.endsWith('.') && !s.endsWith('.lock')));
+      const head = await git(local.root, 'rev-parse', '--verify', 'refs/heads/' + branch + '^{commit}');
+      check(base === undefined || base === head, '基准分支和本机配置的提交不一致。');
+      base = head;
+    }
+    check(matches(sha, base) && base !== zero);
     check(await git(local.root, 'cat-file', '-t', base) === 'commit');
     if (transport === 'ssh') {
       // Never run a network command in a user's configured repository.
@@ -113,7 +122,18 @@ export async function configureGit(config, workspace) {
       try { await probe(cwd, local.url); }
       finally { await close(); }
     }
-    return { repository, remote, base, transport, ...local };
+    const result = { repository, remote, base, transport, ...local, ...(branch && {branch}) };
+    if (config.publish !== undefined) {
+      check(only(config.publish,['repo','prefix','remote','transport']));
+      const {repo,prefix,remote: name,transport: target = 'ssh'} = config.publish;
+      check(matches(/^[\w-]+\/[\w.-]+$/,repo) && repo.length<=160 && !['.','..'].includes(repo.split('/')[1]) &&
+        matches(/^(?:[\w-]+\/)+$/,prefix) && prefix.length<=80 && !prefix.startsWith('dubhive/'));
+      const destination = await binding(workspace,name,target);
+      if (target === 'ssh') check(['git@github.com:'+repo+'.git','ssh://git@github.com/'+repo+'.git'].includes(destination.url),
+        '自动发布仅支持本机授权的 GitHub SSH 仓库。');
+      result.publish = {repo,prefix,remote:name,transport:target,...destination};
+    }
+    return result;
   });
 }
 
@@ -225,5 +245,33 @@ export async function checkoutGit(profile, workspace, job, home, retained, stabl
       if (!retained) await close();
       throw error;
     }
+  });
+}
+
+// Rehydrate a single, acknowledged writer delivery in a new checkout. Do not
+// push from the user's working tree, from an ACP session, or from a URL in a job.
+export async function publishDelivery(profile, request, receipt) {
+  return safe(async()=>{
+    const source=profile.git, target=source?.publish;
+    const {runId,assignmentId,ref,sha:head,branch,repository,projectId,repo}=request;
+    check(target && projectId===profile.projectId && source.repository===repository && target.repo===repo &&
+      matches(uuid,runId) && matches(uuid,assignmentId) && matches(sha,head) &&
+      branch===target.prefix+runId && ref==='refs/heads/dubhive/'+runId+'/'+assignmentId &&
+      receipt?.head===head && receipt.ref===ref);
+    async function validate() {
+      for(const record of [source,target]) {
+        const live=await binding(profile.workspace.real,record.remote,record.transport);
+        check(Object.keys(live).every(k=>live[k]===record[k]),changed);
+      }
+    }
+    await validate();
+    const {cwd,close}=await temporary(source);
+    try {
+      await transfer(cwd,source.origin,ref+':refs/dubhive/delivery',source.transport);
+      check(await git(cwd,'rev-parse','refs/dubhive/delivery')===head);
+      await git(cwd,'merge-base','--is-ancestor',source.base,head);
+      await validate();
+      await advanceBranch(cwd,target.origin,'refs/heads/'+branch,head,target.transport);
+    } finally { await close(); }
   });
 }

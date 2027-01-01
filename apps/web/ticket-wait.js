@@ -1,4 +1,4 @@
-import { button, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
+import { button, choice, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
 import { bindings, mayInvoke } from "./harnesses.js"
 import { dispatchable, agentPreview, planPreview } from "./runs.js"
 import { code, receipt } from "./ticket-edit.js"
@@ -163,6 +163,20 @@ export function createWait(ctx, ticket) {
   const condition = h("div", "wait-options")
   const connection = (b.connections || []).find(c => c.kind === "github" && c.alias === resume?.git?.repository)
   const source = connection && select("CI 来源","source",[[connection.id,connection.repo],["hook","单独回调"]],connection.id)
+  const repo=connection && b.repositories?.find(r=>r.id===connection.alias)
+  const writer=connection && b.devices.find(d=>d.id===resume.deviceId && !d.revoked)
+  const dest=writer?.git?.publish
+  const canPublish=connection && ctx.can("manage") && repo?.deviceIds.includes(writer?.id) &&
+    dest?.repo===connection.repo && dest.prefix===connection.prefix
+  const publication=connection && (canPublish ?
+    choice("autoPublish","yes",false,"由 "+writer.name+" 自动发布交付分支",
+      (dest.transport==="ssh"?"推送至 GitHub · "+dest.repo:"仅推送至本机镜像")+"。修复并完成所有步骤后，继续发布新提交。") :
+    hint("当前需手动发布。自动发布需要管理员、项目仓库映射和开发机的发布授权。"))
+  if(source) source.lastChild.onchange=()=>{
+    const manual=source.lastChild.value==="hook"
+    publication.hidden=manual
+    if(canPublish) publication.firstChild.checked=false
+  }
   const mode = select("收到 CI 结果后", "ciMode", [
     ["continue", "通过后续接，失败时人工处理"],
     ["repair", "失败时自动打回，通过后人工验收"],
@@ -193,7 +207,7 @@ export function createWait(ctx, ticket) {
     refreshPolicy()
     condition.replaceChildren(...(kind === "reply" ? [person, reply,
       hint("仅统计创建等待之后的评论。指定一条评论后，只认直接回复。")] :
-      kind === "ci" ? [mode, source || "", h("code", "wait-sha", sha), hint(connection ? "项目回调分支为 "+connection.prefix+flow.runId+"，选择单独回调可另建密钥。" : repairable ? "保存后显示 CI 回调地址与密钥。" :
+      kind === "ci" ? [mode, source || "", publication || "", h("code", "wait-sha", sha), hint(connection ? "项目回调分支为 "+connection.prefix+flow.runId+"，选择单独回调可另建密钥。" : repairable ? "保存后显示 CI 回调地址与密钥。" :
         budget <= 0 ? "已达工作流返工上限，无法自动打回。" : "自动打回需要完成 Git 工作流，并能续接当前提交的开发会话。")] :
       [hint("当前 " + children.filter(t => t.status === "accepted").length + " / " + children.length +
         " 张已验收。包含后续新增的直属子工单。移出子工单后需人工核对。")]))
@@ -209,7 +223,7 @@ export function createWait(ctx, ticket) {
         [target.field, target.preview]],
     actions: [confirm],
     watch: next => [next.tickets.find(t => t.id === ticket.id)?.version, rules(next, ticket).filter(active),
-      next.waitMembers, next.bots.map(bot => [bot.id, bot.revision, bot.canInvoke]),
+      next.connections, next.repositories, next.waitMembers, next.bots.map(bot => [bot.id, bot.revision, bot.canInvoke]),
       next.workflows.map(w => [w.id, w.revision, w.disabled]),
       next.tickets.filter(t => t.parentId === ticket.id).map(t => [t.id,t.status])],
     onSubmit(values) {
@@ -225,6 +239,7 @@ export function createWait(ctx, ticket) {
       if (kind === "ci") {
         data.sha = sha
         if (connection && values.get("source") === connection.id) data.connectionId = connection.id
+        if(data.connectionId && canPublish && values.get("autoPublish")==="yes") data.publishRevision=repo.revision
         if (values.get("ciMode") === "repair") data.ciMode = "repair"
       }
       return { ...command("automations", data), success: "已设置等待条件",
@@ -265,6 +280,14 @@ export function ticketWait(ctx, ticket) {
     else host.hidden = !host.childNodes.length
     return host
   }
+  const published = last.publication?.sha===last.sha && last.publication
+  const publisher = last.publisher
+  const retryPublish = () => {
+    const op=receipt()
+    ctx.dialog({title:"重试发布",fields:[hint("将从 "+publisher.deviceName+" 重新发布 "+last.sha.slice(0,8)+" 到 "+last.branch+"。")],
+      actions:[submit("确认重试","refresh")],
+      onSubmit:()=>op("repositories/retry",{ruleId:last.id,revision:last.revision})})
+  }
   const state = { waiting:"等待中", paused:"已暂停", attention:"待人工核对", fired:"已触发" }[last.status]
   const repair = last.ciMode === "repair"
   const historical = repair && last.status === "fired" && last.latestId !== ticket.assignmentId
@@ -279,6 +302,10 @@ export function ticketWait(ctx, ticket) {
       hint([last.targetName, live && "截止 " + stamp(last.deadline),
         repair && last.status === "fired" ? stamp(last.lastRunAt) : last.reason].filter(Boolean).join(" · ")),
       last.branch && hint("交付分支 "+last.branch),
+      publisher && live && last.phase!=="repairing" && h("div","row",
+        hint(publisher.deviceName+" · "+(publisher.transport==="ssh"?"GitHub":"本机镜像")+" · "+
+          (published ? published.status==="published"?"发布已确认":"发布未确认，请核对远端和 Client 授权":"等待开发机空闲后发布")),
+        published?.status==="failed" && ctx.can("manage") && button("重试发布","refresh",retryPublish,"quiet")),
       links.length > 0 && h("div", "ci-links", links)),
     setup, manage && live && !last.connectionId && last.kind === "ci" && tool("重新生成 CI 密钥", "refresh", () => changeRule(ctx, last, true)),
     manage && button("取消等待", null, () => changeRule(ctx, last, false), "quiet", "wait-cancel")))

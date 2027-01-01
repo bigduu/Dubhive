@@ -168,3 +168,175 @@ test('project concurrency rechecks competing Client claims, model pins apply to 
   await f.post('capacity',{revision:1,max:null})
   expect((await f.poll()).started).toBe(false)
 })
+
+async function autonomous(f,count=1) {
+  const members=[]
+  for (let i=0;i<count;i++) {
+    const bot=await f.post('bots',{name:'编辑'+i,instructions:'核对',deviceId:f.deviceId})
+    members.push({botId:bot.id,botRevision:bot.revision,role:'校对'+i})
+  }
+  const squad=await f.post('collaboration/squads',{name:'编审小队',leader:f.ref,members})
+  const parent=await f.post('tickets',{title:'发布前准备',description:'检查材料',acceptance:'提供报告'})
+  const assign={ticketId:parent.id,version:parent.version,squadId:squad.id,squadRevision:squad.revision,
+    confirm:true,autonomous:true,operationId:'authorize-squad'}
+  const leader=await f.send('collaboration/assign',assign)
+  expect(await f.send('collaboration/assign',assign)).toEqual(leader)
+  expect((await f.client('poll',{})).job).toBeNull()
+  const first=await f.poll()
+  expect(first.prompt).toContain(members[0].botId)
+  const turn=await f.start(first,'leader-session')
+  const tasks=members.map(({botId},i)=>({botId,title:'核对'+i,description:'检查',acceptance:'给出结论'}))
+  const plan=JSON.stringify({tasks})
+  const ticket=async (id=parent.id)=>(await f.board()).tickets.find(t=>t.id===id)
+  const current=async (id=parent.id)=>{
+    const b=await f.board()
+    return b.assignments.find(a=>a.id===b.tickets.find(t=>t.id===id).assignmentId)
+  }
+  const review=async (t,decision='accept',status)=>f.post('tickets/'+t.id+'/review',{
+    assignmentId:t.assignmentId,version:t.version,decision,note:'已核实',operationId:'review-'+t.assignmentId+'-'+decision},status)
+  return {squad,parent,leader,members,turn,tasks,plan,ticket,current,review}
+}
+
+test('autonomous squad dispatches once, waits across restarts and resumes the original leader for a human verdict',async()=>{
+  await using f=await setup()
+  const s=await autonomous(f,2)
+  await s.turn.complete(s.plan)
+  await s.turn.complete(s.plan)
+  const a=await s.current()
+  expect(a).toMatchObject({status:'waiting',autonomy:{phase:'waiting'}})
+  expect(a.canContinue).toBeUndefined()
+  const [left,right]=a.autonomy.childIds
+  expect((await f.board()).tickets).toHaveLength(3)
+  expect((await s.ticket(left)).parentId).toBe(s.parent.id)
+  expect((await s.current(right)).botId).toBe(s.members[1].botId)
+  await s.review(await s.ticket(),'accept',409)
+  await f.send('tickets/'+s.parent.id+'/continue',{assignmentId:s.leader.id,version:(await s.ticket()).version,instruction:'跳过'},409)
+  await f.restart()
+  for (const [i,id] of [left,right].entries()) {
+    const job=await f.poll()
+    expect(job.thread.ticketId).toBe(id)
+    expect(job.thread.previousId).toBeNull()
+    await (await f.start(job)).complete('交付证据'+i)
+  }
+  await s.review(await s.ticket(right))
+  expect(await f.poll()).toBeNull()
+  await f.restart()
+  const final=await s.ticket(left)
+  await s.review(final)
+  await s.review(final)
+  await s.turn.complete(s.plan)
+  await f.restart()
+  const resume=await f.poll()
+  expect(resume.thread.previousId).toBe(s.leader.id)
+  expect(resume.prompt).toContain('交付证据0')
+  expect(resume.prompt).toContain('交付证据1')
+  expect(resume.prompt).not.toContain('检查材料')
+  expect((await s.current()).autonomy.phase).toBe('summarizing')
+  const end=await f.start(resume,'leader-session')
+  await end.complete('最终报告')
+  await end.complete('最终报告')
+  expect((await s.current()).autonomy.phase).toBe('review')
+  expect((await s.ticket()).status).toBe('review')
+  expect((await f.board()).assignments).toHaveLength(4)
+  await s.review(await s.ticket())
+  expect((await s.ticket()).status).toBe('accepted')
+  expect(await f.poll()).toBeNull()
+})
+
+test('a bad plan never spawns a partial batch, cannot be accepted or continued, and can be sent back',async()=>{
+  await using f=await setup()
+  const s=await autonomous(f)
+  const text=JSON.stringify({tasks:[s.tasks[0],{...s.tasks[0],botId:s.squad.leader.botId}]})
+  await s.turn.complete(text)
+  await s.turn.complete(text)
+  const parent=await s.ticket()
+  expect((await s.current()).autonomy.phase).toBe('blocked')
+  expect((await f.board()).tickets).toHaveLength(1)
+  expect(await f.poll()).toBeNull()
+  await s.review(parent,'accept',409)
+  await s.review(parent,'rework')
+  expect((await s.ticket()).status).toBe('backlog')
+  expect((await s.current()).canContinue).toBeUndefined()
+})
+
+test('brief grant withdrawal prevents an old plan from resuming through an owner review',async()=>{
+  await using f=await setup()
+  const s=await autonomous(f)
+  await s.turn.complete(s.plan)
+  const job=await f.poll()
+  await (await f.start(job)).complete('子单交付')
+  await f.grant('viewer')
+  await f.grant('dispatcher')
+  await f.restart()
+  await s.review(await s.ticket(job.thread.ticketId))
+  expect((await s.current()).autonomy.phase).toBe('blocked')
+  expect(await f.poll()).toBeNull()
+})
+
+test('manual stop during the barrier prevents queued members from running',async()=>{
+  await using f=await setup()
+  const s=await autonomous(f)
+  await s.turn.complete(s.plan)
+  const t=await s.ticket()
+  const job=await f.poll()
+  await f.send('tickets/'+t.id+'/stop',{version:t.version,assignmentId:t.assignmentId})
+  expect(await f.poll()).toBeNull()
+  expect((await s.ticket(job.thread.ticketId)).status).toBe('backlog')
+  expect((await s.current()).autonomy.phase).toBe('blocked')
+})
+
+test('editing a squad during the first native turn invalidates its pending delegation',async()=>{
+  await using f=await setup()
+  const s=await autonomous(f)
+  await f.post('collaboration/squads',{id:s.squad.id,revision:1,archived:true})
+  await s.turn.complete(s.plan)
+  expect((await s.current()).autonomy.phase).toBe('blocked')
+  expect(await f.poll()).toBeNull()
+  expect((await f.board()).tickets).toHaveLength(1)
+})
+
+test('a dispatcher cannot turn the leader into a proxy for a private squad member',async()=>{
+  await using f=await setup()
+  const member=await f.post('bots',{name:'受限',instructions:'核对',deviceId:f.deviceId,access:{mode:'private'}})
+  const squad=await f.post('collaboration/squads',{name:'编辑组',leader:f.ref,
+    members:[{botId:member.id,botRevision:member.revision,role:'核对'}]})
+  const t=await f.post('tickets',{title:'总稿',acceptance:'完整'})
+  const input={ticketId:t.id,version:t.version,squadId:squad.id,squadRevision:squad.revision,confirm:true}
+  await f.send('collaboration/assign',{...input,autonomous:true},403)
+  expect(await f.poll()).toBeNull()
+  await f.send('collaboration/assign',input)
+  expect((await f.poll()).prompt).toContain('不会自动调用成员')
+})
+
+test('removing a returned child from its parent stops an otherwise unreachable barrier',async()=>{
+  await using f=await setup()
+  const s=await autonomous(f)
+  await s.turn.complete(s.plan)
+  const job=await f.poll()
+  await (await f.start(job)).complete('待修')
+  const child=await s.review(await s.ticket(job.thread.ticketId),'rework')
+  await f.post('tickets/'+child.id+'/edit',{version:child.version,parentId:null})
+  expect((await s.current()).autonomy.phase).toBe('blocked')
+  expect(await f.poll()).toBeNull()
+})
+
+test('oversize handoff cannot roll back the last child acceptance or silently truncate evidence',async()=>{
+  await using f=await setup()
+  const s=await autonomous(f)
+  await s.turn.complete(s.plan)
+  const job=await f.poll()
+  await (await f.start(job)).complete('证据'.repeat(24000))
+  const child=await s.review(await s.ticket(job.thread.ticketId))
+  expect(child.status).toBe('accepted')
+  expect((await s.current()).autonomy.notice).toContain('128 KB')
+  expect(await f.poll()).toBeNull()
+})
+
+test('a leader cannot add a workflow to a roster-only authorization',async()=>{
+  await using f=await setup()
+  const s=await autonomous(f)
+  await s.turn.complete(JSON.stringify({tasks:[s.tasks[0],{workflowId:crypto.randomUUID(),title:'代码',acceptance:'测试'}]}))
+  expect((await s.current()).autonomy.phase).toBe('blocked')
+  expect((await f.board()).tickets).toHaveLength(1)
+  expect(await f.poll()).toBeNull()
+})

@@ -1,10 +1,12 @@
+import { squadAutonomy } from './squad-autonomy.js'
 import { createTickets, needsTriage } from './tickets.js'
 import { createSubscriptions, personalFlags } from './subscriptions.js'
 import { evidence } from './git.js'
 import { harnessChanged } from './harnesses.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 import { createDispatch } from './dispatch.js'
-import { bindSession, retainSession, threadFor } from './threads.js'
+import { verifyStageMove } from './stage-move.js'
+import { bindSession, retainSession, returnStep, threadFor } from './threads.js'
 import { createColumns, manualColumn } from './columns.js'
 import { laneOf } from './order.js'
 import { progressSnapshot } from './progress.js'
@@ -18,7 +20,8 @@ const active = ['running', 'unknown']
 const requiresNative = a => a.nativeSessions || a.thread?.previousId
 const hasRoute = flow => flow.index + 1 < flow.steps.length || flow.steps[flow.index].onFailure != null
 const publicAssignment = ({ prompt, claimId, actor, sessions, nativeSessions, sessionId, ...visible }) =>
-  !sessions && sessionId ? { ...visible, sessionId } : visible
+  ({ ...visible, ...(!sessions && sessionId && { sessionId }),
+    ...(visible.pendingReview && { returnIndex: returnStep(visible.workflow) }) })
 
 // Creation can authorize one exact target, never schedules or context attachments.
 const createAndDispatchFields = new Set(['operationId', 'title', 'description', 'acceptance', 'goalId', 'priority',
@@ -45,6 +48,7 @@ export function createWork(db, store, access, workflows, rules) {
   const subscription = createSubscriptions(db, store, access)
   const controls = createControls(db, store, update)
   const routing = createRouting(db, store, access, workflows, planning, dispatch, controls)
+  const squad = squadAutonomy(db,store,access,{createTicket,columns,dispatch,update,planning})
   const openWork = db.query(`SELECT body FROM entities WHERE project=?1 AND kind='assignment'
     AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')
     AND (?2 IS NULL OR json_extract(body,'$.deviceId')=?2) ORDER BY rowid`)
@@ -57,6 +61,9 @@ export function createWork(db, store, access, workflows, rules) {
     }
     const time = now()
     a.status = status
+    if (a.autonomy && ['stopped','resolved','failed','cancelled'].includes(status)) {
+      a.autonomy = {...a.autonomy,phase:'blocked',notice:a.notice || '本轮已结束，未完成自动协作。'}
+    }
     if (a.progress && !active.includes(status)) delete a.progress.preview
     a.updatedAt = time
     store.put(p, 'assignment', a)
@@ -100,6 +107,7 @@ export function createWork(db, store, access, workflows, rules) {
 
   function recheck(projectId) {
     routing.recheck(projectId)
+    squad.recheck(projectId)
     // A suspended handoff is still bound to the original dispatch grant.
     // Revoking it even briefly must prevent a later approval from resuming it.
     for (const { project, body } of db.query(`SELECT project, body FROM entities
@@ -175,6 +183,7 @@ export function createWork(db, store, access, workflows, rules) {
     json_extract(t.body,'$.version') version, json_extract(t.body,'$.priority') priority,
     json_extract(t.body,'$.triageDeferred') triageDeferred, length(json_extract(t.body,'$.acceptance')) > 0 hasAcceptance,
     json_extract(t.body,'$.dueDate') dueDate, json_extract(a.body,'$.stopRequest.at') stopRequestedAt,
+    json_extract(a.body,'$.autonomy.phase') squadPhase,
     json_extract(a.body,'$.deviceId') deviceId, json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
     FROM entities t LEFT JOIN entities a ON t.project=a.project AND a.kind='assignment'
       AND a.id=json_extract(t.body,'$.assignmentId')
@@ -238,7 +247,7 @@ export function createWork(db, store, access, workflows, rules) {
         if (step) Object.assign(item, { workflowStage:step.boardStage || step.name, stepNumber:row.stepNumber,
           ...(interrupted && { handoffStopped:true }), ...(handler && { humanStage:handler.name,
             handlerId:handler.memberId, handlerName:handler.memberName }) })
-        const checking = item.status === 'unknown' || (item.status === 'running' && (stopRequestedAt || !online.has(deviceId)))
+        const checking = item.status === 'unknown' || (item.status === 'running' && row.squadPhase !== 'waiting' && (stopRequestedAt || !online.has(deviceId)))
         const columnId = laneOf(row, boardColumns)
         const personal = personalFlags(row.version, row)
         if (id === projectId) Object.assign(ticketActions[row.id], personal)
@@ -266,7 +275,7 @@ export function createWork(db, store, access, workflows, rules) {
     return { ciBlocked, stats, reviews, workIndex, triage, projectActions, routing: selectedRouting }
   }
 
-  function createTicket({ projectId: p, user, boardColumns, manualIntake }, input) {
+  function createTicket({ projectId: p, user, boardColumns, manualIntake, squadPlanId }, input) {
     const target = initialDispatch(input)
     if (target) check(!controls.intake(p).paused, '项目已暂停接单，请恢复后再创建并派工。', 409)
     const created = planning.save(p, user, input, null, manualColumn(boardColumns, input.columnId))
@@ -275,7 +284,7 @@ export function createWork(db, store, access, workflows, rules) {
       return created
     }
     planning.ready(p, created)
-    const assignment = dispatch.start(p, created, target, user.id)
+    const assignment = dispatch.start(p, created, target, user.id, {squadPlanId})
     const ticket = store.get(p, 'ticket', created.id)
     const kind = assignment.workflow ? '工作流' : '智能体'
     const name = assignment.workflow?.name ?? assignment.botName
@@ -300,9 +309,11 @@ export function createWork(db, store, access, workflows, rules) {
       if (path === 'tickets') return createTicket(board, input)
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
+      if (Object.hasOwn(input, 'stageTarget')) verifyStageMove({ store, controls, rules }, board, t, action, input)
       if (action === 'routing') return routing.decide(p, t, user, input)
       if (action === 'triage' || action === 'edit') {
         const result = action === 'edit' ? planning.save(p, user, input, t) : planning.triage(p, t, user, input)
+        if (result.parentId !== t.parentId && t.parentId) squad.detached(p,t)
         if (result.version !== t.version) routing.override(p, t, user)
         return result
       }
@@ -317,6 +328,7 @@ export function createWork(db, store, access, workflows, rules) {
       if (action === 'resolve') return controls.resolve(p, a, user, input)
       if (action === 'continue') return publicAssignment(dispatch.followUp(p, t, a, input, user.id, board.automaticReturn))
       if (action === 'stop') {
+        if (a.status==='waiting' && a.autonomy) return squad.stop(p,a,user,input)
         check(a.workflow && active.includes(a.status) && !a.handoffStopped &&
           hasRoute(a.workflow), '当前没有可停止的后续交接。', 409)
         a.handoffStopped = true
@@ -337,6 +349,7 @@ export function createWork(db, store, access, workflows, rules) {
         delete a.pendingReview
       }
       const accept = input.decision === 'accept'
+      check(!accept || !a.autonomy || a.autonomy.phase==='review','小队尚未完成汇总，请退回待办后处理。',409)
       if (accept && a.workflow) check(!rules.gated(p,t.id,a.workflow.runId),'请先等待 CI 通过或取消自动修复。',409)
       if (accept && a.workflow?.steps.some(step => step.reviewRequired)) {
         check(a.outcome === 'pass' && a.workflow.index + 1 === a.workflow.steps.length,
@@ -347,7 +360,10 @@ export function createWork(db, store, access, workflows, rules) {
       check(accept || input.decision === 'rework', '验收决定无效。')
       Object.assign(a, { decision: input.decision, reviewer: user.name, reviewerId: user.id, reviewedAt: now(),
         note: field(input.note, '验收意见', 2000, accept && !a.handoffStopped) })
-      return accept ? update(p, a, 'accepted') : update(p, a, 'rework', 'backlog', manualColumn(board.boardColumns, input.columnId))
+      if (!accept) return update(p, a, 'rework', 'backlog', manualColumn(board.boardColumns, input.columnId))
+      const accepted=update(p,a,'accepted')
+      squad.accepted(p,accepted)
+      return accepted
     })
   }
 
@@ -355,7 +371,7 @@ export function createWork(db, store, access, workflows, rules) {
   // session, without preventing an already bound execution from reporting.
   function launchBlocked(p, a, device) {
     if (a.sessionId) return false
-    return a.thread?.previousId ? !!dispatch.blocked(p, a, device) : harnessChanged(device, a)
+    return a.thread?.previousId || a.autonomy || a.squadPlanId ? !!dispatch.blocked(p, a, device) : harnessChanged(device, a)
   }
 
   function poll(p, device, advertised, sessions, native) {
@@ -508,7 +524,8 @@ export function createWork(db, store, access, workflows, rules) {
     a.completedAt = now()
     if (!a.handoffStopped) delete a.notice
     if (a.stopRequest) a.notice = '原设备已交付。停止请求未中断本轮，请人工核对。'
-    if (!dispatch.advance(p, a, device)) update(p, a, 'review')
+    if (a.autonomy) squad.completed(p,a)
+    else if (!dispatch.advance(p, a, device)) update(p, a, 'review')
     return { ok: true }
   }
 

@@ -13,14 +13,28 @@ function commit(value) {
 // No remote URL, argv, filesystem paths or agent-provided commands cross this boundary.
 export function registration(git) {
   if (git === undefined) return {}
-  fields(git, ['repository', 'base', 'check', 'transport'])
+  fields(git, ['repository', 'base', 'check', 'transport', 'branch', 'publish'])
   const repository = field(git.repository, '仓库标识', 100)
   check(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(repository), '仓库标识无效。')
   const name = git.check == null ? null : field(git.check, '测试名称')
   check(!name || !/\p{Cc}/u.test(name), '测试名称无效。')
   const { transport } = git
   check(transport === undefined || transport === 'local' || transport === 'ssh', '不支持这种 Git 传输方式。')
-  return { git: { repository, base: commit(git.base), check: name, ...(transport && { transport }) } }
+  let publish,branch
+  if(git.branch!==undefined) {
+    branch=field(git.branch,'基准分支',120)
+    check(branch.split('/').every(s=>/^[a-zA-Z0-9_][\w.-]*$/.test(s) && !s.includes('..') && !s.endsWith('.') && !s.endsWith('.lock')),'分支名无效。')
+  }
+  if(git.publish!==undefined) {
+    fields(git.publish,['repo','prefix','transport'])
+    const {repo,prefix,transport:target}=git.publish
+    check(typeof repo==='string' && /^[\w-]+\/[\w.-]+$/.test(repo) && !['.','..'].includes(repo.split('/')[1]) && repo.length<=160 &&
+      typeof prefix==='string' && /^(?:[\w-]+\/)+$/.test(prefix) && prefix.length<=80 &&
+      ['ssh','local'].includes(target),'请检查发布目标。')
+    publish={repo,prefix,transport:target}
+  }
+  return { git: { repository, base: commit(git.base), check: name, ...(transport && { transport }),
+    ...(branch && {branch}), ...(publish && {publish}) } }
 }
 
 export function compatible(device, step, repo) {

@@ -8,6 +8,7 @@ import { code, due, editTicket } from "./ticket-edit.js"
 import { priority } from "./project-profile.js"
 import { ticketActivity } from "./ticket-activity.js"
 import { artifactShortcut, ticketArtifacts } from "./artifacts.js"
+import { squadOrigin } from "./squad.js"
 import { ticketWait } from "./ticket-wait.js"
 
 export const issueCode = code
@@ -73,7 +74,8 @@ export function ticketProperties(ctx, ticket) {
     item("项目", link(p.name, "folder", "overview")),
     (b.ticketFields || []).map(f=>edit(f.name,f.id,h("span",{className:"truncate", title:ticket.attributes?.[f.id]}, ticket.attributes?.[f.id] || "未设置"))),
     artifactShortcut(ctx, ticket),
-    human ? item("交付方式", "人工交付") :
+    current?.squad ? item("小队", h("span","truncate",current.squad.name+" · v"+current.squad.revision)) : null,
+    current?.autonomy ? item("交付方式","队长自动拆单") : human ? item("交付方式", "人工交付") :
       item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
     ticket.canEdit ? edit("目标", "goalId", h("span", "truncate", goal?.title || "未归类"))
       : item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),
@@ -87,13 +89,15 @@ export function ticketProperties(ctx, ticket) {
 
 function family(ctx,ticket) {
   const parent=ctx.board.tickets.find(t=>t.id===ticket.parentId)
-  const children=ctx.board.tickets.filter(t=>t.parentId===ticket.id)
+  const squad=ctx.board.assignments.find(a=>a.id===ticket.assignmentId)?.autonomy
+  const children=ctx.board.tickets.filter(t=>t.parentId===ticket.id && !squad?.childIds.includes(t.id))
   const link=t=>button([h("span","point "+t.status),h("code","",code(t)),h("span","truncate",t.title)],null,
     event=>ctx.openTicket({...t,projectId:ctx.board.projectId},"board",event),"related-ticket")
   return h("div","ticket-family",
     (parent || ticket.canEdit) && h("div","row",h("span","hint","父工单"),parent && link(parent),
       ticket.canEdit && tool("设置父工单","edit",()=>editTicket(ctx,ticket,{focus:"parentId"}))),
-    (children.length>0 || ctx.can("dispatch")) && h("div","row",h("span","hint","子工单"),
+    squadOrigin(ctx.board,ticket,parent),
+    (children.length>0 || ctx.can("dispatch")) && h("div","row",h("span","hint",squad?"其他子工单（不参与汇总）":"子工单"),
       children.length>0 && h("span","hint",children.filter(t=>t.status==="accepted").length+" / "+children.length),
       ctx.can("dispatch") && tool("新建子工单","plus",()=>editTicket(ctx,null,{parentId:ticket.id,goalId:ticket.goalId||""}),"add-child-ticket")),
     children.map(link))

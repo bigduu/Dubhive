@@ -1,3 +1,4 @@
+import { stageDestination } from "./stage-move.js"
 import { requiresRework } from "./runs.js"
 import { h, select, submit } from "./ui.js"
 import { confirmHandoff } from "./column-handoff.js"
@@ -19,6 +20,7 @@ export const isDragging = () => !!drag
 export const cancelDrag = () => drag?.cancel()
 
 function destination(ctx, source, target) {
+  if (source.stage === "workflow") return stageDestination(ctx,source,target)
   const same = source.id === target.id
   if (same && ctx.view?.value.sort !== "manual") return { error: "请切换到手动顺序再调整列内位置。" }
   if (same || (source.stage === "backlog" && target.stage === "backlog")) {
@@ -39,6 +41,8 @@ function destination(ctx, source, target) {
     return { error: "请由指定处理人或项目管理员退回待办。" }
   if (action === "accept") {
     const id = source.cards[source.index].assignmentId
+    const squad = ctx.board.assignments.find(a => a.id === id)?.autonomy
+    if (squad && squad.phase!=="review") return { error: "小队尚未交付汇总结果，请打开工单核对。" }
     if (ctx.board.assignments.find(a => a.id === id)?.pendingReview) return { error: "请先打开工单完成审查，再交接下一步。" }
     if (ctx.board.ciBlocked?.[source.cards[source.index].id]) return { error: "CI 通过后才能验收。请打开工单查看运行记录。" }
     if (requiresRework(ctx.board.assignments.find(a => a.id === id))) return { error: "Git 工作流尚未通过，请退回返工。" }
@@ -62,6 +66,10 @@ async function apply(ctx, source, move, confirm) {
   if (move.error) return ctx.toast(move.error)
   if (move.confirm) return move.confirm()
   if (move.action) return confirm(move)
+  if (source.stage === "workflow") {
+    source = { ...source, id:source.id.slice(7) }
+    move = { ...move, columnId:move.columnId.slice(7) }
+  }
   const item = source.cards[source.index]
   const path = "tickets/" + encodeURIComponent(item.id) + "/order"
   const data = {
@@ -276,7 +284,7 @@ function track(event, ctx, columns, column, wrap, card, confirm) {
 }
 
 export function movable(ctx, card, columns, lane, index, confirm) {
-  if (!ctx.can("dispatch") && !(lane.stage === "review" && ctx.can("review"))) return card
+  if (!ctx.can("dispatch") && !(["review","workflow"].includes(lane.stage) && ctx.can("review"))) return card
   const column = { ...lane, index }
   const available = (column.cards.length > 1 && destination(ctx, column, column).sort) ||
     columns.some(target => target.id !== column.id && !destination(ctx, column, target).error)

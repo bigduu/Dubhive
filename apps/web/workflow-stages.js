@@ -1,5 +1,4 @@
-// This is a projection only. The status board still owns ordering, manual
-// columns and dispatch. Grouping a card can never advance its workflow.
+// Columns project execution receipts. Drops request separate, validated commands.
 const slot = (stage, stageName, stageRank) => ({ stage, stageName, stageRank })
 const agent = (name, index) => slot("step:"+name, name, 100 + index * 2)
 const human = (name, index) => slot("human:"+name, "人工 · " + name, 101 + index * 2)
@@ -23,7 +22,13 @@ export function stageOptions(board, rows, local) {
     for (const c of board.boardColumns)
       if (c.stage === "backlog" && !c.hidden) slots.push(slot("column:"+c.id,c.name,0))
     const flow = board.workflows?.find(f => f.id === board.workflowSettings?.defaultId)
-    flow?.steps.forEach((step,index) => {
+    const plans = new Map()
+    if (flow) plans.set(flow.id+":"+flow.revision,flow)
+    const active = new Set(rows.filter(t=>!["backlog","accepted"].includes(t.status)).map(t=>t.assignmentId))
+    for (const a of board.assignments || []) {
+      if (a.workflow && active.has(a.id)) plans.set(a.workflow.id+":"+a.workflow.revision,a.workflow)
+    }
+    for (const plan of plans.values()) plan.steps.forEach((step,index) => {
       slots.push(agent(step.boardStage || step.name,index))
       if (step.reviewRequired) slots.push(step.humanStep ? human(step.humanStep.name,index) : gate(index))
     })

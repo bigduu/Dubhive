@@ -1,4 +1,5 @@
 import { h, button, tool, hint, field, select, submit, icon, empty } from "./ui.js"
+import { squadConfirmation } from "./squad.js"
 import { bindings } from "./harnesses.js"
 
 const executors = board => [...bindings(board).values()].filter(b=>!b.device.git)
@@ -54,7 +55,7 @@ function squadEditor(ctx,current,reopen) {
   ctx.dialog({
     eyebrow:"智能体小队",title:current?"编辑小队":"新建小队",
     fields:[field("小队名称","name",{value:current?.name ?? "",maxLength:80,placeholder:"例如，交付质量小队"}),
-      leader,hint("队长负责主交付。成员收到单独邀请时才参与协助。仅列出可以调用的普通执行设备。"),
+      leader,hint("指派工单时可选择仅由队长执行，或授权队长自动拆单给下列成员。这里只列出可调用的普通执行设备。"),
       h("div","stack",h("strong","","成员与职责"),...roster.map(r=>r.row)),
       gone?.length>0 && hint("保存后将移除不可用成员："+gone.map(m=>m.name).join("、"))],
     actions:[submit(current?"保存小队":"创建小队","check")],watch:targetsKey,
@@ -108,12 +109,24 @@ function runAction(ctx,ticket,action) {
 }
 
 function assign(ctx,ticket,squad) {
+  const plan = squadConfirmation(ctx.board,squad)
   ctx.dialog({title:"指派给「"+squad.name+"」",eyebrow:label(ticket),
-    fields:[h("strong","","队长 · "+squad.leader.name),...squad.members.map(m=>h("div","row",m.name,hint(m.role))),
-      hint("由队长接手主任务，成员名单与职责随本次派工固定。可在评论中另行邀请成员。")],
-    actions:[submit("确认指派","send")],watch:b=>[locate(b.tickets,ticket.id)?.version,targetsKey(b)],
-    onSubmit:()=>command("collaboration/assign",{confirm:true,ticketId:ticket.id,version:ticket.version,...squadRef(squad)},"已派给队长"),
+    fields:plan.fields,actions:[plan.confirm],
+    watch:b=>[locate(b.tickets,ticket.id)?.version,targetsKey(b),b.intake?.paused,plan.bindings(b)],
+    onSubmit:values=>{
+      const autonomous=values.get("squadMode")==="autonomous"
+      if (autonomous && !plan.ready) throw Error("请检查成员版本和调用权限。")
+      const flow=autonomous && plan.selected()
+      return command("collaboration/assign",{confirm:true,ticketId:ticket.id,version:ticket.version,
+        ...(flow && {gitWorkflow:{workflowId:flow.id,workflowRevision:flow.revision}}),
+        ...squadRef(squad),...(autonomous && {autonomous:true})},autonomous?"已交给队长拆单":"已派给队长")
+    },
   })
+}
+
+export function squadEntry(ctx,ticket) {
+  return ticket.canEdit && ctx.can("dispatch") &&
+    button("指派小队","group",()=>library(ctx,"squads",ticket),"quiet","assign-squad")
 }
 
 function library(ctx,kind,ticket) {
@@ -175,7 +188,5 @@ export function assistanceTools(ctx,ticket,invite) {
         })]})
     },"quiet","ticket-squad"))
   }
-  if(ticket.canEdit && ticket.acceptance && !ticket.blockedBy?.length)
-    controls.push(button("指派小队","group",()=>library(ctx,"squads",ticket),"quiet","assign-squad"))
   return controls
 }

@@ -62,7 +62,11 @@ export function createCollaboration(db, store, work, target, send) {
     const {projectId:p,user,permissions} = scope
     requireRole(permissions,'dispatch')
     return store.once(p,user.id,route,input,()=>{
-      if (route === 'collaboration/squads') return save(scope,'squad',input)
+      if (route === 'collaboration/squads') {
+        const saved=save(scope,'squad',input)
+        if (input.id) work.recheck(p)
+        return saved
+      }
       if (route === 'collaboration/actions') return save(scope,'quick-action',input)
       check(['collaboration/ask','collaboration/assign'].includes(route),'操作不存在。',404)
       const ticket = store.get(p,'ticket',input.ticketId)
@@ -74,7 +78,20 @@ export function createCollaboration(db, store, work, target, send) {
         const {squad,botId,botRevision} = resolve(p,user.id,input)
         check(squad,'请指定小队。')
         check(!store.all(p,'intake')[0]?.paused,'项目已暂停接单。',409)
-        const a = call('dispatch',{botId,botRevision},{squad})
+        check(input.autonomous===undefined || typeof input.autonomous==='boolean','请选择有效的协作方式。')
+        if (input.autonomous) {
+          for (const participant of squad.members) member(p,user.id,participant)
+        }
+        let gitWorkflow
+        if(input.gitWorkflow!==undefined){
+          check(input.autonomous===true,'只有自动拆单可以授权代码工作流。')
+          const {workflowId,workflowRevision}=input.gitWorkflow??{}
+          const selected=store.get(p,'workflow',workflowId)
+          check(selected.steps[0]?.mode==='write','只能授权以开发写入开始的工作流。')
+          const name=work.previewDispatch(p,user.id,{workflowId,workflowRevision})
+          gitWorkflow={workflowId,workflowRevision,name}
+        }
+        const a = call('dispatch',{botId,botRevision},{squad,gitWorkflow,autonomous:input.autonomous===true})
         return {id:a.id}
       }
       let quick

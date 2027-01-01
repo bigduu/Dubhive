@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createServer } from '../apps/server/index.js'
 import { connection } from './http.js'
 
-async function fixture(git = true, named = false) {
+async function fixture(git = true, named = false, start = true) {
   const home = mkdtempSync(join(tmpdir(), 'dubhive-review-'))
   let app = createServer({ home, port: 0 })
   const server = { get url() { return app.url } }
@@ -44,7 +44,7 @@ async function fixture(git = true, named = false) {
     Object.assign(flow,updated)
   }
   const plan = { workflowId: flow.id, workflowRevision: flow.revision, version: 1, operationId: 'dispatch' }
-  await dispatcher.send('dispatch', plan)
+  if (start) await dispatcher.send('dispatch', plan)
   const { client } = connection(server, token)
   const native = { sessions: true, nativeSessions: true }
   const poll = async () => (await client('poll', native)).job
@@ -208,5 +208,71 @@ test('step validation, frozen labels and a revoked human handler never silently 
   await reviewer.send('review',await vote('approve','重新授权后代交'),409)
   expect(await poll()).toBeNull()
   await post(route+'review',await vote('rework','重新分配'))
+  expect((await board()).tickets[0].status).toBe('backlog')
+})
+
+test('stage drops lock default, entry and frozen handoffs, including returns and retries after restart',async()=>{
+  await using f = await fixture(true,false,false)
+  const {board,poll,complete,reviewer,dispatcher,post,vote,flow} = f
+  await post('workflows/default',{revision:0,defaultId:flow.id})
+  const entry = {lane:'step:开发',settingsRevision:1,intakeRevision:0}
+  const request = {workflowId:flow.id, workflowRevision:1, version:1, operationId:'launch',stageTarget:entry}
+  const invalid = patch => dispatcher.send('dispatch',{...request, stageTarget:{...entry,...patch}},409)
+  await invalid({lane:'step:QA'})
+  await invalid({lane:'accepted'})
+  await invalid({intakeRevision:1})
+  await invalid({settingsRevision:0})
+  await reviewer.send('dispatch',request,403)
+  await post('workflows/default',{revision:1,defaultId:null})
+  await invalid({})
+  await post('workflows/default',{revision:2,defaultId:flow.id})
+  entry.settingsRevision=3
+  const initial = await dispatcher.send('dispatch',request)
+  await f.restart()
+  expect((await dispatcher.send('dispatch',request)).id).toBe(initial.id)
+  await dispatcher.send('dispatch',{...request,operationId:'double'},409)
+  expect((await board()).assignments).toHaveLength(1)
+  const first = await poll()
+  await complete(first,'b')
+  const premature = {...await vote('accept'),stageTarget:{lane:'accepted'}}
+  await reviewer.send('review',premature,409)
+  const back = {...await vote('return','修复'),stageTarget:{lane:'step:开发',index:0}}
+  await reviewer.send('review',{...back,stageTarget:{lane:'step:QA',index:1}},409)
+  await reviewer.send('review',back)
+  const fix = await poll()
+  expect(fix.thread.previousId).toBe(first.id)
+  await complete(fix,'c')
+  await post('workflows',{...flow,steps:[flow.steps[0],{...flow.steps[1],boardStage:'新版 QA'}]})
+  const approve = {...await vote('approve'),stageTarget:{lane:'step:QA',index:1}}
+  await reviewer.send('review',{...approve,stageTarget:{lane:'step:新版 QA',index:1}},409)
+  await reviewer.send('review',{...approve,stageTarget:{lane:'step:QA',index:0}},409)
+  await dispatcher.send('review',approve,403)
+  await reviewer.send('review',approve)
+  await reviewer.send('review',approve)
+  const review = await board()
+  expect(review.assignments).toHaveLength(3)
+  expect(review.assignments.at(-1).workflow.revision).toBe(1)
+  const [reserved] = review.tickets
+  await dispatcher.send('cancel',{version:reserved.version,assignmentId:reserved.assignmentId,operationId:'skip-qa',
+    columnId:'backlog',stageTarget:{lane:'column:backlog',columnRevision:0}},409)
+  const qa = await poll()
+  expect(qa.git.mode).toBe('test')
+  await complete(qa,'c')
+  const accept = {...await vote('accept'),stageTarget:{lane:'accepted'}}
+  await reviewer.send('review',{...accept,stageTarget:{lane:'step:开发'}},409)
+  await reviewer.send('review',accept)
+  await reviewer.send('review',accept)
+  expect((await board()).tickets[0].status).toBe('accepted')
+})
+
+test('only an initial reservation may be pulled back to the exact manual lane',async()=>{
+  await using f = await fixture(false)
+  const {board,dispatcher} = f
+  const [t] = (await board()).tickets
+  const body = {operationId:'cancel-stage',version:t.version,assignmentId:t.assignmentId,columnId:'backlog'}
+  const stageTarget = {lane:'column:backlog',columnRevision:0}
+  await dispatcher.send('cancel',{...body,stageTarget:{...stageTarget,columnRevision:2}},409)
+  await dispatcher.send('cancel',{...body,stageTarget:{...stageTarget,lane:'accepted'}},409)
+  await dispatcher.send('cancel',{...body,stageTarget})
   expect((await board()).tickets[0].status).toBe('backlog')
 })
