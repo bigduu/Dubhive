@@ -67,7 +67,7 @@ const hubKey = view => view === "personal" ? "chat" : view === "documents" ? "do
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
 // Only project pages and explicit resource selections can carry a project.
-const routeProject = (key, id) => localView(key) || hubKey(key) || key === "triage" ? id : null
+const routeProject = (key, id) => localView(key) || hubKey(key) ? id : null
 if (ticketId) tab = "ticket"
 projectId = routeProject(tab, projectId)
 function triageFilter(params) {
@@ -436,10 +436,11 @@ function navigate(name, push = true) {
   cancelDrag()
   menu(false)
   closeModal()
+  // Triage filters a workspace index. Only opening a scoped action needs
+  // the project's snapshot, never switching the queue or its filter.
+  const target = tab === "triage" && name === tab ? projectId : routeProject(name,projectId)
   tab = name
   if (hubKey(tab)) return selectInHub(null,hubKey(tab),null)
-  const scope = name === "triage" ? filters.triageScope?.project : null
-  const target = name === "triage" ? (scope && scope !== "without" ? scope : null) : routeProject(name,projectId)
   if (target !== projectId && !board.user.guest) return activate(target, name, push)
   chooseProject(target, push)
   if (tab==="rules" || (needsLibrary(tab) && !board.library) || board.projectId !== projectId ||

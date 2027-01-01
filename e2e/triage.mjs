@@ -93,8 +93,17 @@ test("triage unassigned tickets across authorized projects, claim, defer and ret
   const option = name => page.getByRole("option", { name, exact:true })
   await projectPicker.click()
   assert.equal(await option(readOnly.name).count(), 0)
+  const reads = []
+  const record = request => {
+    const url = new URL(request.url())
+    if (url.pathname === "/api/board" && url.searchParams.has("project")) reads.push(url)
+  }
+  page.on("request", record)
   await option(main.name).click()
   assert.equal(await rows.count(), 1)
+  assert.equal(new URL(page.url()).searchParams.get("project"), main.id)
+  assert.deepEqual(reads, [])
+  page.off("request", record)
   await button(row(title), "分配").click()
   const ownerBox = modal.getByRole("combobox", { name:"负责人", exact:true })
   await ownerBox.click()
