@@ -227,11 +227,7 @@ function detail(ctx,item) {
       onclick:()=>revoke(ctx,item,grant)},"撤销授权")))
   const actions=[
     item.kind==="bot" && (item.allowChat || (item.canEdit && board.library.devices.find(d=>d.id===item.deviceId)?.sharedProjects)) &&
-      button("开始对话","chat",()=>{
-        ctx.closeModal()
-        ctx.filters.startConversation={id:item.id,revision:item.revision}
-        ctx.navigate("personal")
-      },"light","library-chat"),
+      button("开始对话","chat",()=>personalChat(ctx,item),"light","library-chat"),
     item.canEdit && ["bot","skill"].includes(item.kind) &&
       button("编辑","edit",()=>ctx.libraryCreate(item.kind,item),"light","library-edit"),
     item.canInvoke && !item.fromQueue && board.scope==="workspace" && ctx.can("dispatch") &&
@@ -282,12 +278,19 @@ function columns(board,kind) {
     item.grants.length>1 && h("small","","+"+(item.grants.length-1))) : h("span","hint",kind==="bot" ? "仅自己" : "尚未授权")]]
 }
 
-function openAgent(ctx,item,event) {
+export function openAgent(ctx,item,event) {
+  const view=ctx.tab==="myAgents" ? "myAgents" : "agents"
   const url=new URL(location.href)
-  url.search=new URLSearchParams({view:ctx.tab,agent:item.resourceId})
+  url.search=new URLSearchParams({view,agent:item.resourceId})
   if (event?.metaKey || event?.ctrlKey) return window.open(url,"_blank","noopener")
+  ctx.closeModal()
   ctx.visit(url,{fromAgents:true})
-  return ctx.refresh(true)
+  return ctx.navigate(view,false)
+}
+
+export function personalChat(ctx,item) {
+  ctx.filters.startConversation={id:item.id,revision:item.revision}
+  ctx.navigate("personal")
 }
 
 function agentProfile(ctx,topbar,item) {
@@ -304,10 +307,7 @@ function agentProfile(ctx,topbar,item) {
   const grant=item.canShare && targets(b,item).length
   const visible=item.grants
   topbar.append(h("strong","truncate",item.name),h("span","grow"))
-  if (talk) topbar.append(tool("开始对话","chat",()=>{
-    ctx.filters.startConversation={id:item.id,revision:item.revision}
-    ctx.navigate("personal")
-  },"profile-chat"))
+  if (talk) topbar.append(tool("开始对话","chat",()=>personalChat(ctx,item),"profile-chat"))
   if (bot) topbar.append(tool("编辑智能体","edit",edit,"profile-edit"))
   if (runnable && ctx.can("dispatch")) topbar.append(button("新建工单","plus",()=>ctx.createTicketForAgent(item.id),"primary","profile-create-ticket"))
   const fact=(label,value)=>value && h("div","",h("dt","",label),h("dd","",value))

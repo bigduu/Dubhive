@@ -62,6 +62,14 @@ test("choose an execution environment, recover a local draft, create, duplicate 
   await save()
   await modal.locator("#agent-complete").waitFor()
   assert.equal(await modal.locator("#agent-first-ticket").count(), 0)
+  await modal.locator("#agent-next-profile").click()
+  await page.locator("#agent-detail").waitFor()
+  const profile = new URL(page.url()).searchParams
+  assert.equal(profile.get("project"), other.id)
+  const directory = await (await page.request.get(url+"/api/board?library=1")).json()
+  const entry = directory.library.items.find(item=>item.id===profile.get("agent"))
+  assert.equal(entry.projectId,null)
+  assert.deepEqual(entry.grants.map(g=>g.projectId),[other.id])
 
   const harnesses = [
     { id: "bamboo", name: "Bamboo", status: "ready", supportsMcp: false },

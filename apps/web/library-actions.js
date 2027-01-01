@@ -1,7 +1,7 @@
 import { h, button, hint } from "./ui.js"
 import { agentForm, download, registerDevice } from "./settings.js"
 import { editor } from "./skills.js"
-import { showResource } from "./library.js"
+import { openAgent, personalChat, showResource } from "./library.js"
 import { receipt } from "./ticket-edit.js"
 
 const pageFor = {bot:"bots",skill:"skills",localSkill:"skills",runtime:"devices",mcp:"devices"}
@@ -35,7 +35,11 @@ export function libraryOpen(ctx,item,fresh) {
 // the user has a project open in another view. Live updates use the same scope.
 function configuration(board) {
   const {user,users,library,cliAvailable,cliPlatform}=board
-  return {workspace:true,user,cliAvailable,cliPlatform,library,
+  // A library editor can be opened above a project conversation. Only the
+  // detached workspace queue may supply an assignee for the first ticket.
+  const runnable=board.projectId===null && board.scope==="workspace" && board.permissions.includes("dispatch")
+    ? board.bots.filter(b=>b.canInvoke).map(b=>b.id) : []
+  return {workspace:true,user,cliAvailable,cliPlatform,library,runnable,
     members:(library.members ?? users).filter(person=>!person.disabled),workflows:[],
     devices:library.devices,bots:library.bots,projectSkills:library.projectSkills}
 }
@@ -46,6 +50,9 @@ function workspaceEditor(ctx) {
     board,workspace:true,tab:ctx.tab,navigate:ctx.navigate,closeModal:ctx.closeModal,toast:ctx.toast,
     can:action=>action==="manage" && board.library.canCreate,
     showResource:(kind,id,grant)=>showResource(ctx,kind,id,grant),
+    showAgent:id=>openAgent(ctx,board.library.items.find(row=>row.kind==="bot" && row.id===id)),
+    openChat:id=>personalChat(ctx,board.bots.find(b=>b.id===id)),
+    createTicketForAgent:id=>board.runnable.includes(id) && ctx.createTicketForAgent(id),
     dialog(options) {
       const {watch,live,sync,onSubmit}=options
       const save=receipt()

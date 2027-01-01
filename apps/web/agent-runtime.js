@@ -14,7 +14,7 @@ export function studioSteps(current) {
 
 // Selection is always an explicit device + harness pair, even across a live refresh.
 export function chooseRuntime(ctx, options) {
-  const { title, project, state, configure, connect, restore, editing } = options
+  const { title, project, state, configure, connect, restore, editing, resume } = options
   const devices = active(ctx.board).sort((a, b) => Number(b.online) - Number(a.online))
   const list = h("div", "runtime-groups")
   const search = h("input", { id: "runtime-search", type: "search", placeholder: "搜索机器、设备、执行端或仓库",
@@ -24,6 +24,9 @@ export function chooseRuntime(ctx, options) {
   next.append(icon("right"))
   next.disabled = true
   let selection
+  const drafts = resume ? ctx.board.bots.filter(bot=>!bot.deviceId && !bot.shared && bot.canEdit!==false)
+    .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)) : []
+  const connectButton = button(ctx.workspace ? "添加运行时" : "连接设备", "plus", () => connect(ctx), devices.length ? "light" : "primary", "agent-connect")
   const groups = devices.map(device => {
     const items = device.harnesses ?? [harnessFor(device)]
     const rows = items.map(item => {
@@ -60,8 +63,11 @@ export function chooseRuntime(ctx, options) {
     return { group, rows }
   })
   const empty = h("div", "runtime-empty", icon(devices.length ? "search" : "device"),
-    h("strong", "", devices.length ? "没有匹配的运行环境" : "还没有接入设备"),
-    hint(devices.length ? "试试设备名或执行端名称。" : ctx.workspace ? "连接运行时，或先保存智能体草稿。" : "连接一台设备，或先填写配置，保存为项目草稿。"))
+    h("strong", "", devices.length ? "没有匹配的运行环境" : ctx.workspace ? "还没有可用的运行时" : "当前项目还没有可用的运行时"),
+    hint(devices.length ? "试试设备名或执行端名称。" : ctx.workspace ?
+      "在执行机器上运行 Client 连接命令，即可选择本机的执行端。也可以先保存草稿。" :
+      "可以授权工作空间已有的运行时，或连接一台新设备。"),
+    !devices.length && h("div","row", !ctx.workspace && button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"light"),connectButton))
   search.oninput = () => {
     state.search = search.value
     const term = search.value.trim().toLowerCase()
@@ -89,15 +95,20 @@ export function chooseRuntime(ctx, options) {
   ctx.dialog({
     title, eyebrow: project, className: "agent-studio", expand: editing ? null : studioSteps(0),
     fields: [
-      h("div", "studio-title", h("h2", "grow", "这个智能体在哪里运行？"),
-        button("连接设备", "plus", () => connect(ctx), "light", "agent-connect")),
-      hint("展开机器，选择一个运行时。请在机器上确认账号和模型额度。"),
-      restore(ctx), devices.length ? h("label", "runtime-search", icon("search"), search) : null,
+      h("div", "studio-title", h("h2", "grow", "这个智能体在哪里运行？"), devices.length>0 && connectButton),
+      hint(ctx.workspace ? "创建在工作空间，按需授权给项目。" : "创建在工作空间，并自动授权给当前项目。"),
+      restore(ctx),
+      !!drafts.length && h("section","studio-section",h("h3","","继续配置草稿 · "+drafts.length),
+        h("div","studio-card runtime-drafts",drafts.map(bot=>button([
+          h("span","grow truncate",bot.name), h("small","","继续配置"), icon("right")
+        ],"bot",()=>resume(ctx,bot,selection),"row","resume-"+bot.id)))),
+      devices.length ? h("label", "runtime-search", icon("search"), search) : null,
       list, empty,
     ],
-    actions: [status, button(editing ? "暂不绑定" : "先创建草稿", null, () => configure(ctx, {}), devices.length ? "quiet" : "primary", "agent-draft"),
+    actions: [status, button(editing ? "暂不绑定" : "先创建草稿", null, () => configure(ctx, {}), devices.length ? "quiet" : "light", "agent-draft"),
       !!devices.length && next],
-    watch: b => active(b).map(d => [d.id, d.online, d.harnesses]),
+    watch: b => [active(b).map(d => [d.id, d.online, d.harnesses, d.sharedProjects]),
+      resume && b.bots.filter(bot=>!bot.deviceId).map(bot=>[bot.id,bot.revision,bot.canEdit])],
     live: fresh => chooseRuntime(fresh, options),
   })
 }

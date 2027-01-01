@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
 
-test("workspace agents open without projects and consent does not change independent project grants", { timeout: 120000 }, async t => {
+async function studio(t) {
   const home = await mkdtemp(join(tmpdir(), "dubhive-agent-sharing-"))
   const server = spawn("bun", ["apps/server/index.js"], {
     env: { HOME: home, PATH: process.env.PATH, DUBHIVE_HOME: home, DUBHIVE_PORT: "0" }, stdio: ["ignore", "pipe", "inherit"],
@@ -36,6 +36,78 @@ test("workspace agents open without projects and consent does not change indepen
   const op = (path,data={}) => post(path,{operationId:crypto.randomUUID(),...data})
 
   const hub=url+"/?view=agents"
+  return {page,browser,post,op,hub,url,errors}
+}
+
+test("a workspace draft resumes in place and opens a private chat or a confirmed workspace ticket", {timeout:90000}, async t=>{
+  const {page,browser,post,op,hub,url,errors}=await studio(t)
+  const modal=page.locator("#modal")
+  const user={name:"协作者",password:crypto.randomUUID()}
+  await post("users",user)
+  const project=await post("projects",{name:"桌面应用"})
+  const create=async()=>{
+    await page.goto(hub)
+    await page.locator("#library-create").click()
+    await modal.locator("#agent-draft").waitFor()
+  }
+  await create()
+  await modal.locator("#agent-connect").waitFor()
+  await modal.locator("#agent-draft").click()
+  await modal.locator("#agent-template").selectOption("qa")
+  await modal.locator("#apply-agent-template").click()
+  assert.ok(await modal.locator("[name=workspaceShared]").isDisabled())
+  await modal.locator("#save-agent").click()
+  await modal.locator("#agent-next-device").waitFor()
+  assert.equal(await modal.locator("#agent-first-chat,#agent-first-ticket").count(),0)
+  await modal.locator("#agent-next-profile").click()
+  await page.locator("#agent-detail").waitFor()
+  const id=new URL(page.url()).searchParams.get("agent")
+  assert.ok(id)
+  assert.equal(new URL(page.url()).searchParams.has("project"),false)
+  const {code}=await op("library/pair")
+  const {token,deviceId}=await post("client/register",{code,name:"研发工作站",workspace:"产品开发",harness:"Bamboo"})
+  await post("client/poll",{sessions:true,nativeSessions:true,sharedProjects:true},token)
+  await create()
+  await modal.locator("[data-runtime=legacy]").click()
+  await modal.locator("#resume-"+id).click()
+  assert.equal(await modal.locator("[name=deviceId]").inputValue(),deviceId)
+  assert.equal(await modal.locator("[name=name]").inputValue(),"质量验证员")
+  await modal.locator("[name=workspaceShared]").check()
+  await modal.locator("[name=deviceId]").selectOption("")
+  assert.equal(await modal.locator("[name=workspaceShared]").isChecked(),false)
+  await modal.locator("[name=deviceId]").selectOption(deviceId)
+  await modal.locator("#save-agent").click()
+  await modal.locator("#agent-first-chat").waitFor()
+  await modal.locator("#agent-first-ticket").click()
+  await modal.locator("#confirm-create-dispatch").waitFor()
+  assert.equal(await modal.locator("[name=assigneeId]").inputValue(),"bot:"+id)
+  assert.equal(await modal.locator("#confirm-create-dispatch").isChecked(),false)
+  assert.equal(new URL(page.url()).searchParams.has("project"),false)
+  await page.keyboard.press("Escape")
+  const scoped=await (await page.request.get(url+"/api/board?project="+project.id)).json()
+  assert.equal(scoped.bots.length,0)
+  const peer=await browser.newPage()
+  peer.setDefaultTimeout(8000)
+  assert.ok((await peer.request.post(url+"/api/login",{data:user})).ok())
+  await peer.goto(hub)
+  await peer.locator("#library-create").click()
+  await peer.locator("#agent-draft").waitFor()
+  assert.equal(await peer.locator(".runtime-drafts,.runtime-row,.library-item").count(),0)
+  await create()
+  await modal.locator("[data-runtime=legacy]").click()
+  await modal.locator("#agent-continue").click()
+  await modal.locator("#agent-template").selectOption("delivery")
+  await modal.locator("#apply-agent-template").click()
+  await modal.locator("#save-agent").click()
+  await modal.locator("#agent-first-chat").click()
+  await page.locator("#chat-message").waitFor()
+  assert.match(await page.locator("#project-chat").innerText(),/研发工程师/)
+  assert.equal(new URL(page.url()).searchParams.has("project"),false)
+  assert.deepEqual(errors,[])
+})
+
+test("workspace agents open without projects and consent does not change independent project grants", { timeout: 120000 }, async t => {
+  const {page,browser,post,op,hub,url,errors}=await studio(t)
   const row=p=>p.locator(".library-item[data-kind=bot]")
   const user={name:"协作者",password:crypto.randomUUID()}
   const recipient=await post("users",user)
@@ -123,5 +195,14 @@ test("workspace agents open without projects and consent does not change indepen
   await preview.locator("#library-bot").click()
   await preview.locator("#save-agent").waitFor()
   assert.equal(await preview.locator("input[name=workspaceShared]").isVisible(),false)
+  await preview.locator("[name=deviceId]").selectOption("")
+  assert.ok(await preview.locator(".agent-access").isVisible())
+  await preview.locator("[name=deviceId]").selectOption(deviceId)
+  assert.equal(await preview.locator(".agent-access").isVisible(),false)
+  await preview.locator("[name=name]").fill("借用设备核对")
+  await preview.locator("[name=instructions]").fill("核对经过授权的交付物")
+  await preview.locator("#save-agent").click()
+  await preview.locator("#agent-first-chat").waitFor()
+  assert.equal(await preview.locator("#agent-next-grant").count(),0)
   assert.deepEqual(errors,[])
 })

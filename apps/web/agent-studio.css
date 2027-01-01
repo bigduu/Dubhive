@@ -69,10 +69,12 @@
 #runtime-search { height: 36px; padding-left: 37px; }
 .runtime-groups { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); }
 .runtime-groups:empty { display: none; }
-.runtime-group, .runtime-empty, .studio-card, .studio-next-steps {
+.runtime-group, .runtime-empty, .studio-card, .studio-next {
   background: var(--panel); border: 1px solid var(--line); border-radius: 11px;
 }
 .runtime-group { overflow: hidden; }
+.runtime-drafts { max-height: 150px; overflow: auto; padding: 4px; }
+.runtime-drafts button { width: 100%; text-align: left; padding: 10px 12px; }
 .runtime-group summary { padding: 12px 16px; background: var(--layer); list-style: none; margin: 0; }
 .runtime-group summary::-webkit-details-marker { display: none; }
 .runtime-group summary small { color: var(--muted); font-weight: 430; }
@@ -100,6 +102,7 @@
 .studio-draft > .icon { color: var(--accent); }
 .studio-section { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; margin-top: 7px; }
 .studio-section h3 { font-size: 14px; font-weight: 550; }
+.studio-model { display: grid; gap: 6px; padding: 14px 16px; border-top: 1px solid var(--line); }
 .agent-access { display: grid; gap: 10px; padding: 14px 16px; }
 .agent-access-modes {
   display: inline-flex; justify-self: start; border-radius: 9px; padding: 3px;
@@ -151,11 +154,11 @@
 .studio-success .avatar { width: 66px; height: 66px; border-radius: 20px; font-size: 27px; }
 .studio-success > .icon { background: var(--control); color: var(--on-control); width: 26px; height: 26px;
   position: absolute; right: -6px; bottom: -6px; padding: 4px; border: 3px solid var(--surface); border-radius: 50%; }
-.studio-next-steps { margin-top: 22px; width: min(100%, 410px); overflow: hidden; }
-.studio-next { display: flex; gap: 12px; width: 100%; padding: 14px 18px; justify-content: start; border-radius: 0; }
-.studio-next + .studio-next { border-top: 1px solid var(--line); }
+.studio-next-steps { margin-top: 22px; width: min(100%, 576px); display: grid; gap: 8px; }
+.studio-next { display: flex; gap: 12px; width: 100%; padding: 12px 16px; justify-content: start; border-radius: 8px; }
+.studio-next:first-child { border-color: var(--border); }
 .studio-next::after { content: "→"; margin-left: auto; color: var(--muted); }
-.studio-next .icon { color: var(--muted); }
+.studio-next .icon { color: var(--copy); background: var(--layer); padding: 9px; width: 34px; height: 34px; border-radius: 6px; }
 @media (max-width: 760px) {
   .agent-studio .dialog-head { padding: 10px 14px; }
   .agent-studio .dialog-head .eyebrow, .studio-steps li + li::before { display: none; }

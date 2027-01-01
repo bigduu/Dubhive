@@ -132,7 +132,12 @@ function completed(ctx, id, connect, open) {
   if (!saved || !ctx.can("manage")) return
   const binding = bindings(board).get(id)
   const device = binding?.device
-  const ready = binding && saved.canInvoke !== false && !device.git && !board.intake?.paused && ctx.can("dispatch")
+  const ready = binding && !device.git && !board.intake?.paused &&
+    (ctx.workspace ? board.runnable.includes(id) : ctx.can("dispatch"))
+  const chat = ctx.workspace ? device?.sharedProjects : ready
+  const shared = [saved.workspaceShared && "无项目派工", saved.allowChat && "个人对话"].filter(Boolean).join("和")
+  const profile = () => ctx.workspace ? ctx.showAgent(id) : ctx.openResource("bots","agent",id)
+  const list = ctx.workspace ? ctx.tab==="myAgents" ? "myAgents" : "agents" : "bots"
   const action = (label, glyph, onClick, key) => button(label, glyph, onClick, "studio-next", key)
   ctx.dialog({
     title: "新建智能体", className: "agent-studio", expand: studioSteps(2),
@@ -141,18 +146,23 @@ function completed(ctx, id, connect, open) {
       h("h2", "", saved.name + (saved.deviceId ? " 已创建" : " 已保存为草稿")),
       hint(binding ? [binding.harness.name, device.name, device.online ? "设备在线" : "离线排队"].join(" · ")
         : saved.deviceId ? "执行端暂不可用，请检查绑定。" : ctx.workspace ? "绑定运行时后，可将智能体授权给项目。" : "绑定一个执行端后，即可在项目中派工。"),
-      ctx.workspace && binding && hint(saved.useReceipts ? "此智能体使用他人授权的能力，仅限自己调用。" : saved.workspaceShared ?
-        "已按调用范围开放工作空间派工。项目使用需要单独授权。" :
-        "工作空间中仅你可以派工。项目使用需要单独授权。"),
+      ctx.workspace && binding && hint(!device.sharedProjects ? "无项目派工与个人对话需要支持隔离的 Client。" :
+        saved.useReceipts ? "使用了他人授权的能力，仅限你自己调用。" :
+        shared ? "已按调用范围共享" + shared + "。项目需要单独授权。"
+          : "仅你可使用。项目需要单独授权。"),
+      !ctx.workspace && hint("已保存至工作空间，并授权给当前项目。"),
       h("div", "studio-next-steps",
-        ctx.workspace && binding && !saved.useReceipts && action("授权到项目", "folder", () => ctx.showResource("bot",id,true), "agent-next-grant"),
         ready && ctx.createTicketForAgent && action("指派首张工单", "new", () => ctx.createTicketForAgent(id), "agent-first-ticket"),
+        chat && action("开始对话","chat",()=>ctx.openChat(id),"agent-first-chat"),
+        ctx.workspace && binding && !saved.useReceipts && action("授权到项目", "folder", () => ctx.showResource("bot",id,true), "agent-next-grant"),
         !ctx.workspace && device?.git && action("配置 Git 工作流", "workflow", () => workflowLibrary(ctx), "agent-next-workflow"),
         !binding && !board.devices.some(d => !d.revoked) && action("连接执行设备", "device", () => connect(ctx, id), "agent-next-device"),
-        action(binding ? "查看或编辑配置" : "配置执行环境", "edit", () => open(ctx, { bot: saved }), "agent-next-edit"),
+        !binding && action("配置执行环境", "edit", () => open(ctx, { bot: saved }), "agent-next-edit"),
         action("继续创建智能体", "plus", () => open(ctx, {}), "agent-next-new")))],
-    actions: [button("返回智能体列表", "arrow", () => ctx.navigate(ctx.workspace ? "agents" : "bots"), "primary", "agent-back-list")],
-    watch: b => [b.bots.find(item => item.id === id)?.revision, b.intake?.paused, b.devices.map(d => [d.id, d.online, d.revoked, d.harnesses])],
+    actions: [button("返回智能体列表", null, () => ctx.navigate(list), "quiet", "agent-back-list"),
+      button("查看智能体", "arrow", profile, "primary", "agent-next-profile")],
+    watch: b => [b.bots.find(item => item.id === id), b.runnable, b.permissions, b.intake?.paused,
+      b.devices.map(d => [d.id, d.online, d.revoked, d.harnesses, d.sharedProjects])],
     live: fresh => completed(fresh, id, connect, open),
   })
 }
@@ -173,29 +183,38 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
   let modelId = bot?.modelId ?? ""
   function selectRuntime(current, state) {
     chooseRuntime(current, { title, project, state, configure, editing: !!bot, connect: fresh => connect(fresh, bot?.id),
+      resume: !bot && !source && !proposal && !Object.values(text).some(Boolean) &&
+        ((fresh, draftBot, selection) => agentStudio(fresh, { bot:draftBot, ...selection }, connect)),
       restore: fresh => draft.restore(value => { text = value; configure(fresh, state) }) })
   }
   function configure(current, state) {
     const { board, dialog } = current
     const fields = identity(board, bot, text, draft)
-    const borrowed = () => current.workspace && (board.devices.some(d=>d.id===state.deviceId && d.borrowed) ||
+    let selected
+    const borrowed = () => current.workspace && (selected?.borrowed ||
       board.projectSkills.some(s=>s.borrowed && pins.has(s.id)))
     const model = field("ACP 模型 ID","modelId",{optional:true,maxLength:120,value:modelId,placeholder:"默认使用执行端设置"})
     model.oninput = e=>{ modelId=e.target.value.trim() }
     const shared = projectGrants(current, pins)
+    const limited = hint("使用他人授权的资源，仅限自己调用。保存后不能授权给成员或项目。")
+    const updateScope=()=>{
+      const locked=!!borrowed()
+      access.field.hidden=locked
+      limited.hidden=!locked
+      access.setDevice(locked ? null : selected)
+    }
+    shared.field.addEventListener("change",updateScope)
     const save = submit("", "check")
     save.id = "save-agent"
     const runtime = runtimeSettings(board, { bot, source, state, grants, onChange: device => {
+      selected = device
+      updateScope()
       save.replaceChildren(icon("check"), device ? bot ? current.workspace ? "保存更改" : "保存新版本" : "创建智能体" : ctx.workspace ? "保存草稿" : "保存项目草稿")
     } })
     const change = button("更换环境", "device", () => {
       text = fields.read()
       selectRuntime(current, runtime.selection())
     }, "quiet", "agent-change-runtime")
-    const limited = hint("使用他人授权的资源，仅限自己调用。保存后不能授权给成员或项目。")
-    const updateScope=()=>{access.field.hidden=!!borrowed(); limited.hidden=!borrowed()}
-    shared.field.addEventListener("change",updateScope)
-    updateScope()
     const affected = bot && board.workflows.filter(flow => !flow.disabled && flow.steps.some(step => step.botId === bot.id))
     const routing = bot && (board.triageSettings?.botId === bot.id || board.triageSettings?.targets?.some(item => item.kind === "bot" && item.id === bot.id))
     dialog({
@@ -212,9 +231,11 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         h("section", "studio-section", h("h3", "", "身份信息"), fields.identity),
         h("section", "studio-section", h("h3", "", "职责与行为"), fields.behavior),
         h("section", "studio-section", h("div", "row", h("h3", "grow", "运行环境与能力"), change),
-          h("div", "studio-card", runtime.fields, model, hint("指定模型需要新版 Client 和支持 session/set_model 的执行端。不可用时停止派工，不会改用其他模型。"), shared.field)),
+          h("div", "studio-card", runtime.fields,
+            h("div","studio-model",model,hint("指定模型需要执行端支持 session/set_model。不可用时停止派工，不自动切换。")),
+            shared.field)),
         access.field,limited,
-        hint(current.workspace ? "仅你可编辑配置。保存后可按项目授权，设备凭据保留在执行机器上。" : "由项目管理员维护配置，设备凭据保留在执行机器上。"),
+        hint(current.workspace ? "仅你可编辑配置。项目使用需要单独授权，设备凭据保留在执行机器上。" : "智能体归你所有，保存后将授权给当前项目。设备凭据保留在执行机器上。"),
       ],
       actions: [fields.status, save],
       init: form => queueMicrotask(() => {
@@ -229,7 +250,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
       }),
       watch: b => [b.bots.find(item => item.id === bot?.id)?.revision,
         b.bots.find(item => item.id === bot?.id)?.sharingRevision, b.members,
-        b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp])],
+        b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp, d.sharedProjects, d.borrowed])],
       sync: fresh => runtime.sync(fresh.board),
       onSubmit: data => {
         const policy = borrowed() ? {mode:"private",memberIds:[]} : access.payload()
@@ -242,10 +263,11 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
           success: target.deviceId ? "智能体已保存" : current.workspace ? "草稿已保存至工作空间" : "已保存项目草稿，绑定执行设备后即可派工",
           after: result => { savedId = result.id; draft.write(null) },
           reopen: fresh => {
-            if (bot && fresh.workspace) return fresh.showResource("bot",savedId)
             if (after) return after(fresh, savedId)
-            if (!bot && (!deviceId || fromLibrary)) completed(fresh, savedId, connect,
-              (next, options) => agentStudio(next, options, connect))
+            const activated = bot && !bot.deviceId && target.deviceId && fresh.workspace
+            if (activated || !bot && (!deviceId || fromLibrary))
+              return completed(fresh, savedId, connect, (next, options) => agentStudio(next, options, connect))
+            if (bot && fresh.workspace) return fresh.showResource("bot",savedId)
           },
         }
       },

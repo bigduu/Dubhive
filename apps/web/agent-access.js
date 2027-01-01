@@ -28,12 +28,14 @@ export function accessEditor(board, bot) {
   const share = h("input",{type:"checkbox",name:"workspaceShared",checked:!!bot?.workspaceShared})
   const chat = h("input",{type:"checkbox",name:"allowChat",checked:!!bot?.allowChat})
   const conversations = board.workspace && h("label","choice",chat,h("span","",
-    h("strong","","允许个人对话"),
-    hint("符合调用范围的成员可在无项目时私聊。每个人使用独立会话，关闭后旧会话不能续接。")))
+    h("strong","","向成员开放个人对话"),
+    hint("符合调用范围的成员可以私聊，每人使用独立会话。关闭后成员旧会话不能续接。")))
   const scope = board.workspace && h("label","choice",share,h("span","",
-    h("strong","","允许工作空间派工"),
+    h("strong","","向成员开放无项目派工"),
     hint("开启后，符合调用范围的成员可在无项目工单、工作流和 Triage 中使用。关闭时只有你能派无项目工单。")))
   const info = hint("")
+  const unavailableSharing = hint("")
+  let isolated = true
   const count = h("small", { "aria-live":"polite" })
   const options = h("div", { className:"agent-access-modes", role:"radiogroup", "aria-label":"调用范围" },
     Object.entries(choices).map(([value, label]) => h("label","",
@@ -67,22 +69,31 @@ export function accessEditor(board, bot) {
   const ids = () => people.filter(p => selected.has(p.person.id)).map(p => p.person.id)
   function update() {
     if (board.workspace) {
-      share.disabled = chat.disabled = mode === "private"
+      share.disabled = chat.disabled = !isolated || mode === "private"
       if (share.disabled) share.checked = chat.checked = false
+      scope.hidden = conversations.hidden = !isolated
+      unavailableSharing.hidden = isolated
     }
     error.hidden = true
     panel.hidden = mode !== "members"
     count.textContent = panel.hidden ? "" : "已选 " + ids().length + " 人"
-    info.textContent = mode === "project" ? board.workspace ? "在获授权的项目内，所有派工成员都可调用。无项目工单的共享范围由下方开关控制。" : "项目中有派工权限的成员可以通过对话、工单和工作流调用。" :
+    info.textContent = mode === "project" ? board.workspace ? "在获授权的项目内，所有派工成员都可调用。" : "项目中有派工权限的成员可以通过对话、工单和工作流调用。" :
       (mode === "private" ? "仅限" + owner + "调用。" : owner + "和下列选中的成员可以调用。") +
       (board.workspace ? "项目内仍需单独授权，调用范围不改变工单和交付物的可见性。" : "仍需项目派工权限。项目工单和交付物沿用原有可见范围。")
   }
   update()
   return {
+    setDevice(device) {
+      if (!board.workspace) return
+      isolated = !!device?.sharedProjects
+      unavailableSharing.textContent = device ? "此运行时不支持隔离。更换运行时后可使用无项目派工与个人对话。" :
+        "草稿不能用于派工或对话。绑定支持隔离的运行时后可开启共享。"
+      update()
+    },
     get allowChat() { return !chat.disabled && chat.checked },
     get workspaceShared() { return !share.disabled && share.checked },
     field: h("section","studio-section",h("div","row",h("h3","grow","调用权限"),count),
-      h("div","studio-card agent-access",options,info,panel,scope,conversations)),
+      h("div","studio-card agent-access",options,info,panel,board.workspace && unavailableSharing,scope,conversations)),
     payload() {
       const memberIds = mode === "members" ? ids() : []
       if (mode === "members" && !memberIds.length) {
