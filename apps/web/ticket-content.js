@@ -1,3 +1,4 @@
+import { moveToPlanningLane } from "./dnd.js"
 import { dismiss, popup } from "./popup.js"
 import { calendar } from "./project-profile.js"
 import { inlineText } from "./inline-text.js"
@@ -30,7 +31,7 @@ export function ticketContent(ctx, ticket, key) {
 
 export function ticketChoice(ctx, ticket, key, label, options, glyph, searchable = false) {
   const initial = ticket[key] ?? ""
-  const save = update(ctx, ticket, key, label)
+  const save = key === "columnId" ? value => moveToPlanningLane(ctx,ticket,value) : update(ctx, ticket, key, label)
   const field = picker(label, key, options, initial, searchable)
   const input = field.lastChild
   const trigger = field.querySelector("button")

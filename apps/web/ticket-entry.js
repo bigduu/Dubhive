@@ -181,7 +181,7 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
     const request = ++serial
     bind(null, { priority:seed?.priority })
     if (id === undefined) {
-      notice.append(hint("原项目已不可用。请重新选择工单的可见范围。"))
+      notice.append(hint("当前项目不可用或你没有建单权限。请重新选择工单的可见范围。"))
       return
     }
     notice.append(hint(unscoped(id) ? "正在读取工作空间…" : "正在读取项目设置…"))

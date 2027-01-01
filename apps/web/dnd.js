@@ -90,6 +90,13 @@ async function apply(ctx, source, move, confirm) {
   }
 }
 
+// Detail edits append to the planning lane. Keep revision checks and any
+// handoff confirmation identical to a board drop, even with a filtered list.
+export function moveToPlanningLane(ctx, ticket, columnId) {
+  const source = { id:ticket.columnId, stage:"backlog", cards:[ticket], index:0 }
+  return apply(ctx, source, { columnId, anchorId:null, side:"after" })
+}
+
 function choose(ctx, source, columns, confirm) {
   if (saving) return
   const choices = []

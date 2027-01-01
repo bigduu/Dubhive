@@ -19,6 +19,11 @@ import { picker } from "./triage-picker.js"
 export { ticketUrl }
 export const issueCode = code
 
+function savePersonal(ctx, ticket, action, data, success) {
+  if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
+  return ctx.save({path:"tickets/" + encodeURIComponent(ticket.id) + "/" + action, data, success})
+}
+
 function ticketMenu(ctx, ticket) {
   const action = (title, glyph, run) => button(title, glyph, () => {
     dismiss()
@@ -33,10 +38,8 @@ function ticketMenu(ctx, ticket) {
     row.focus({preventScroll:true})
     row.scrollIntoView({block:"nearest"})
   }
-  const pin = () => ctx.save({
-    path:"tickets/" + encodeURIComponent(ticket.id) + "/pin", data:{pinned:!ticket.pinned},
-    success: ticket.pinned ? "已取消固定" : "已固定到侧边栏",
-  })
+  const pin = () => savePersonal(ctx, ticket, "pin", {pinned:!ticket.pinned},
+    ticket.pinned ? "已取消固定" : "已固定到侧边栏")
   return popup(tool("工单更多操作", "more", null, "ticket-more"), h("div","",
     !ctx.board.user.guest && action(ticket.pinned ? "取消固定" : "固定到侧边栏", "star", pin),
     action("在侧边栏中定位", "target", locate),
@@ -51,10 +54,9 @@ function ticketMenu(ctx, ticket) {
 
 export function ticketHeader(ctx, ticket, toggle, panelButton) {
   const project = ticketDestination(ctx.board)
-  const follow = tool(ticket.subscribed?"取消订阅":"订阅工单","bell",()=>ctx.save({
-    path:"tickets/"+encodeURIComponent(ticket.id)+"/follow",data:{subscribed:!ticket.subscribed},
-    success:ticket.subscribed?"已取消订阅":"已加入「已订阅」视图",
-  }),"follow-ticket")
+  const follow = tool(ticket.subscribed ? "取消订阅" : "订阅工单", "bell",
+    () => savePersonal(ctx, ticket, "follow", {subscribed:!ticket.subscribed},
+      ticket.subscribed ? "已取消订阅" : "已加入「已订阅」视图"), "follow-ticket")
   follow.setAttribute("aria-pressed",String(!!ticket.subscribed))
   const copy = tool("复制工单链接", "copy", async () => {
     try {
@@ -123,6 +125,11 @@ export function ticketProperties(ctx, ticket) {
   const { board: b } = ctx
   const shared = unscoped(b.projectId)
   const p = ticketDestination(b)
+  const manual = ticket.canEdit && ticket.status === "backlog" && ctx.can("dispatch")
+    ? b.boardColumns.filter(c => c.stage === "backlog" && !c.hidden) : []
+  const state = manual.length > 1 && manual.some(c => c.id === ticket.columnId)
+    ? ticketChoice(ctx,ticket,"columnId","状态",manual.map(c => [c.id,c.name]),"clock")
+    : h("span", "row", h("i", "point " + ticket.status), ticketState(b, ticket))
   const goal = b.goals.find(g => g.id === ticket.goalId)
   const current = b.assignments.find(a => a.id === ticket.assignmentId)
   const human = current?.kind === "human"
@@ -182,7 +189,7 @@ export function ticketProperties(ctx, ticket) {
   const detail = document.querySelector("#ticket-detail")
   return h("aside", "properties issue-side",
     h("h2", "", "属性"),
-    item("状态", h("span", "row", h("i", "point " + ticket.status), ticketState(b, ticket))),
+    item("状态", state),
     owner,
     human ? item("提交人", h("span", "truncate", current.submitterName)) :
     item("智能体", current ? link(current.botName, "bot", "bots","agent",current.botId) : canAssign ?
