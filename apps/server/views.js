@@ -16,10 +16,10 @@ export function createViews(db, access) {
   db.exec(`CREATE TABLE IF NOT EXISTS saved_views (
     id TEXT PRIMARY KEY, scope TEXT NOT NULL, projectId TEXT REFERENCES access_projects,
     ownerId TEXT NOT NULL REFERENCES access_users, name TEXT NOT NULL,
-    visibility TEXT NOT NULL CHECK(visibility IN ('private','shared')),
+    visibility TEXT NOT NULL CHECK(visibility IN ('private','shared','workspace')),
     revision INTEGER NOT NULL, definition TEXT NOT NULL CHECK(json_type(definition)='object'),
-    CHECK((scope='board' AND projectId IS NOT NULL) OR
-      (scope IN ('projects','issues') AND projectId IS NULL AND visibility='private'))
+    CHECK((scope='board' AND projectId IS NOT NULL AND visibility!='workspace') OR
+      (scope IN ('projects','issues') AND projectId IS NULL AND visibility!='shared'))
   ) STRICT;
   CREATE TABLE IF NOT EXISTS view_audience (
     viewId TEXT NOT NULL REFERENCES saved_views ON DELETE CASCADE,
@@ -30,8 +30,8 @@ export function createViews(db, access) {
 
   // Project access also gates the author's own views. Definitions are opaque:
   // no saved filter can broaden the set of entities returned on the board.
-  // A portfolio remains private unless the creator explicitly names the
-  // projects. A recipient must still be able to open *every* named project.
+  // Workspace views share a portable filter over each viewer's own board.
+  // A fixed audience must instead be able to open every named project.
   const audience = db.query('SELECT project FROM view_audience WHERE viewId=? ORDER BY project')
   function expose(row) {
     if (row && !row.projectId) {
@@ -40,7 +40,7 @@ export function createViews(db, access) {
     }
     return row
   }
-  const visible = `(ownerId=?1 OR visibility='shared' OR (
+  const visible = `(ownerId=?1 OR visibility IN ('shared','workspace') OR (
     EXISTS(SELECT 1 FROM view_audience a WHERE a.viewId=saved_views.id)
     AND NOT EXISTS(SELECT 1 FROM view_audience a WHERE a.viewId=saved_views.id
       AND NOT EXISTS(SELECT 1 FROM access_effective_roles r WHERE r.userId=?1 AND r.projectId=a.project))
@@ -62,7 +62,9 @@ export function createViews(db, access) {
       db.query('UPDATE saved_views SET revision=revision+1 WHERE id=?').run(id)
     }
     db.exec(`UPDATE saved_views SET visibility='private',revision=revision+1
-      WHERE visibility='shared' AND NOT EXISTS (
+      WHERE visibility='workspace' AND NOT EXISTS
+        (SELECT 1 FROM access_users u WHERE u.id=saved_views.ownerId AND NOT u.disabled AND NOT u.guest)
+      OR visibility='shared' AND NOT EXISTS (
         SELECT 1 FROM access_effective_roles r WHERE r.projectId=saved_views.projectId
           AND r.userId=saved_views.ownerId AND r.role='owner')`)
   }
@@ -109,9 +111,15 @@ export function createViews(db, access) {
     if (remove) {
       db.query('DELETE FROM saved_views WHERE id=?').run(viewId)
     } else {
-      check(['private', 'shared'].includes(visibility), '请选择视图可见范围。')
+      check(['private', 'shared','workspace'].includes(visibility), '请选择视图可见范围。')
       const name = field(input.name === undefined ? previous?.name : input.name, '视图名称', 80)
       const definition = previous && input.definition === undefined ? previous.definition : encode(db, input.definition)
+      if (visibility==='workspace') {
+        check(!projectId,'项目看板只能向本项目共享。')
+        // Hidden lanes and entity filters can carry IDs that belong to the author's private projects.
+        check(!/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(definition),
+          '请移除指定项目、人员或资源的筛选和隐藏项，或改为共同项目成员共享。')
+      }
       if (previous) {
         db.query('UPDATE saved_views SET name=?,visibility=?,definition=?,revision=? WHERE id=?')
           .run(name, portfolio?'private':visibility, definition, revision, viewId)

@@ -27,17 +27,19 @@ function linkReceipt(ctx, result, reset) {
   })
 }
 
-function addAccount(ctx, roles, invitation) {
+function addAccount(ctx, roles, invitation, existing = null) {
   const { board, dialog } = ctx
   const projects = board.projects.filter(p => board.projectActions[p.id].manage)
   const kind = select("账号类型", "kind", [["member", "空间成员"], ["guest", "访客 · 项目只读"]], "member")
+  if (existing) kind.lastChild.value = existing.guest ? "guest" : "member"
   const project = select("加入项目", "projectId", [["", "暂不加入"],
     ...projects.map(p => [p.id, projectLabel(p, board.projects)])], "", false)
   const role = select("项目角色", "role", Object.entries(roles)
     .filter(([key]) => key !== "owner").map(([key, [name]]) => [key, name]), "viewer")
-  const team = select("加入团队", "teamId", [["", "暂不加入"], ...board.teams.map(t => [t.id,t.name])], "", false)
+  const team = select("加入团队", "teamId", [["", "暂不加入"], ...board.teams.filter(t=>!existing || !t.memberIds.includes(existing.id)).map(t => [t.id,t.name])], "", false)
   const explain = hint("")
-  const send = submit(invitation ? "生成邀请链接" : "创建成员", invitation ? "send" : null)
+  const preview = hint("")
+  const send = submit(existing ? "确认添加" : invitation ? "生成邀请链接" : "创建成员", invitation ? "send" : null)
   function describe() {
     const guest = kind.lastChild.value === "guest"
     team.hidden = team.lastChild.disabled = guest || !invitation
@@ -46,6 +48,11 @@ function addAccount(ctx, roles, invitation) {
     project.lastChild.options[0].text = guest ? "选择一个项目" : "暂不加入"
     role.hidden = role.lastChild.disabled = guest || !project.lastChild.value || !invitation
     send.disabled = guest && !project.lastChild.value
+    if (existing && !team.lastChild.value && !project.lastChild.value) send.disabled = true
+    preview.textContent = [guest ? "访客" : "工作空间成员",
+      !team.hidden && team.lastChild.value && "团队 · " + team.lastChild.selectedOptions[0].text,
+      !project.hidden && project.lastChild.value && "项目 · " + project.lastChild.selectedOptions[0].text + "（" +
+        (guest ? "只读" : role.lastChild.selectedOptions[0].text) + "）"].filter(Boolean).join("　/　")
     if (guest) {
       explain.textContent = projects.length
         ? "访客只能查看明确授权的项目及其工单，不能派工、验收或访问工作空间资料。"
@@ -61,28 +68,29 @@ function addAccount(ctx, roles, invitation) {
   kind.onchange = team.onchange = project.onchange = role.onchange = describe
   describe()
   dialog({
-    title: invitation ? "邀请成员" : "新建成员", eyebrow: invitation && "一次有效 · 24 小时内",
-    fields: [invitation ? hint("对方通过链接或邀请码加入，并自行设置用户名和密码。") : [
+    title: existing ? "添加到团队或项目" : invitation ? "邀请成员" : "新建成员", eyebrow: existing?.name || invitation && "一次有效 · 24 小时内",
+    fields: [existing ? hint("使用现有账号加入。这里不会修改已有的直接授权。") : invitation ? hint("对方通过链接或邀请码加入，并自行设置用户名和密码。") : [
       field("用户名", "name", { autocomplete: "off" }),
       field("登录密码", "password", { type:"password", autocomplete:"new-password", minLength:8, maxLength:128,
-        placeholder:"至少 8 位字符" })], kind, team, h("div", "team-pair", project, role), explain],
+        placeholder:"至少 8 位字符" })], !existing && kind, team, h("div", "team-pair", project, role), invitation && preview, explain],
     watch: b => [b.teams, b.projectActions],
     actions: [send],
     onSubmit(values) {
-      const guest = values.get("kind") === "guest"
+      const guest = existing ? existing.guest : values.get("kind") === "guest"
       const data = invitation ? {} : {name:values.get("name"), password:values.get("password")}
       if (guest) Object.assign(data, {guest:true, projectId:values.get("projectId"), role:"viewer"})
       else if (invitation) {
         if (values.get("teamId")) data.teamId = values.get("teamId")
         if (values.get("projectId")) Object.assign(data, { projectId: values.get("projectId"), role: values.get("role") })
       }
+      if (existing) return {path:"/users/"+existing.id+"/join",data,success:"已添加现有成员"}
       return invitation ? { path: "/invitations", data, after: result => linkReceipt(ctx, result, false) }
         : {path:"/users", data, success:guest ? "已添加只读访客" : "已创建成员"}
     },
   })
 }
 
-function memberActions(ctx, user) {
+function memberActions(ctx, user, roles) {
   const { dialog } = ctx
   const actions = {
     reset: ["重置密码", "原密码和所有登录会话立即失效。请将 30 分钟内有效的单次链接私下交给本人。", "生成重置链接"],
@@ -102,9 +110,20 @@ function memberActions(ctx, user) {
     })
   }
   if (user.disabled) return confirm("enable")
+  const roleChange = (role,label) => button([label,icon("right")],"person",()=>dialog({
+    title:label,eyebrow:user.name,watch:b=>[b.user,b.users.find(u=>u.id===user.id)],
+    fields:[role==="owner" ? warning("对方将成为唯一的工作空间所有者。你将保留空间管理员身份。")
+      : hint(role==="admin" ? "允许管理成员、团队和工作空间设置。" : "移除空间管理权限，未使用的邀请会失效。"),
+      hint("对方需要重新登录。项目权限、私人对话和资源所有权均保持不变。")],
+    actions:[submit("确认"+label)],
+    onSubmit:()=>({path:"/users/"+user.id+"/role",data:{role},success:"空间角色已更新"})
+  }),"member-option","role-"+role)
   dialog({
     eyebrow: "成员管理", title: user.name,
-    fields: [h("div", "member-tools", [["reset", "lock"], ["revoke", "exit"], ["disable", "person"]]
+    fields: [h("div", "member-tools",
+      button(["添加到团队或项目",icon("right")],"plus",()=>addAccount(ctx,roles,true,user),"member-option","member-join"),
+      ctx.board.user.workspaceOwner && !user.guest && [user.admin ? roleChange("member","设为普通成员") : roleChange("admin","设为空间管理员"),roleChange("owner","交接所有权")],
+      !user.admin && [["reset", "lock"], ["revoke", "exit"], ["disable", "person"]]
       .map(([key, glyph]) => button([actions[key][0], icon("right")], glyph, () => confirm(key), "member-option", "member-" + key)))],
   })
 }
@@ -139,8 +158,8 @@ export function memberDirectory(ctx, roles, configure) {
     return h("div", "list-row team-member", avatar(user),
       h("div", "grow", h("strong", "", user.name, own && h("small", "", "本人")),
         h("p", "hint", user.guest ? "仅限授权项目 · 只读" : teams.map(t => t.name).join("、") || "未加入团队")),
-      badge(user.disabled ? "已停用" : user.admin ? "空间管理员" : user.guest ? "访客" : "成员", user.disabled ? "failed" : user.admin ? "green" : ""),
-      !own && !user.admin ? button(user.disabled ? "启用" : "管理", null, () => memberActions(ctx, user), "light")
+      badge(user.disabled ? "已停用" : user.workspaceOwner ? "空间所有者" : user.admin ? "空间管理员" : user.guest ? "访客" : "成员", user.disabled ? "failed" : user.admin ? "green" : ""),
+      !own && (!user.admin || board.user.workspaceOwner) ? button(user.disabled ? "启用" : "管理", null, () => memberActions(ctx, user, roles), "light")
         : h("span", "team-spacer"))
   })
   return [h("div", "team-view",

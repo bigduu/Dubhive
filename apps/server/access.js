@@ -28,7 +28,7 @@ function nameOf(value) {
 }
 
 function publicUser(row) {
-  return { id: row.id, name: row.name, admin: Boolean(row.admin), ...(row.guest && { guest: true }), ...(row.disabled && { disabled: true }) };
+  return { id: row.id, name: row.name, admin: Boolean(row.admin), ...(row.workspaceOwner && { workspaceOwner:true }), ...(row.guest && { guest: true }), ...(row.disabled && { disabled: true }) };
 }
 
 function digest(token) {
@@ -65,8 +65,10 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
       passwordHash TEXT NOT NULL, admin INTEGER NOT NULL CHECK(admin IN (0,1)),
       guest INTEGER NOT NULL DEFAULT 0 CHECK(guest IN (0,1) AND NOT (guest AND admin)),
-      disabled INTEGER NOT NULL DEFAULT 0, authRevision INTEGER NOT NULL DEFAULT 0
+      disabled INTEGER NOT NULL DEFAULT 0, authRevision INTEGER NOT NULL DEFAULT 0,
+      workspaceOwner INTEGER NOT NULL DEFAULT 0 CHECK(workspaceOwner IN (0,1) AND (NOT workspaceOwner OR (admin AND NOT disabled)))
     ) STRICT;
+    CREATE UNIQUE INDEX IF NOT EXISTS one_workspace_owner ON access_users(workspaceOwner) WHERE workspaceOwner;
     CREATE TABLE IF NOT EXISTS access_sessions (
       digest TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES access_users,
       expiresAt INTEGER NOT NULL
@@ -133,7 +135,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
   function current(request) {
     const key = cookieKey(request);
     if (!key) return null;
-    const row = db.query(`SELECT u.id,u.name,u.admin,u.guest FROM access_sessions s
+    const row = db.query(`SELECT u.id,u.name,u.admin,u.guest,u.workspaceOwner FROM access_sessions s
       JOIN access_users u ON u.id=s.userId WHERE s.digest=? AND s.expiresAt>? AND NOT u.disabled`).get(key, Date.now());
     return row && publicUser(row);
   }
@@ -182,13 +184,13 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     const hash = await Bun.password.hash(password, passwordOptions);
     return db.transaction(() => {
       if (setup && !needsSetup()) fail(409, "空间已初始化，请登录");
-      const user = { id: randomUUID(), name, admin: setup };
+      const user = { id: randomUUID(), name, admin: setup, ...(setup && {workspaceOwner:true}) };
       const actor = setup ? user : requireUser(request, true);
       if (setup && data.guest) fail(400, "初始化账号必须是空间管理员");
       if (!setup && membership.guestProject(actor, data)) user.guest = true;
       if (db.query("SELECT 1 FROM access_users WHERE name=?").get(name)) fail(409, "用户名已存在");
-      db.query("INSERT INTO access_users(id,name,passwordHash,admin,guest) VALUES(?,?,?,?,?)")
-        .run(user.id, name, hash, Number(setup), user.guest ? 1 : 0);
+      db.query("INSERT INTO access_users(id,name,passwordHash,admin,guest,workspaceOwner) VALUES(?,?,?,?,?,?)")
+        .run(user.id, name, hash, Number(setup), user.guest ? 1 : 0, Number(setup));
       if (user.guest) grant(actor, data.projectId, { subjectType: "user", subjectId: user.id, role: "viewer" });
       record(actor, "user.created", user.id);
       return setup ? signIn(request, user) : Response.json(user);
@@ -225,7 +227,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     // Owners can select names for grants. Only space admins or a team's own
     // members see its membership, including when the team has project access.
     const directory = Number(manager || user.admin);
-    const users = db.query(`SELECT id,name,admin,guest,disabled FROM access_users WHERE ? OR id=? OR id IN (
+    const users = db.query(`SELECT id,name,admin,guest,disabled,workspaceOwner FROM access_users WHERE ? OR id=? OR id IN (
       SELECT userId FROM access_members WHERE teamId IN (
         SELECT teamId FROM access_members WHERE userId=?)) ORDER BY rowid`)
       .all(directory, user.id, user.id).map(publicUser);

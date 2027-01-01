@@ -542,6 +542,11 @@ export function renderWork(ctx,topbar) {
       if (v.term || v.tree.nodes.length) return empty("search","没有匹配的工单",null,button("清除筛选","refresh",clear))
     }
     if (!items.length && (!m.local || !["board","swimlane"].includes(v.mode))) {
+      if (v.base==="unfiled") return empty("tasks","还没有无项目工单","可以先记录需求，之后再归入项目。",
+        button("新建工单","plus",ctx.newTicket),button("查看待分配","triage",()=>{
+          ctx.filters.triageScope={project:"without"}
+          ctx.navigate("triage")
+        },"quiet"))
       return empty("tasks",({mine:"没有指派给我的未完成工单",checks:"没有待核对的执行",
         scheduled:"没有已预约的工单",running:"没有正在执行的工单"})[v.base] || "暂无工单",null,
         (!m.local || ctx.can("dispatch")) && button("新建工单","plus",ctx.newTicket))

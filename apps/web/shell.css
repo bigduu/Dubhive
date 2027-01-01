@@ -154,3 +154,5 @@ main {
 #rail .doc-section + .hint { margin: 3px 6px; font-size: 12px; }
 #rail .doc-shortcut small { color: var(--muted); margin-left: auto; max-width: 44%; }
 #rail .doc-shortcut span { min-width: 0; }
+
+.finder .search-excerpt { display:block; color:var(--muted); margin-top:3px; font-size:12px; }

@@ -16,6 +16,7 @@ import { createColumns } from './columns.js'
 import { createOrder } from './order.js'
 import { projectEvents } from './events.js'
 import { createWorkflows } from './workflows.js'
+import { workspaceSearch } from './search.js'
 import { ticketContexts } from './ticket-context.js'
 import { createWork } from './work.js'
 import { createViews } from './views.js'
@@ -99,6 +100,7 @@ export function createServer({
     chats.recheck(p)
     automations.recheck(p)
   })
+  const search = workspaceSearch(db,library)
   const repos = repositories(store,access,rules,db)
   const links = createConnections(db, store, access, work, layout, rules, automations, repos)
   const pool = runtimePool(db,store,policy,chats)
@@ -186,6 +188,7 @@ export function createServer({
       }
       return result
     }
+    if (path==='/api/search') return search(access.snapshot(req),b.query)
     const user = access.current(req)
     check(!user?.guest || path.startsWith('/api/projects/') || path==='/api/notifications',
       '访客只能查看已获授权的项目。',403)

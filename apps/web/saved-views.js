@@ -123,8 +123,9 @@ export function saveView(ctx, original, action = "create") {
     ["issues","全部工单"],["projects","全部项目"],...b.projects.map(p => [p.id,"项目工单 · "+p.name])],"issues")
   const mode = start && select("布局","mode",Object.entries(ticketModes),"board")
   const managed = b.projects.filter(p => b.projectActions[p.id]?.manage)
-  const audience = !projectId && managed.length>=2 && select("可见范围","visibility",
-    [["private","仅自己"],["shared","共同项目成员"]],edit ? original.visibility : "private")
+  const audience = !projectId && select("可见范围","visibility",
+    [["private","仅自己"],["workspace","工作空间成员"],...(managed.length>=2 ? [["shared","共同项目成员"]] : [])],edit ? original.visibility : "private")
+  const workspaceHint = hint("共享名称、搜索词与筛选条件。每位成员只看到自己有权查看的结果，工单视图包含无项目工单。")
   const targets = audience && h("fieldset","choices",h("legend","","共享项目"),
     hint("仅同时有权查看所选全部项目的成员可打开。视图只展示勾选项目的数据。共享前请检查筛选值和搜索词。"),
     managed.map(p=>choice("sharedProjects",p.id,edit && original.sharedProjects?.includes(p.id),p.name)))
@@ -132,6 +133,7 @@ export function saveView(ctx, original, action = "create") {
     if (!audience) return
     audience.hidden = start && !["projects","issues"].includes(location.lastChild.value)
     audience.lastChild.disabled = audience.hidden
+    workspaceHint.hidden = audience.hidden || audience.lastChild.value!=="workspace"
     targets.hidden = targets.disabled = audience.hidden || audience.lastChild.value!=="shared"
   }
   if (audience) audience.lastChild.onchange = updateAudience
@@ -146,7 +148,7 @@ export function saveView(ctx, original, action = "create") {
     fields:[
       field("视图名称","name",{maxLength:80,placeholder:"例如，本周需要复核",value:edit ? original.name : copy ? (original.name + " 副本").slice(0,80) : ""}),
       location, mode,
-      audience || (canShare ? select("可见范围","visibility",[["private","仅自己"],["shared","项目成员"]],edit ? original.visibility : "private") : hint("仅自己可见")), targets,
+      audience || (canShare ? select("可见范围","visibility",[["private","仅自己"],["shared","项目成员"]],edit ? original.visibility : "private") : hint("仅自己可见")), targets, audience && workspaceHint,
       useCurrent && hint("同时保存布局、搜索词、筛选、排序、分组和显示属性。"),
       canShare && hint("共享后，项目成员可以查看筛选条件和搜索词。")
     ],
@@ -268,7 +270,7 @@ export function allViews(ctx,topbar) {
       return h("div",{className:"saved-row","data-view-id":r.id},
         button(h("span","truncate",r.name),glyph(r),()=>go(ctx,r),"saved-title"),
         h("span",{className:"truncate",title:name},name),
-        h("span","",r.builtIn?"内置":r.sharedProjects?"共同项目成员":r.visibility==="shared"?"项目成员":"仅自己"),
+        h("span","",r.builtIn?"内置":r.sharedProjects?"共同项目成员":r.visibility==="workspace"?"工作空间成员":r.visibility==="shared"?"项目成员":"仅自己"),
         h("span","",!r.builtIn && (r.ownerId===ctx.board.user.id ? "我" : "项目成员")),
         h("div","saved-controls",
           !r.builtIn && tool("复制链接","copy",()=>copyLink(ctx,r)),

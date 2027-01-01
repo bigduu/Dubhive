@@ -37,7 +37,7 @@ export function createMembership(db, {
     return true
   }
 
-  function issue(user, origin, data, target = null) {
+  function invitationScope(user, data) {
     const guest = guestProject(user,data)
     const {teamId = null, projectId = null} = data
     const role = guest ? 'viewer' : data.role ?? null
@@ -48,6 +48,45 @@ export function createMembership(db, {
       check(allowed(user.id, projectId, 'manage'), '只能邀请成员加入你管理的项目。', 403)
       check(['viewer', 'dispatcher', 'reviewer'].includes(role), '请选择只读、派工或验收角色。')
     } else check(role === null, '请先指定项目。')
+    return { guest, teamId, projectId, role }
+  }
+
+  function addExisting(actor, account, data) {
+    check(!account.disabled, '无法添加已停用的账号。', 409)
+    const {teamId,projectId,role} = invitationScope(actor, {...data, guest:!!account.guest})
+    check(teamId || projectId, '请选择团队或项目。')
+    if (teamId) {
+      const inserted = db.query('INSERT OR IGNORE INTO access_members(teamId,userId) VALUES(?,?)').run(teamId,account.id)
+      check(inserted.changes, '该账号已在团队中。',409)
+    }
+    if (projectId) {
+      check(!db.query("SELECT 1 FROM access_grants WHERE projectId=? AND subjectType='user' AND subjectId=?")
+        .get(projectId,account.id),'已有直接授权，请在项目权限页调整。',409)
+      grant(actor,projectId,{subjectType:'user',subjectId:account.id,role})
+    } else permissionsChanged()
+    record(actor,'user.join',account.id,{teamId,projectId,role})
+    return {ok:true}
+  }
+
+  function changeRole(actor, account, role) {
+    check(actor.workspaceOwner,'仅工作空间所有者可以调整空间角色。',403)
+    check(!account.workspaceOwner,'请先将所有权交接给其他成员。',409)
+    check(!account.disabled && !account.guest && account.ready,'请先选择已激活的空间成员。',409)
+    check(['owner','admin','member'].includes(role),'无效的空间角色。')
+    check(role==='owner' || !!account.admin !== (role==='admin'),'角色未变化。',409)
+    // A transfer is one transaction. Project access, resource ownership and
+    // private conversations remain attached to the original account.
+    if (role==='owner') db.query('UPDATE access_users SET workspaceOwner=0 WHERE id=?').run(actor.id)
+    db.query('UPDATE access_users SET admin=?,workspaceOwner=? WHERE id=?')
+      .run(Number(role!=='member'),Number(role==='owner'),account.id)
+    revoke(account.id)
+    permissionsChanged()
+    record(actor,'workspace.role',account.id,{role})
+    return {ok:true}
+  }
+
+  function issue(user, origin, data, target = null) {
+    const {guest,teamId,projectId,role} = invitationScope(user,data)
     const key = id(), code = secret(), kind = target ? 'reset' : 'invite'
     const expiresAt = Date.now() + (target ? 30 * 60 : 24 * 3600) * 1000
     db.query('INSERT INTO access_codes VALUES(?,?,?,?,?,?,?,?,?)')
@@ -129,7 +168,7 @@ export function createMembership(db, {
     if (path === '/api/invitations/accept') return redeem(request, data, false)
     if (path === '/api/account/reset') return redeem(request, data, true)
     const cancel = /^\/api\/invitations\/([^/]+)\/revoke$/.exec(path)
-    const action = /^\/api\/users\/([^/]+)\/(disable|enable|revoke|reset)$/.exec(path)
+    const action = /^\/api\/users\/([^/]+)\/(disable|enable|revoke|reset|role|join)$/.exec(path)
     if (!cancel && !action && path !== '/api/invitations') return undefined
     return db.transaction(() => {
       const admin = requireUser(request, true)
@@ -141,8 +180,11 @@ export function createMembership(db, {
         return Response.json({ ok: true })
       }
       const [, userId, operation] = action
-      const user = db.query('SELECT id,admin,disabled FROM access_users WHERE id=?').get(userId)
+      const user = db.query("SELECT id,admin,disabled,guest,workspaceOwner,passwordHash<>'' ready FROM access_users WHERE id=?").get(userId)
       check(user, '未找到成员。', 404)
+      if (operation === 'role') return Response.json(changeRole(admin,user,data.role))
+      if (operation === 'join') return Response.json(addExisting(admin,user,data))
+      check(!user.workspaceOwner || admin.workspaceOwner,'仅所有者本人可管理其登录会话。',403)
       check(!user.admin || operation === 'revoke', '不能停用管理员或为管理员签发重置链接。', 403)
       check(operation === 'enable' ? user.disabled : !user.disabled, '成员状态已变化，请刷新。', 409)
       revoke(userId)

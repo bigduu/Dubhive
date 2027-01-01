@@ -5,7 +5,7 @@ import { states, priorities } from "./project-profile.js"
 
 export const projectModes = { list: "表格", board: "看板", swimlane: "泳道", timeline: "时间线" }
 export const ticketModes = { board: "看板", list: "列表", table: "表格", swimlane: "泳道", gantt: "甘特图" }
-export const workScopes = { issues: "全部工单", mine: "指派给我", created: "我创建的", subscribed: "已订阅", running: "运行中", scheduled: "已预约", checks: "待核对" }
+export const workScopes = { unfiled:"无项目", issues: "全部工单", mine: "指派给我", created: "我创建的", subscribed: "已订阅", running: "运行中", scheduled: "已预约", checks: "待核对" }
 export const phases = { backlog: "待办", queued: "排队中", scheduled: "已预约", running: "进行中", unknown: "待核对", review: "待验收", accepted: "已验收" }
 export const priorityOrder = ["urgent", "high", "medium", "low", "none"]
 export const defaultDirection = key => ["priority", "progress", "updatedAt", "createdAt", "total"].includes(key) ? "desc" : "asc"
@@ -221,6 +221,7 @@ export function visibleRows(m, v) {
   const term = v.term.trim().toLocaleLowerCase()
   const items = m.all.filter(r => {
     if (!v.children && r.parentId) return false
+    if ((m.tab === "unfiled" || v.base === "unfiled") && !unscoped(r.projectId)) return false
     if (v.base === "created" && r.creatorId !== m.userId) return false
     if (v.base === "subscribed" && !r.subscribed) return false
     if (v.base === "mine" && !(r.assigneeId === m.userId && r.status !== "accepted")) return false

@@ -425,7 +425,7 @@ function navigate(name) {
   menu(false)
   closeModal()
   tab = name
-  chooseProject(name === "workflows" ? null : projectId)
+  chooseProject(["workflows","unfiled"].includes(name) ? null : projectId)
   if (hubKey(tab)) return selectInHub(null,hubKey(tab),null)
   if ((needsLibrary(tab) && !board.library) || board.projectId !== projectId ||
       (tab === "ticket" && !board.tickets.some(t => t.id === ticketId))) return refresh(true)
@@ -484,6 +484,11 @@ function context() {
     newProject, newTicket, selectInHub, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack, relocateTicket,
     libraryCreate: (kind,item) => libraryCreate(context(),kind,item),
     libraryOpen: item => libraryOpen(context(),item,context),
+    openDocument: doc => {
+      if (guardEditor()) return
+      tab="documents"
+      return selectInHub(doc.projectId,"doc",doc.id,{privateMode:doc.private})
+    },
     workspaceAgent: id => showWorkspaceAgent(context(),id),
     newAgent: (after, proposal) => configureAgent(context(), typeof after === "function" ? after : null, proposal),
     createTicketForAgent: botId => editTicket(context(),null,{ botId }),
@@ -648,7 +653,7 @@ function display() {
     : tab === "connections" ? (ctx.can("manage") ? [connectionsPage(ctx)] : [hint("需要项目管理权限。")])
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
     : tab === "triage" ? triageList(ctx, triageProject)
-    : ["issues", "mine", "checks", "running", "scheduled", "subscribed", "created"].includes(tab) ? workList(ctx,topbar)
+    : ["issues", "unfiled", "mine", "checks", "running", "scheduled", "subscribed", "created"].includes(tab) ? workList(ctx,topbar)
     : ["board", "goals"].includes(tab) ? renderWork(ctx) : renderSettings(ctx)
   page.dataset.view = tab
   if (page.firstChild !== content[0] || content.length !== 1) page.replaceChildren(...content)

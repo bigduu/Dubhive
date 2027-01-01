@@ -1,3 +1,4 @@
+import { workspaceTicket } from "./ticket-entry.js"
 import { activeClients } from "./client-groups.js"
 import { ticketCode } from "./ticket-code.js"
 import { renderWork } from "./work.js"
@@ -16,7 +17,7 @@ export const workspace = {
   notifications:["通知","bell"], workflows:["工作流","workflow"],
   views: ["全部视图", "stack"],
   created:["我创建的","new"], subscribed:["已订阅","bell"],
-  projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
+  unfiled:["无项目","inbox"], projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
   mine: ["我的工作", "person"], triage: ["待分配 · Triage", "triage"], checks: ["待核对", "warning"],
   running: ["运行中", "bot"], scheduled: ["已预约", "clock"], teams: ["成员与团队", "group"],
 }
@@ -31,7 +32,8 @@ export function navigation(text, glyph, action, active) {
 }
 
 function ticketButton(ctx, names, row, action) {
-  return button([point(row), h("code", "", code(row)), h("span", "truncate grow", row.title),
+  return button([point(row), h("code", "", code(row)), h("span","truncate grow",row.title,
+      row.excerpt && h("span","search-excerpt truncate",(row.notice ? "评论 · " : "")+row.excerpt)),
     h("span", "truncate result-context", names.get(row.projectId))], null, action ?? (() => ctx.openTicket(row)), "result")
 }
 
@@ -39,21 +41,42 @@ export function findWork(ctx, initial = "") {
   const { board: b, dialog, activate } = ctx
   const names = projectNames(b)
   const results = h("div", "results")
-  const input = h("input", { type: "search", placeholder: "按项目、工单、负责人或智能体搜索",
+  const input = h("input", { type: "search", maxLength:120, placeholder: b.user.guest ? "搜索项目、工单和评论" : "搜索工单、评论、项目、智能体或文档",
     "aria-label": "搜索工作空间", value: initial })
   const open = fn => event => { ctx.closeModal(); fn(event) }
-  function draw() {
-    const term = input.value.trim().toLocaleLowerCase()
-    const matches = text => text.toLocaleLowerCase().includes(term)
-    const projects = b.projects.filter(p => matches(p.name))
-    const tickets = b.workIndex.filter(r => matches([code(r), r.title, r.botName, r.assigneeName, names.get(r.projectId)].join(" ")))
+  let generation=0
+  async function draw() {
+    const term=input.value.trim(), revision=++generation
+    const current=()=>revision===generation && input.isConnected
     results.replaceChildren()
-    if (projects.length) results.append(h("small", "", "项目"), ...projects.map(p =>
-      button(h("span", "truncate", p.name), "folder", open(() => activate(p.id)), "result")))
-    if (tickets.length) results.append(h("small", "", term ? "工单" : "最近更新"),
-      ...tickets.map(row => ticketButton(ctx, names, row, open(event => ctx.openTicket(row, "board", event)))))
-    if (!results.childElementCount) results.append(hint(term ? "没有匹配的项目或工单" : "还没有项目"))
-    results.scrollTop = 0
+    let data={projects:[],tickets:b.workIndex.slice(0,12),agents:[],documents:[]}
+    if (term) {
+      results.append(hint("正在搜索…"))
+      await new Promise(done=>setTimeout(done,140))
+      if (!current()) return
+      try { data=await ctx.api("/search",{query:term}) }
+      catch (error) {
+        if (current()) results.replaceChildren(hint(error.message))
+        return
+      }
+      if (!current()) return
+      results.replaceChildren()
+    }
+    const {projects,tickets,agents,documents}=data
+    const group=(title,rows,render)=>{
+      if (rows.length) results.append(h("small","",title),...rows.map(render))
+    }
+    group(term?"工单":"最近更新",tickets,row=>ticketButton(ctx,names,row,open(event=>ctx.openTicket(row,"board",event))))
+    group("项目",projects,p=>button(h("span","truncate",p.name),"folder",open(()=>activate(p.id)),"result"))
+    group("智能体",agents,a=>button(h("span","truncate",a.name),"bot",open(async()=>{
+      await ctx.navigate("agents")
+      ctx.workspaceAgent(a.id)
+    }),"result"))
+    group("文档",documents,d=>button([h("span","truncate grow",d.title),
+      h("span","truncate result-context",d.private?"仅自己":d.projectId?names.get(d.projectId):"工作空间")],"doc",
+      open(()=>ctx.openDocument(d)),"result"))
+    if (!results.childElementCount) results.append(hint(term ? "没有匹配的结果" : "暂无最近工单"))
+    results.scrollTop=0
   }
   input.oninput = draw
   input.onkeydown = event => {
@@ -80,19 +103,27 @@ export function workList(ctx,topbar) {
 
 function tree(ctx, project) {
   const { board: b, activate, openTicket } = ctx
-  const groups = new Map(b.projects.map(p => [p.id, []]))
+  const contexts = b.user.guest ? b.projects : [{id:null,name:"无项目"}, ...b.projects]
+  const groups = new Map(contexts.map(p => [p.id, []]))
   for (const item of b.workIndex) groups.get(item.projectId)?.push(item)
   const expanded = ctx.filters.expanded ??= new Set()
-  return b.projects.map(p => {
+  return contexts.map(p => {
     const rows = groups.get(p.id)
-    const link = navigation(h("span", "truncate", p.name), "folder", () => activate(p.id), p === project)
+    const unfiled = p.id === null
+    const go = () => activate(p.id,unfiled ? "unfiled" : "board")
+    const link = navigation(h("span", "truncate", p.name), unfiled ? "inbox" : "folder",
+      unfiled ? go : () => activate(p.id), unfiled ? ctx.tab==="unfiled" : p === project)
     link.title = p.name
-    link.dataset.project = p.id
-    if (!rows.length) return link
+    const create = unfiled && tool("新建无项目工单","plus",()=>workspaceTicket(ctx,null))
+    if (unfiled) {
+      link.dataset.view = "unfiled"
+      link.append(h("span","counter",String(rows.length)))
+    } else link.dataset.project = p.id
+    if (!rows.length) return create ? h("div","tree-row",link,create) : link
     const children = h("div", { className: "branches", hidden: !expanded.has(p.id) },
       rows.slice(0, 5).map(row => button([point(row), h("span", "truncate", row.title)],
         null, event => openTicket(row, "board", event), "nav-link")),
-      rows.length > 5 && button("查看全部 " + rows.length + " 张工单", null, () => activate(p.id, "board"), "nav-link"))
+      rows.length > 5 && button("查看全部 " + rows.length + " 张工单", null, go, "nav-link"))
     const toggle = tool("展开或收起「" + p.name + "」的工单", "right", () => {
       if (children.hidden) expanded.add(p.id)
       else expanded.delete(p.id)
@@ -100,7 +131,7 @@ function tree(ctx, project) {
       toggle.setAttribute("aria-expanded", String(!children.hidden))
     })
     toggle.setAttribute("aria-expanded", String(!children.hidden))
-    return h("div", "branch", h("div", "tree-row", link, toggle), children)
+    return h("div", "branch", h("div", "tree-row", link, create, toggle), children)
   })
 }
 
