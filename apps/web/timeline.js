@@ -1,7 +1,7 @@
 import { h, hint } from "./ui.js"
 
 const day = 86400000
-const label = ms => new Date(ms).toISOString().slice(5, 10).replace("-", "/")
+const label = (ms, includeYear = false) => new Date(ms).toISOString().slice(includeYear ? 0 : 5, 10).replaceAll("-", "/")
 
 // Project deadlines are calendar days. Plot both endpoints inclusively, including
 // across a month boundary or a daylight-saving change.
@@ -18,7 +18,9 @@ export function schedule(items, profiles, today) {
     const end = Date.parse(targetDate || startDate)
     min = Math.min(min, start)
     max = Math.max(max, end)
-    scheduled.push({ item, start, end, status, range: label(start) + (start !== end ? " – " + label(end) : "") })
+    const crossYear = new Date(start).getUTCFullYear() !== new Date(end).getUTCFullYear()
+    const range = label(start, crossYear) + (start !== end ? " – " + label(end, crossYear) : "")
+    scheduled.push({ item, start, end, status, range })
   }
   const from = scheduled.length ? min - day : today
   const span = Math.max(7 * day, max - from + 2 * day)
