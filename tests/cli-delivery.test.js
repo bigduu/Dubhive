@@ -35,9 +35,11 @@ function seed(root) {
   return { origin, base: git(dev, 'rev-parse', 'HEAD') };
 }
 
-for (const variant of ['legacy', 'live', 'restarted']) test(
+for (const variant of ['legacy', 'live', 'restarted', 'checkpoint']) test(
   'real QA failure returns to development with a ' + variant + ' client', async () => {
   const threaded = variant !== 'legacy';
+  const checkpoint = variant === 'checkpoint';
+  const restart = variant === 'restarted' || checkpoint;
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dubhive delivery-')));
   const server = createServer({ home: join(root, 'server'), port: 0, clientPort: 0 });
   const journals = [], pools = [], retained = new Set();
@@ -89,13 +91,13 @@ for (const variant of ['legacy', 'live', 'restarted']) test(
           retained.add(cwd);
           // The daemon keeps the cwd, but must discard all stale data before re-checkout.
           if (!sourceId) {
-            if (variant === 'restarted') {
+            if (restart) {
               await sessions.close();
               // Simulate a crash between committing the receipt and cleanup.
               mkdirSync(cwd, { mode: 0o700 });
             }
             writeFileSync(join(cwd, 'stale.txt'), 'do not publish');
-          } else if (variant === 'restarted') {
+          } else if (restart) {
             const recovery = readdirSync(dirname(cwd)).find(name => name.startsWith('recovery-'));
             expect(readFileSync(join(dirname(cwd), recovery, 'checkout', 'stale.txt'), 'utf8')).toBe('do not publish');
             const resume = messages.find(row => row.method === 'session/resume');
@@ -113,15 +115,16 @@ for (const variant of ['legacy', 'live', 'restarted']) test(
     }
 
     const dev = await register('write', '开发');
-    const review = await register('read', 'Review');
+    const review = checkpoint ? null : await register('read', 'Review');
     const qa = await register('test', 'QA');
     const flow = await post('workflows', { operationId: 'plan', name: '研发', maxReworks: 1,
-      steps: [dev.step, review.step, qa.step] });
+      steps: checkpoint ? [{ ...dev.step, reviewRequired: true }, qa.step] : [dev.step, review.step, qa.step] });
     const ticket = await post('tickets', { operationId: 'ticket', title: '实现加法', acceptance: '加法用例通过' });
     const path = 'tickets/' + ticket.id + '/';
     const { workflow } = await post(path + 'dispatch', { operationId: 'dispatch', version: ticket.version,
       workflowId: flow.id, workflowRevision: flow.revision });
 
+    const checks = [];
     let input = base, sourceId = null;
     for (const [before, after, exitCode] of [['0', 'a - b', 1], ['a - b', 'a + b', 0]]) {
       const edit = { path: 'sum.js', before, after };
@@ -133,12 +136,20 @@ for (const variant of ['legacy', 'live', 'restarted']) test(
       expect(git(origin, 'show', update.ref + ':sum.js')).toContain('=> ' + after + ';');
       input = update.head;
       sourceId = update.id;
-      const inspection = await review.run('只读审查完成', input, sourceId);
-      expect(inspection.prompt).toContain('=> ' + after + ';');
+      if (review) {
+        const inspection = await review.run('只读审查完成', input, sourceId);
+        expect(inspection.prompt).toContain('=> ' + after + ';');
+      } else {
+        const pending = await board();
+        expect(pending.assignments.at(-1)).toMatchObject({ id: sourceId, pendingReview: true, git: { head: input } });
+        await post(path + 'review', { operationId: 'approve-' + sourceId, assignmentId: sourceId,
+          version: pending.tickets[0].version, decision: 'approve', note: '核对提交 ' + input });
+      }
       // The same positive response must not mask the first non-zero exit.
       const result = await qa.run('核对通过', input, sourceId);
       expect(result.check).toMatchObject({ name: 'bun test', exitCode });
       expect(result.check.output).toContain(exitCode ? '1 fail' : '1 pass');
+      checks.push({ revision: checks.length + 1, assignmentId: result.id, head: input, exitCode });
       expect(result.prompt).toContain(JSON.stringify(result.check));
       const { assignments, tickets: [item] } = await board();
       const current = assignments.find(a => a.id === result.id);
@@ -156,17 +167,18 @@ for (const variant of ['legacy', 'live', 'restarted']) test(
 
     const final = await board();
     expect(final.tickets[0].status).toBe('accepted');
+    expect(final.artifacts.filter(file => file.kind === 'check')).toMatchObject(checks);
     if (threaded) {
-      const [first, , , repair] = final.assignments;
+      const [first, repair] = final.assignments.filter(a => a.git.mode === 'write');
       expect(first.sessionMode).toBe('new');
-      expect(repair).toMatchObject({ sessionMode: variant === 'restarted' ? 'loaded' : 'resumed', resumable: true, thread: { id: first.id, previousId: first.id } });
+      expect(repair).toMatchObject({ sessionMode: restart ? 'loaded' : 'resumed', resumable: true, thread: { id: first.id, previousId: first.id } });
       expect(git(origin, 'ls-tree', '-r', '--name-only', input)).not.toContain('stale.txt');
       expect(final.assignments.every(a => !a.sessionId)).toBe(true);
     }
-    expect(final.assignments.map(a => a.machine)).toEqual(['Laptop', 'Desk', 'Desk', 'Laptop', 'Desk', 'Desk']);
-    expect(final.assignments.map(row => row.status)).toEqual([
-      'handed_off', 'handed_off', 'returned', 'handed_off', 'handed_off', 'accepted',
-    ]);
+    const machines = checkpoint ? ['Laptop', 'Desk'] : ['Laptop', 'Desk', 'Desk'];
+    const submitted = checkpoint ? ['handed_off'] : ['handed_off', 'handed_off'];
+    expect(final.assignments.map(a => a.machine)).toEqual([...machines, ...machines]);
+    expect(final.assignments.map(row => row.status)).toEqual([...submitted, 'returned', ...submitted, 'accepted']);
     expect(JSON.stringify(final)).not.toContain(root);
     expect(git(origin, 'rev-parse', 'main')).toBe(base);
     for (const mode of ['write', 'read', 'test']) {
