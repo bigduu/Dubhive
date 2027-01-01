@@ -1,6 +1,7 @@
 import { h, warning } from "./ui.js"
 import { bindings } from "./harnesses.js"
-import { agentPreview, dispatchable, planPreview } from "./runs.js"
+import { unscoped } from "./workspace-context.js"
+import { agentPreview, availableFlows, dispatchable, planPreview, workflowLabel } from "./runs.js"
 
 // Keep member IDs intact. Only an explicit, reviewed choice can add a dispatch.
 export function createDispatch(board, owner, acceptance, save, dependencies) {
@@ -17,13 +18,13 @@ export function createDispatch(board, owner, acceptance, save, dependencies) {
       })))
   }
   const members = Array.from(input.options).slice(1)
-  if (members.length) input.append(h("optgroup", { label: "项目成员" }, members))
+  if (members.length) input.append(h("optgroup", { label: unscoped(board.projectId) ? "工作空间成员" : "项目成员" }, members))
   group("智能体", [...bots.values()].filter(bot => !bot.device.git).map(bot => ({
     value: "bot:" + bot.id, title: [bot.name, bot.harness.name, bot.device.name].join(" · "),
     plan: { botId: bot.id, botRevision: bot.revision }, preview: () => agentPreview(bot),
   })))
-  group("工作流", board.workflows.filter(flow => dispatchable(bots, flow)).map(flow => ({
-    value: "workflow:" + flow.id, title: flow.name + " · " + (flow.steps[0].mode === "write" ? "Git · " : "") + flow.steps.length + " 步",
+  group("工作流", availableFlows(board,bots).filter(flow => dispatchable(bots, flow)).map(flow => ({
+    value: "workflow:" + flow.id, title: workflowLabel(board,flow),
     plan: { workflowId: flow.id, workflowRevision: flow.revision }, preview: () => planPreview(bots, flow),
   })))
   if (!targets.size || paused) return
@@ -70,7 +71,7 @@ export function createDispatch(board, owner, acceptance, save, dependencies) {
       const current = bindings(next)
       const plan = target.plan
       if (plan.botId) return current.get(plan.botId)?.revision !== plan.botRevision || !!current.get(plan.botId)?.device.git
-      const flow = next.workflows.find(item => item.id === plan.workflowId)
+      const flow = availableFlows(next,current).find(item => item.id === plan.workflowId)
       return flow?.revision !== plan.workflowRevision || !dispatchable(current, flow)
     },
     apply(values) {

@@ -1,3 +1,4 @@
+import { workspaceExecution } from './workspace-execution.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { commandContext, selectedContext } from './workspace-context.js'
 import { Database } from 'bun:sqlite'
@@ -76,7 +77,7 @@ export function createServer({
     automations.recheck()
   })
   const views = createViews(db, access)
-  const store = records(db)
+  const { store, snapshot:executionSnapshot } = workspaceExecution(db,records(db))
   const catalog = createCatalog(db, store, access)
   const workflows = createWorkflows(store, db)
   const rules = automationStore(db)
@@ -102,7 +103,9 @@ export function createServer({
   const board = db.transaction((req, selected, directory, hub) => {
     const state = access.snapshot(req, selected ?? (hub === 'personal' || hub === 'documents' ? WORKSPACE_SCOPE : null))
     if (!state.user) return state
-    const project = state.projectId === WORKSPACE_SCOPE ? {...state,projectId:null} : state
+    const workspace = state.projectId === WORKSPACE_SCOPE
+    const project = workspace ? {...state,projectId:null,permissions:[]} : state
+    const manage = state.permissions.includes('manage')
     if (project.projectId) automations.tick(project.projectId)
     if (state.user.admin) state.teamUrl = publicWeb ?? null
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
@@ -118,14 +121,17 @@ export function createServer({
       state.workspaceDocuments = catalog.workspaceDocuments(state.user)
       state.privateDocuments = catalog.privateDocuments(state.user)
     }
+    const resources = workspace ? {
+      ...executionSnapshot(state.user), knowledge:store.all(WORKSPACE_SCOPE,'knowledge')
+    } : catalog.snapshot(state.projectId,manage,state.user.id)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...catalog.snapshot(project.projectId, state.permissions.includes('manage'), state.user.id),
+    return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...resources,
       ...chats.snapshot(project), ...automations.snapshot(project), ...links.snapshot(project),
       repositories: project.projectId ? store.all(project.projectId,'repository') : [],
       ticketFields: project.projectId ? store.all(project.projectId, 'ticketField') : [],
-      ...(state.permissions.includes('manage') && {capacity:policy.capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
+      ...(manage && !workspace && {capacity:policy.capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
-      ...stateWork, ...portfolio, ...columns, ...workflows.snapshot(project.projectId, state.permissions.includes('manage')),
+      ...stateWork, ...portfolio, ...columns, ...workflows.snapshot(state.projectId, manage, state.user.id),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
       cliAvailable: existsSync(cli), manageAvailable: existsSync(manager), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
   })
@@ -166,7 +172,6 @@ export function createServer({
     const resource = /^\/api\/library\/(grant|revoke|pair|skills|bots|devices\/[^/]+\/(?:refresh|revoke))$/.exec(path)
     if (resource) {
       const result=library.command(access.current(req),resource[1],b,event,origin)
-      if (resource[1]==='bots' || resource[1].endsWith('/revoke')) chats.recheck(WORKSPACE_SCOPE)
       if (resource[1]==='pair') {
         if (devices) result.clientPort=devices.port
         pairingCommands(result,origin,remote)
@@ -215,8 +220,8 @@ export function createServer({
     if (route === 'workflows' || route.startsWith('workflows/')) {
       const result = workflows.command(scope, route, b)
       if (route === 'workflows') {
-        work.recheck(p)
-        automations.recheck(p)
+        work.recheck(p === WORKSPACE_SCOPE ? null : p)
+        automations.recheck(p === WORKSPACE_SCOPE ? null : p)
       }
       return result
     }
@@ -236,7 +241,6 @@ export function createServer({
     if (route === 'bots' || route.endsWith('/revoke')) {
       work.recheck(p)
       chats.recheck(p)
-      chats.recheck(WORKSPACE_SCOPE)
       automations.recheck(p)
     }
     return result

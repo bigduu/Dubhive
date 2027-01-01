@@ -1,3 +1,5 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { canInvoke, requireInvocation } from './bot-access.js'
 import { assertMapping } from './repositories.js'
 import { compatible } from './git.js'
 import { selectHarness } from './harnesses.js'
@@ -51,8 +53,8 @@ function nameOf(value) {
 export function createWorkflows(store, db) {
   // A named human interlude requires a work product. Like an approval, only
   // a current project reviewer can release it to the next agent.
-  const reviewers = db?.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r
-    ON r.userId=u.id WHERE r.projectId=? AND r.role IN ('owner','reviewer') ORDER BY u.name,u.id`)
+  const reviewers = db?.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r
+    ON r.userId=u.id WHERE r.projectId=? AND (r.role IN ('owner','reviewer') OR r.projectId='${WORKSPACE_SCOPE}') ORDER BY u.name,u.id`)
   function verifyHuman(p, key) {
     const member = reviewers?.all(p).find(row => row.id === key)
     check(member, '请选择当前项目中有验收权限的人工处理人。',409)
@@ -68,17 +70,63 @@ export function createWorkflows(store, db) {
     }
     return result
   }
-  function settings(p) {
-    const row = p && store.all(p, 'workflow-settings')[0]
-    return { revision: row?.revision ?? 0, defaultId: row?.defaultId ?? null }
+  // Resolve each workspace reference against the destination's current grant.
+  // Never reuse another project's handle, checkout, member list or credentials.
+  function projectAgent(p, key, revision) {
+    const source = store.get(WORKSPACE_SCOPE,'bot',key)
+    check(source.workspaceShared && !source.missingBinding && source.revision === revision,
+      '工作空间智能体授权或版本已变化。',409)
+    const grant = db.query(`SELECT CASE WHEN direct THEN resource ELSE id END handle FROM resource_grants
+      WHERE kind='bot' AND target=? AND resourceId=? AND revision=? AND revokedAt IS NULL`).get(p,key,revision)
+    check(grant,'项目尚未授权所需的工作空间智能体。',409)
+    return grant.handle
   }
 
-  function snapshot(p, manage = false) {
+  function inProject(p, flow) {
+    const steps = flow.steps.map(s=>({...s,botId:projectAgent(p,s.botId,s.botRevision)}))
+    return verifyBindings(p,{...flow,steps,workspace:true})
+  }
+
+  function listFlows(p) {
+    if (!p) return []
+    const local = store.all(p,'workflow')
+    if (p !== WORKSPACE_SCOPE) for (const flow of store.all(WORKSPACE_SCOPE,'workflow')) {
+      if (flow.disabled) continue
+      try { local.push(inProject(p,flow)) }
+      catch (error) { if (![404,409].includes(error.status)) throw error }
+    }
+    return local
+  }
+
+  function lookup(p,key) {
+    if (p !== WORKSPACE_SCOPE) {
+      const flow = store.all(WORKSPACE_SCOPE,'workflow').find(f=>f.id===key)
+      if (flow) return inProject(p,flow)
+    }
+    return store.get(p,'workflow',key)
+  }
+
+  function settings(p, flows) {
+    const row = p && store.all(p,'workflow-settings')[0]
+    const revision = row?.revision ?? 0
+    if (p && p !== WORKSPACE_SCOPE && (!row || row.inherit)) {
+      const shared = store.all(WORKSPACE_SCOPE,'workflow-settings')[0]
+      if (shared || row) {
+        const active = shared?.defaultId && (flows ?? listFlows(p)).some(f=>f.id===shared.defaultId)
+        return {revision:revision+(shared?.revision ?? 0), defaultId:active ? shared.defaultId : null, inherited:true}
+      }
+    }
+    return { revision, defaultId:row?.defaultId ?? null }
+  }
+
+  function snapshot(p, manage = false, actor) {
+    const flows = listFlows(p).filter(flow=> p!==WORKSPACE_SCOPE || manage ||
+      (!flow.disabled && flow.steps.every(s=>canInvoke(store.get(p,'bot',s.botId),actor))))
     return {
       ...(p && manage && reviewers && { workflowReviewers:reviewers.all(p) }),
       workflowTemplates: p ? [...structuredClone(presets), ...store.all(space, 'workflow-template')] : [],
-      workflows: p ? store.all(p, 'workflow') : [],
-      workflowSettings: settings(p),
+      workflows: flows,
+      workflowSettings: settings(p,flows),
     }
   }
 
@@ -88,6 +136,7 @@ export function createWorkflows(store, db) {
     for (const step of flow.steps) {
       if (step.humanStep) verifyHuman(p,step.humanStep.memberId)
       const bot = store.get(p, 'bot', step.botId)
+      if (p === WORKSPACE_SCOPE) check(bot.workspaceShared && !bot.missingBinding,'工作流需要已允许工作空间派工的智能体。',409)
       current(bot.revision, step.botRevision)
       check(bot.deviceId, '请为每个步骤选择已绑定设备的智能体。', 409)
       const device = store.get(p, 'device', bot.deviceId)
@@ -104,14 +153,14 @@ export function createWorkflows(store, db) {
   function resolve(p, input) {
     // The default is a UI suggestion. A legacy single-agent request stays single-agent.
     if (!Object.hasOwn(input, 'workflowId') && !Object.hasOwn(input, 'workflowRevision')) return null
-    const flow = store.get(p, 'workflow', field(input.workflowId, '工作流编号', 160))
+    const flow = lookup(p,field(input.workflowId, '工作流编号', 160))
     current(flow.revision, input.workflowRevision)
     return verifyBindings(p, flow)
   }
 
   function setDefault(p, revision, defaultId) {
     current(settings(p).revision, revision)
-    if (defaultId !== null) verifyBindings(p, store.get(p, 'workflow', defaultId))
+    if (defaultId !== null) verifyBindings(p, lookup(p,defaultId))
     const next = { revision: revision + 1, defaultId }
     store.put(p, 'workflow-settings', { id: 'settings', ...next })
     return next
@@ -172,6 +221,7 @@ export function createWorkflows(store, db) {
       check(!resourceId.test(JSON.stringify({ name, steps })), '公开模板不能包含项目资源编号。')
       return store.put(space, kind, { ...entry, builtin: false })
     }
+    if (p === WORKSPACE_SCOPE) check(!git,'Git 工作流需要项目仓库。',409)
     return store.put(p, kind, verifyBindings(p, { ...entry, disabled: false },true))
   }
 
@@ -182,14 +232,24 @@ export function createWorkflows(store, db) {
     if (publish) check(user.admin === true, '仅空间管理员可发布模板。', 403)
     return store.once(p, user.id, path, input, () => {
       if (path === 'workflows/default') {
+        if (input.inherit === true) {
+          fields(input,['operationId','revision','inherit'])
+          check(p !== WORKSPACE_SCOPE,'工作空间无上级工作流。')
+          current(settings(p).revision,input.revision)
+          store.put(p,'workflow-settings',{id:'settings',inherit:true,revision:input.revision+1})
+          return settings(p)
+        }
         fields(input, ['operationId', 'revision', 'defaultId'])
         return setDefault(p, input.revision, input.defaultId)
       }
       check(path === 'workflows' || publish, '操作不存在。', 404)
       if (!publish && input.disabled === true) return disable(p, input)
+      if (p===WORKSPACE_SCOPE && !publish) {
+        for (const step of list(input.steps,'步骤',8)) requireInvocation(store.get(p,'bot',step?.botId),user.id)
+      }
       return save(publish ? space : p, input, publish)
     })
   }
 
-  return { snapshot, command, resolve }
+  return { snapshot, command, resolve, list:listFlows, lookup, settings, projectAgent }
 }

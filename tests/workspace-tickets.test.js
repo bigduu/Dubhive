@@ -57,7 +57,7 @@ test('workspace tickets cannot reach project data or grant access to project ope
   await post(admin,'',{title:'范围有误',projectId:project.id},409)
   await post(admin,'',{title:'不能跨域',parentId:hidden.id},404)
   await post(admin,'/'+hidden.id+'/edit',{version:1,title:'不能跨域'},404)
-  await post(admin,'',{title:'越权',dispatch:{botId:uid(),botRevision:1}},403)
+  await post(admin,'',{title:'越权',acceptance:'可通过',dispatch:{botId:uid(),botRevision:1}},404)
   await admin.request('workspace/repositories',{},404)
   await admin.request('projects/'+WORKSPACE_SCOPE+'/tickets',{title:'伪项目'},404)
   await admin.request('board?project='+WORKSPACE_SCOPE,undefined,404)

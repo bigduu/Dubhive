@@ -5,13 +5,15 @@ import { check, distinct, field, list } from './data.js'
 const project = { mode: 'project', memberIds: [] }
 export function canInvoke(bot, userId) {
   if (bot.revoked || bot.missingBinding) return false
+  if (bot.workspaceShared === false && bot.ownerId !== userId) return false
   const policy = bot.access ?? project
   return policy.mode === 'project' || !!userId && (userId === bot.ownerId ||
     policy.mode === 'members' && policy.memberIds.includes(userId))
 }
 
 export function requireInvocation(bot, userId) {
-  check(canInvoke(bot, userId), '你没有调用智能体「' + bot.name + '」的权限。', 403)
+  if (bot.workspaceShared !== undefined) check(canInvoke(bot,userId),'找不到可调用的工作空间智能体。',404)
+  else check(canInvoke(bot, userId), '你没有调用智能体「' + bot.name + '」的权限。', 403)
   return bot
 }
 

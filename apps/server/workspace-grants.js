@@ -24,7 +24,9 @@ export function workspaceGrants(db,store,resources,recheck) {
     const direct = row.localOnly && runtime.get(target,row.deviceId)
     check(!row.localOnly || direct?.binding===row.deviceId,'当前运行时只支持已获直连授权的项目。',409)
     const key=id()
-    const bot=r.kind==='bot' && r.body
+    const bot=r.kind==='bot' && {...r.body}
+    // The project grant is independent of the owner's workspace opt-in.
+    if (bot) delete bot.workspaceShared
     const pins=(bot ? bot.projectSkills ?? [] : r.kind==='skill' ? [row] : []).map(s=>pin(target,s))
     let binding=null
     const localBot=bot && row.localOnly

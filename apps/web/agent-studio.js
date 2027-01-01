@@ -220,7 +220,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         let savedId
         return {
           path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...fields.read(), modelId, ...target,
-            projectSkills: shared.payload(), access: policy },
+            projectSkills: shared.payload(), access: policy, ...(current.workspace && {workspaceShared:access.workspaceShared}) },
           success: target.deviceId ? "智能体已保存" : current.workspace ? "草稿已保存至工作空间" : "已保存项目草稿，绑定执行设备后即可派工",
           after: result => { savedId = result.id; draft.write(null) },
           reopen: fresh => {

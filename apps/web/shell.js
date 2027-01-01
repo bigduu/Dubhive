@@ -11,7 +11,7 @@ export const libraryTabs = {
 export const workspace = {
   ...libraryTabs,
   personal:["个人对话","chat"], documents:["知识库","doc"],
-  notifications:["通知","bell"],
+  notifications:["通知","bell"], workflows:["工作流","workflow"],
   views: ["全部视图", "stack"],
   created:["我创建的","new"], subscribed:["已订阅","bell"],
   projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
@@ -162,14 +162,14 @@ export function renderShell(ctx, project) {
     nav("agents"),nav("myAgents"),
     b.user.admin ? h("div","rail-label","成员") : h("span",{hidden:true}),
     ...(b.user.admin ? [nav("teams")] : []),
-    h("div","rail-label","资源"),nav("librarySkills"),nav("runtimes"),nav("mcp"))
+    h("div","rail-label","资源"),nav("workflows"),nav("librarySkills"),nav("runtimes"),nav("mcp"))
   else rail.replaceChildren(
     h("div", "rail-head", h("strong", "", "工作"), tool("收起导航", "panel", () => menu(false))),
     h("div", "rail-label", h("span", "", "收件箱"), tool("刷新", "refresh", ctx.refresh, "refresh")),
     notices, triage, inbox,
     ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), row.pendingReview && h("small","notice-gate","审查"), h("span", "truncate", row.title)],
       null, event => ctx.openReview(row, event), "nav-link preview-item")),
-    checks,
+    checks, nav("workflows"),
     h("div", "rail-label", "视图", tool("新建视图", "plus", () => saveView(ctx), "create-view")),
     h("nav", { "aria-label": "空间视图" }, sidebarViews(ctx,nav), nav("views")),
     h("div", "rail-label", "项目", tool("新建项目", "plus", newProject, "new-project")),

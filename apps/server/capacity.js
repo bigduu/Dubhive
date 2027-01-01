@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, requireRole } from './data.js'
 
 // All three queues share one project limit. Poll is advisory. Start checks
@@ -6,9 +7,11 @@ export function executionPolicy(db,store) {
   const active = "kind IN ('assignment','routing','chat-turn') AND (json_extract(body,'$.status')='running' OR (kind='assignment' AND json_extract(body,'$.status')='unknown'))"
   db.exec("CREATE INDEX IF NOT EXISTS capacity_busy ON entities(project) WHERE "+active)
   const count = db.query("SELECT COUNT(*) total FROM entities WHERE project=? AND "+active)
-  const lookup = db.query(`SELECT coalesce(json_extract(j.body,'$.modelId'),json_extract(b.body,'$.modelId')) modelId, json_extract(j.body,'$.claimId') claimId
+  const lookup = db.query(`SELECT coalesce(json_extract(b.body,'$.modelId'),json_extract(w.body,'$.modelId')) modelId, json_extract(j.body,'$.claimId') claimId
     FROM entities j LEFT JOIN entities b ON b.project=j.project AND b.kind='bot'
       AND b.id=json_extract(j.body,'$.botId') AND json_extract(j.body,'$.botRevision')=json_extract(b.body,'$.revision')
+    LEFT JOIN workspace_resources w ON j.project='${WORKSPACE_SCOPE}' AND w.kind='bot'
+      AND w.id=json_extract(j.body,'$.botId') AND json_extract(j.body,'$.botRevision')=json_extract(w.body,'$.revision')
     WHERE j.project=? AND j.kind IN ('assignment','routing','chat-turn') AND j.id=? AND json_extract(j.body,'$.deviceId')=?`)
   const capacity = p => store.all(p,'capacity')[0] ?? {max:null,revision:0}
   function configure(scope,{revision,max}) {

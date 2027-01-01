@@ -1,5 +1,6 @@
 import { button, field, h, hint, icon, submit, warning } from "./ui.js"
 import { receipt } from "./ticket-edit.js"
+import { ticketDestination, unscoped } from "./workspace-context.js"
 import { picker } from "./triage-picker.js"
 
 const modes = { off: "关闭", suggest: "仅建议", auto: "自动执行" }
@@ -157,13 +158,15 @@ function labelPicker(tickets, saved) {
 
 export function routingSettings(ctx) {
   const { board: b } = ctx
-  if (!ctx.can("manage") || !b.triageOptions) return ctx.toast("当前项目暂不能配置分配助手。")
-  const project = b.projects.find(p => p.id === b.projectId)
+  if (!ctx.can("manage") || !b.triageOptions) return ctx.toast("当前暂不能配置分配助手。")
+  const workspace = unscoped(b.projectId)
+  const scope = workspace ? "工作空间" : "项目 · " + ticketDestination(b).name
   const { agents, targets } = b.triageOptions
   const settings = b.triageSettings
   const saved = settings.targets ?? []
   const command = receipt()
-  const mode = picker("分配方式", "mode", Object.entries(modes), settings.mode)
+  const options = workspace ? modes : { inherit:"跟随工作空间", ...modes }
+  const mode = picker("分配方式", "mode", Object.entries(options), settings.inherited ? "inherit" : settings.mode)
   const agent = picker("分配智能体", "botId", [["", "请选择普通智能体"],
     ...agents.map(a => [a.id, a.name + " · v" + a.revision])], settings.botId ?? "", agents.length > 5)
   const choices = targetPicker(targets, saved, b.workflows)
@@ -177,8 +180,11 @@ export function routingSettings(ctx) {
   save.id = "save-triage-settings"
   const config = h("fieldset", "routing-config",
     settings.problem && warning(settings.problem),
-    !agents.length && h("div", "row", hint("需先将普通智能体绑定到非 Git 设备。"),
-      button("新建智能体", "plus", () => ctx.newAgent(next => routingSettings(next)), "light")),
+    !agents.length && (workspace
+      ? h("div", "row", hint("在智能体管理中为可执行的智能体开启「允许工作空间派工」。"),
+        button("管理智能体", "arrow", () => ctx.navigate("agents"), "light"))
+      : h("div", "row", hint("需先将普通智能体绑定到非 Git 设备。"),
+        button("新建智能体", "plus", () => ctx.newAgent(next => routingSettings(next)), "light"))),
     agents.length > 0 && [labels.panel,
       h("label", "routing-priority", priority, "评估优先级", hint("只补充未设置的优先级。")),
       rules, choices.panel, cost])
@@ -186,9 +192,21 @@ export function routingSettings(ctx) {
     const value = mode.lastChild.value
     const off = value === "off"
     const auto = value === "auto"
-    config.disabled = config.hidden = agent.hidden = agent.lastChild.disabled = off
+    const inherit = value === "inherit"
+    config.disabled = config.hidden = off || inherit
+    agent.hidden = agent.lastChild.disabled = config.hidden || !agents.length
+    if (inherit) {
+      intro.textContent = settings.inherited
+        ? ["跟随工作空间设置", modes[settings.mode], settings.botName, settings.problem].filter(Boolean).join(" · ")
+        : "恢复后，新建工单将按工作空间规则分配，包含工作空间允许的自动派工。"
+      save.textContent = "跟随工作空间"
+      save.disabled = !!settings.inherited
+      return
+    }
     choices.exclude(agent.lastChild.value)
-    intro.textContent = off ? (settings.mode === "off"
+    intro.textContent = off ? (settings.inherited
+      ? "此项目将由人工分配，不再跟随工作空间设置。"
+      : settings.mode === "off"
       ? "当前由人工分配。开启后，助手可根据工单内容补充标签和优先级，再选择成员、智能体或工作流。"
       : "关闭后将清空分类设置、分配规则和候选对象，未完成的分析与建议转为人工处理。")
       : (auto ? "新建的未指派工单将自动分类并分配。分析期间可人工接管。"
@@ -199,18 +217,20 @@ export function routingSettings(ctx) {
       "分析会将工单内容、规则、可用标签和候选信息发送至助手设备，可能产生模型费用。"))
     cost.classList.toggle("auto", auto)
     save.textContent = auto ? "保存并允许自动分配" : off && settings.mode !== "off" ? "关闭分配助手" : "保存设置"
-    save.disabled = off ? settings.mode === "off" : !agents.length
+    save.disabled = off ? settings.mode === "off" && !settings.inherited : !agents.length
   }
   mode.onchange = agent.onchange = update
   update()
   ctx.dialog({
-    title: "分配助手", eyebrow: project.name + "　/　Triage Agent",
+    title: "分配助手", eyebrow: scope + "　/　Triage Agent",
     className: "routing-settings", wide: true,
-    fields: [h("div", "routing-selectors", mode, agent), intro, config],
+    fields: [workspace && hint("适用于无项目工单及跟随工作空间设置的项目。"),
+      h("div", "routing-selectors", mode, agent), intro, config],
     actions: [save],
-    watch: next => [next.projectId, next.triageSettings?.revision, next.triageOptions],
+    watch: next => [next.projectId, next.triageSettings?.revision, next.triageSettings?.inherited, next.triageOptions],
     onSubmit(data) {
       const values = { revision: settings.revision, mode: data.get("mode") }
+      if (!workspace && values.mode === "inherit") return { ...command("tickets/triage-settings", values), success:"已跟随工作空间分配设置" }
       if (values.mode !== "off") {
         const bot = agents.find(a => a.id === data.get("botId"))
         if (!bot) throw new Error("请选择用于分析工单的智能体。")
@@ -218,7 +238,7 @@ export function routingSettings(ctx) {
         if (!targets.length) throw new Error("请勾选至少一个可分配对象。")
         Object.assign(values, { botId: bot.id, botRevision: bot.revision, instructions: data.get("instructions").trim(),
           labelOptions: labels.values(), autoPriority: priority.checked, targets })
-        if (!settings.problem && values.mode === settings.mode && values.botId === settings.botId &&
+        if (!settings.inherited && !settings.problem && values.mode === settings.mode && values.botId === settings.botId &&
           values.botRevision === settings.botRevision && values.instructions === settings.instructions &&
           values.autoPriority === !!settings.autoPriority &&
           JSON.stringify(values.labelOptions) === JSON.stringify(settings.labelOptions ?? []) &&
@@ -234,8 +254,8 @@ export function routingSettings(ctx) {
 
 export function settingsButton(ctx) {
   if (!ctx.can("manage") || !ctx.board.triageOptions) return null
-  const { mode, botName, problem } = ctx.board.triageSettings
-  const edit = button(["分配助手", mode !== "off" && h("span", "routing-mode", problem ? "需检查" : modes[mode])],
+  const { mode, botName, problem, inherited } = ctx.board.triageSettings
+  const edit = button(["分配助手", (inherited || mode !== "off") && h("span", "routing-mode", problem ? "需检查" : inherited ? "跟随工作空间" : modes[mode])],
     "triage", () => routingSettings(ctx), "light", "triage-settings")
   edit.title = problem || botName || "按工单内容建议负责人、智能体或工作流"
   return edit

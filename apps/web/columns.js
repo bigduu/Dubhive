@@ -16,6 +16,15 @@ const rules = {
 export function workflow(ctx, ticketId) {
   dismiss()
   const { board: b } = ctx
+  if (b.projectId == null) {
+    ctx.dialog({
+      drawer:true, title:"工作流", eyebrow:"工作空间", className:"workflow-dialog",
+      fields:[planSummary(ctx,ticketId),hint("无项目工单使用工作空间的智能体和工作流。最终交付仍需人工验收。")],
+      watch:next=>[next.workflowSettings,next.workflows,next.bots,ticketId && next.tickets],
+      live:next=>workflow(next,ticketId),
+    })
+    return
+  }
   const project = b.projects.find(p => p.id === b.projectId)
   const current = board => ticketId && board.boardColumns.find(c => board.ticketOrder[c.id].ids.includes(ticketId))?.id
   const selected = current(b)
@@ -40,7 +49,7 @@ export function workflow(ctx, ticketId) {
 
 export function editColumns(ctx, focusId) {
   const { board: b, dialog } = ctx
-  if (!ctx.can("manage")) return
+  if (!ctx.can("manage") || b.projectId == null) return
   dismiss()
   const columns = structuredClone(b.boardColumns)
   const choices = handoffChoices(b)

@@ -1,16 +1,16 @@
 import { check, current, id, now } from './data.js'
 import { defineBot, WORKSPACE_ID } from './catalog.js'
 import { skillContent, validatePins } from './project-skills.js'
-import { workspaceStore } from './workspace-store.js'
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { directory } from './workspace-directory.js'
 import { workspaceGrants } from './workspace-grants.js'
 
 // Project entities are execution handles. A workspace command can be completed
 // with zero projects; a grant consults only its destination's current policy.
 export function createLibrary(db, store, access, catalog, recheck) {
-  const resources=workspaceStore(db)
+  const resources=store.resources
   const rules=workspaceGrants(db,store,resources,recheck)
-  const manager=(user,p)=>typeof p==='string' && access.allowed(user,p,'manage')
+  const manager=(user,p)=>typeof p==='string' && p!==WORKSPACE_SCOPE && access.allowed(user,p,'manage')
   const enabled=db.query('SELECT 1 FROM access_users WHERE id=? AND NOT disabled')
   const getGrant=db.query('SELECT * FROM resource_grants WHERE id=?')
 
@@ -46,15 +46,23 @@ export function createLibrary(db, store, access, catalog, recheck) {
       return {id:doc.id,...version}
     }))
     bot.ownerId=user.id
+    bot.workspaceShared=data.workspaceShared===undefined ? prior?.workspaceShared ?? false : data.workspaceShared
+    check(typeof bot.workspaceShared==='boolean','请选择是否允许工作空间成员使用。')
+    if (bot.workspaceShared) {
+      check(bot.access.mode!=='private','仅自己可用的智能体不能共享到工作空间。')
+      check(device?.sharedProjects,'请先绑定支持隔离工作目录的 Client。',409)
+    }
     // An edited recipe requires fresh grants.
     if (prior) event.projects=rules.revokeAll(rules.byResource.all(bot.id))
     resources.save('bot',user.id,bot)
+    if (prior) recheck(WORKSPACE_SCOPE)
     return bot
   }
 
   function disable(device,event) {
     resources.save('runtime',device.owner,{...device.body,revoked:true,revokedAt:now()})
     event.projects=rules.revokeAll(rules.byDevice.all(device.id))
+    recheck(WORKSPACE_SCOPE)
     return {ok:true}
   }
 
@@ -120,6 +128,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
     const saved=catalog.manage(scope,path,data,origin)
     if (path==='bots') {
       resources.attach(user.id,p,'bot',saved,saved.deviceId)
+      recheck(WORKSPACE_SCOPE)
       event.projects=rules.revokeAll(rules.byResource.all(saved.id).filter(g=>!g.direct))
     }
     if (path==='skills') {

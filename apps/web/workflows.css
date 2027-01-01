@@ -1,4 +1,4 @@
-/* Project recipes and workspace templates use separate, explicit editors. */
+/* The page and the project drawer share the workflow preview and editor. */
 .wf-library, .wf-editor { font-size: 13px; }
 .wf-library .dialog-body { min-height: calc(100dvh - 140px); }
 :is(.wf-library,.wf-editor) :is(.dialog-head,.dialog-foot) { padding-block: 15px; }
@@ -106,3 +106,38 @@
 .wf-impact { display:grid; gap:5px; padding:12px 14px; background:var(--layer); border-radius:8px; overflow-wrap:anywhere; }
 .wf-impact summary { color:var(--muted); font-size:12px; cursor:pointer; }
 .wf-impact details[open] summary { margin-bottom:5px; }
+
+/* Keep a step handler with its label when a long chain wraps. */
+.wf-chip {
+  display: inline-flex; align-items: center; gap: 5px; min-width: 0;
+  border-radius: 999px; background: var(--surface); border: 1px solid var(--line);
+  padding: 2px 7px; min-height: 23px; color: var(--copy); font-size: 12px;
+}
+.wf-chip .icon { width: 13px; height: 13px; }
+.wf-chip small { background: var(--hover); padding: 1px 6px; border-radius: inherit; margin-right: -5px; max-width: 118px; }
+.wf-page { width: min(100%, 928px); margin: 28px auto; display: grid; gap: 20px; grid-template-columns: minmax(0,1fr); }
+.wf-page .wf-collection { border: 1px solid var(--line); border-radius: 11px; margin-top: 14px; }
+.wf-page .wf-empty { border: 0; background: var(--layer); border-radius: 10px; }
+.wf-page .wf-default { border: 1px solid var(--line); border-radius: 11px; }
+.wf-page section h3 { font-size: 16px; }
+.wf-page .wf-item { display: flex; align-items: flex-start; padding: 13px 14px; gap: 12px; }
+.wf-page .wf-preview { min-width: 0; flex: 1; }
+.wf-page .wf-preview summary { align-items: flex-start; }
+.wf-page .wf-preview summary > .icon { margin-top: 3px; }
+.wf-page .wf-preview summary > small { display: none; }
+.wf-page .wf-rule { display: inline; margin-left: 10px; }
+.wf-page .wf-route { margin-top: 8px; }
+.wf-page .wf-tools { margin: 0; max-width: 35%; row-gap: 4px; }
+.wf-page .wf-tools .wf-state { justify-content: flex-end; flex-basis: 100%; }
+.wf-page .wf-tools .hint { margin: 0; }
+.wf-page .wf-tools button { min-height: 25px; padding: 3px 7px; }
+.wf-page .wf-collection > .wf-empty { background: none; text-align: center; padding-block: 24px; }
+#topbar .wf-new-menu { width: min(260px,90vw); }
+#topbar .wf-new-menu .rail-label { padding-top: 9px; margin-top: 5px; border-top: 1px solid var(--line); }
+#topbar #new-workflow { padding: 5px 9px; font-size: 12px; min-height: 30px; }
+#topbar #new-workflow .icon { width: 14px; height: 14px; }
+@media (max-width: 820px) {
+  .wf-page .wf-item { display: block; }
+  .wf-page .wf-tools { max-width: 100%; margin-top: 9px; }
+  .wf-page .wf-tools .wf-state { justify-content: flex-start; flex-basis: auto; }
+}

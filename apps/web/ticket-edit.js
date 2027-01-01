@@ -116,7 +116,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const owner = select("负责人", "assigneeId", [["", ticket && !ticket.needsTriage && !ticket.assigneeId
     ? "未指派" : "未指派 · 待分配"], ...owners], ticket?.assigneeId ?? options.assigneeId ?? "", false)
   const mode = board.triageSettings?.mode
-  const automatic = !workspace && !ticket && (mode === "auto" || mode === "suggest")
+  const automatic = !ticket && (mode === "auto" || mode === "suggest")
   const message = automatic && h("div", "routing-notice", icon("triage"),
     hint(board.triageSettings.problem ? "分配助手需要重新配置，未指派工单将等候手动分配。" : mode === "auto"
       ? "留空负责人将触发自动" + (board.triageSettings.categorizes ? "分类和" : "") + "分配，可能直接指派成员或启动智能体、工作流。"
@@ -128,7 +128,6 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const save = submit(ticket ? "保存更改" : "创建工单")
   save.id = "save-ticket"
   const {acceptance} = text
-  if (workspace) acceptance.lastChild.placeholder = "提交人工交付前必填，说明如何验收"
   const prior = dependencies(board, ticket)
   const byId = new Map(board.tickets.map(t=>[t.id,t]))
   const candidates = board.tickets.filter(t=>{
@@ -147,10 +146,10 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
     candidates.length>0 && parent, fieldInputs(board,ticket))
   const more = ticket ? planning : h("details",{className:"ticket-option",open:!!(options.parentId || options.columnId || goalId)},
     h("summary","",icon("calendar"),"更多属性",h("span","",workspace ? "开始日期、标签与关联" : "开始日期、标签、目标与关联"),icon("chevron")),planning)
-  const dispatch = !ticket && !workspace ? createDispatch(board, owner, acceptance, save, prior) : null
+  const dispatch = !ticket ? createDispatch(board, owner, acceptance, save, prior) : null
   if (options.botId) {
     if (!dispatch || !Array.from(owner.lastChild.options).some(o => o.value === "bot:" + options.botId))
-      return ctx.toast("当前智能体暂时无法接单，请检查执行设备和项目接单设置。")
+      return ctx.toast("当前智能体暂时无法接单，请检查运行时和接单设置。")
     owner.lastChild.value = "bot:" + options.botId
     owner.lastChild.dispatchEvent(new Event("change",{bubbles:true}))
   }
@@ -197,7 +196,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
       if (options.focus) queueMicrotask(() => form.elements.namedItem(options.focus)?.focus())
     },
     watch: next => ticket ? next.tickets.find(t => t.id === ticket.id)?.version :
-      [next.triageSettings?.revision, dispatch?.changed(next), next.columnRevision],
+      [next.triageSettings?.revision, next.triageSettings?.inherited, dispatch?.changed(next), next.columnRevision],
     onSubmit: data => {
       const values = Object.fromEntries(data)
       readFields(board,ticket,values)
@@ -218,7 +217,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
           success: "已更新工单" }
       }
       if (!values.title.trim()) delete values.title
-      if (!workspace) values.routingRevision = board.triageSettings?.revision
+      values.routingRevision = board.triageSettings?.revision
       dispatch?.apply(values)
       const success = values.dispatch ? "已创建工单并派工" : values.assigneeId || automatic ? "工单已创建" : "已创建工单，进入待分配收件箱"
       return { ...command("tickets", values), success }

@@ -94,7 +94,7 @@ function distribute({ ctx, ticket }) {
     className:"triage-dialog",
     fields:[h("h3","triage-subject", ticket.title),
       h("div","triage-properties",person,level), field,
-      !shared && h("div","triage-choice",hint(!ticket.acceptance ? "派给智能体前需补充验收标准。" :
+      h("div","triage-choice",hint(!ticket.acceptance ? "派给智能体前需补充验收标准。" :
         blocked ? "前置工单验收后可派给智能体。" : "选择智能体或工作流，预览后派工。"),agent),
       hint(shared ? "工作空间所有成员可见。选择「留在待办」会移出待分配队列。" : "保存分类后仍可分配。选择「留在待办」会移出队列，保留原看板列。"),
       ["queued","running","suggested"].includes(b.routing?.[ticket.id]?.status) &&
@@ -107,7 +107,7 @@ function distribute({ ctx, ticket }) {
       const assigneeId = person.lastChild.value
       if (action === "defer" && !assigneeId) return {
         ...command(path + "/triage", { ...fields, decision:"defer" }), success:shared ? "已保存分类并留在待办" : "已保存分类并保留在原看板列" }
-      if (!shared && action === "route" && !assigneeId) {
+      if (action === "route" && !assigneeId) {
         if (!edited()) { next(ctx); return }
         return { ...command(path + "/edit", fields), success:"已保存分类", reopen:next }
       }
@@ -135,7 +135,7 @@ export function triageList(ctx, loadProject) {
   const scope = ctx.filters.triageScope ??= {}
   if (!projects.some(p => filterKey(p) === scope.project)) delete scope.project
   const shown = projects.filter(p => !scope.project || filterKey(p) === scope.project)
-  const managed = shown.filter(p => scopeActions(b,p.id)?.manage)
+  const destination = scope.project ? shown[0] : projects.find(p => unscoped(p.id))
   const inScope = new Set(shown.map(p => p.id))
   const pending = (b.triage ?? []).filter(t => inScope.has(t.projectId))
   const deferred = b.workIndex.filter(t => inScope.has(t.projectId) && t.status === "backlog" &&
@@ -154,20 +154,9 @@ export function triageList(ctx, loadProject) {
     const current = await loadProject({ projectId: project.id })
     if (current) routingSettings(current.ctx)
   }
-  const choose = () => {
-    if (managed.length === 1) return configure(managed[0])
-    ctx.dialog({
-      title: "分配助手 · 选择项目",
-      fields: [h("div", "results", managed.map(p => {
-        const item = button(p.name, "folder", () => configure(p), "result")
-        item.dataset.routingProject = p.id
-        return item
-      }))],
-      watch: next => [next.projects, next.projectActions],
-      live: next => next.closeModal(),
-    })
-  }
-  const settings = managed.length > 0 && button("分配助手", "triage", choose, "light", "triage-configure")
+  const settings = destination && scopeActions(b,destination.id)?.manage &&
+    button(unscoped(destination.id) ? "分配助手" : "项目分配助手", "triage",
+      () => configure(destination), "light", "triage-configure")
   const groups = new Map(shown.map(p => [p.id, []]))
   for (const row of items) groups.get(row.projectId).push(row)
 
@@ -191,7 +180,7 @@ export function triageList(ctx, loadProject) {
     return h("div", { className: "triage-row", "data-triage": row.id },
       priority(row.priority), open,
       button("指派给我", "person", mine, "quiet"), button("分配", "group", run(distribute), "light"),
-      !unscoped(row.projectId) && routingRun(row.routing, row.routingMode,
+      routingRun(row.routing, row.routingMode,
         run(({ ctx, ticket }, decision) => routingAction(ctx, ticket, decision, row.routing)), !row.hasAcceptance))
   }
 
@@ -201,7 +190,7 @@ export function triageList(ctx, loadProject) {
       h("span","grow"),projectMenu,settings),
     h("div","triage-intro",
       hint(scope.deferred ? "这些工单仍在待办，可送回待分配。" :
-        "先整理标签和优先级，再分配给成员。项目工单还可交给智能体或工作流。"),
+        "先整理标签和优先级，再分配给成员、智能体或工作流。"),
       h("small","",h("kbd","","J"),h("kbd","","K"),"上下选择")),
     !items.length && empty("triage",scope.deferred ? "没有暂缓分配的工单" : "没有待分配的工单",
       !projects.length ? "这里只显示你有派工权限的项目。" :

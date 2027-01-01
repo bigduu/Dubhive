@@ -51,6 +51,7 @@ function summary(board,item) {
       ["skill","localSkill","bot"].includes(item.kind) && fact("版本",version(item)),
       item.kind === "runtime" ? fact("执行端",harnesses(item)) : fact("运行时",runtime(item)),
       item.kind === "bot" && fact("模型",item.modelId || "执行端默认"),
+      item.kind === "bot" && item.canEdit && fact("工作空间派工",board.library.bots.find(b=>b.id===item.id)?.workspaceShared ? "按调用范围共享" : "仅自己"),
       chips("Skill",item.skills), chips("MCP",item.mcp), chips("工具",item.tools)))
 }
 

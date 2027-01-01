@@ -146,3 +146,62 @@ test('one workspace Client can enroll before project creation and run two isolat
     rmSync(root,{recursive:true,force:true})
   }
 })
+
+test('a single detached Client runs chat, Triage and the chosen ticket in three different ACP workspaces',async()=>{
+  const root = mkdtempSync(join(tmpdir(),'dubhive-client-detached-'))
+  const server = createServer({home:join(root,'server'),port:0})
+  const home=join(root,'client'), workspace=join(root,'original'), config=join(root,'config.json')
+  const log=join(root,'trace.jsonl'), answer=join(root,'reply.txt')
+  const journal=openJournal(home)
+  try {
+    mkdirSync(workspace)
+    writeFileSync(config,JSON.stringify({
+      harness:{name:'Local',command:process.execPath,args:[join(import.meta.dir,'client-peer.js'),'delivery',log,answer]},
+    }))
+    const owner=connection(server)
+    await owner.request('setup',{name:'管理员',password:uid()})
+    const post=(path,data)=>owner.request(path,{operationId:uid(),...data})
+    const {code}=await post('library/pair')
+    await setup(journal,{server:server.url,name:'本机',code,workspace,config})
+    const profile=journal.profile()
+    const {client}=connection(server,profile.token)
+    const poll=async()=> (await client('poll',{sessions:true,nativeSessions:true,sharedProjects:true})).job
+    expect(await poll()).toBeNull()
+    const create=name=>post('library/bots',{name,instructions:name,deviceId:profile.deviceId,workspaceShared:true})
+    const router=await create('自动分流'), writer=await create('文档编辑')
+    const run=async reply=>{
+      const job=await poll()
+      expect(job.bindingId).toBeTruthy()
+      expect(job.bindingId).not.toBe(profile.deviceId)
+      expect(job.git).toBeUndefined()
+      writeFileSync(answer,reply)
+      await execute(journal,profile,job)
+      expect(journal.previous(localKey(job.bindingId,job.thread.id)).status).toBe('completed')
+      return job
+    }
+    await post('workspace/chats/send',{botId:writer.id,botRevision:1,message:'私人对话内容'})
+    const chat=await run('原始私聊')
+    await post('workspace/tickets/triage-settings',{mode:'auto',revision:0,botId:router.id,botRevision:1,
+      targets:[{kind:'bot',id:writer.id,revision:1}]})
+    const ticket=await post('workspace/tickets',{title:'文档整理',acceptance:'列出三点'})
+    const route=await run(JSON.stringify({choice:'T1',reason:'由编辑负责'}))
+    const task=await run('已完成三项整理')
+    expect(chat.id).toStartWith('chat-')
+    expect(route.id).toStartWith('route-')
+    expect(task.thread.ticketId).toBe(ticket.id)
+    for (const job of [route,task]) expect(job.prompt).not.toContain('私人对话内容')
+    const board=await owner.request('board?scope=workspace')
+    expect(board.tickets.find(t=>t.id===ticket.id).status).toBe('review')
+    expect(board.assignments[0].summary).toBe('已完成三项整理')
+    const calls=readFileSync(log,'utf8').trim().split('\n').map(row=>JSON.parse(row))
+    const opened=calls.filter(row=>row.method==='session/new')
+    expect(opened).toHaveLength(3)
+    expect(new Set(opened.map(row=>row.sessionId)).size).toBe(3)
+    expect(new Set(opened.map(row=>row.params.cwd)).size).toBe(3)
+    for (const row of opened) expect(row.params.cwd).toContain('/client/workspaces/')
+  } finally {
+    journal.close()
+    await server.stop()
+    rmSync(root,{recursive:true,force:true})
+  }
+})

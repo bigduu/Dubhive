@@ -20,7 +20,7 @@ import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from
 import { disconnect, subscribe, updateFeeds, agents } from "./live.js"
 import { isDragging, cancelDrag } from "./dnd.js"
 import { editColumns, workflow } from "./columns.js"
-import { workflowLibrary } from "./workflows.js"
+import { workspaceWorkflows, workflowLibrary } from "./workflows.js"
 import { configureAgent, renderSettings } from "./settings.js"
 import { allViews, isCollection, viewState } from "./saved-views.js"
 import { ticketModes, shape } from "./view-model.js"
@@ -60,7 +60,7 @@ function resolveView(params) {
 }
 const requested = resolveView(new URL(location.href).searchParams)
 let libraryProject = requested === "workflows" ? projectId : null
-let tab = Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
+let tab = libraryProject ? "overview" : Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
 const needsLibrary = key => Object.hasOwn(libraryTabs,key) || key==="teams" || key==="personal"
 const hubKey = view => view === "personal" ? "chat" : view === "documents" ? "doc" : null
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
@@ -411,7 +411,7 @@ function navigate(name) {
   menu(false)
   closeModal()
   tab = name
-  chooseProject(projectId)
+  chooseProject(name === "workflows" ? null : projectId)
   if (hubKey(tab)) return selectInHub(null,hubKey(tab),null)
   if ((needsLibrary(tab) && !board.library) || board.projectId !== projectId) return refresh(true)
   display()
@@ -598,13 +598,14 @@ function display() {
     const choices = Object.entries(workspace).filter(([key]) => key !== "teams" || board.user.admin)
       .map(([key, [label, glyph]]) => navigation(label, glyph, () => navigate(key), key === tab))
     topbar.append(popup(titleButton, h("div", "view-choices", choices)))
-    if (!hubKey(tab) && !ctx.view && tab !== "views" && !Object.hasOwn(libraryTabs,tab)) {
+    if (!hubKey(tab) && !ctx.view && tab !== "views" && tab !== "workflows" && !Object.hasOwn(libraryTabs,tab)) {
       topbar.append(tool("搜索工作空间", "search", () => findWork(ctx)), h("span", "grow"))
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
   }
   const content = Object.hasOwn(libraryTabs, tab) ? [libraryPage(ctx,topbar)] : ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "notifications" ? notificationPage(ctx)
+    : tab === "workflows" ? [workspaceWorkflows(ctx,topbar)]
     : tab === "personal" ? [personalPage(ctx,topbar)]
     : tab === "documents" ? documentsPage(ctx,topbar,$("#rail"))
     : tab === "chat" ? [chatPage(ctx)]

@@ -24,6 +24,10 @@ export function harnessFor(device, id) {
 // an approval. The directory still needs to display device health separately.
 export function mayInvoke(board, target) {
   const steps = target.steps ?? target.workflow?.steps ?? [target]
+  if (board.projectId === null && board.scope === "workspace") {
+    const allowed = new Set(board.bots.filter(bot => bot.canInvoke !== false).map(bot => bot.id))
+    return steps.every(step => allowed.has(step.botId))
+  }
   const blocked = new Set(board.bots.filter(bot => bot.canInvoke === false).map(bot => bot.id))
   return steps.every(step => !blocked.has(step.botId))
 }

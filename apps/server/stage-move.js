@@ -6,16 +6,16 @@ const stageOf = step => 'step:' + (step.boardStage || step.name)
 // A lane is a constraint on an existing command, never a ticket state.
 // Validate the exact preview in the same immediate transaction as the normal
 // command, after checking the actor, receipt and current ticket version.
-export function verifyStageMove({ store, controls, rules }, board, ticket, action, input) {
+export function verifyStageMove({ store, controls, rules, workflows }, board, ticket, action, input) {
   const { projectId:p } = board
   const move = input.stageTarget
   check(move && typeof move.lane === 'string', '请选择目标阶段。')
   const invalid = '目标阶段与当前流程不符，请刷新并重新确认。'
   if (action === 'dispatch') {
-    const selected = store.all(p, 'workflow-settings')[0]
+    const selected = workflows.settings(p)
     check(selected?.defaultId && selected.defaultId === input.workflowId, '默认工作流已变化，请重新确认。', 409)
     current(selected.revision, move.settingsRevision)
-    const flow = store.get(p, 'workflow', selected.defaultId)
+    const flow = workflows.lookup(p, selected.defaultId)
     current(flow.revision, input.workflowRevision)
     const intake = controls.intake(p)
     current(intake.revision, move.intakeRevision)

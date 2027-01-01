@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, distinct, field, list } from './data.js'
 import { compatible } from './git.js'
 import { priorities } from './projects.js'
@@ -71,11 +72,35 @@ function parse(summary, settings) {
 }
 
 export function createRoutingPolicy(db, store, access, workflows) {
+  const manager = (p, actor) => p === WORKSPACE_SCOPE
+    ? !!db.query('SELECT 1 FROM access_users WHERE id=? AND admin AND NOT disabled').get(actor)
+    : access.allowed(actor,p,'manage')
+
   function settings(p) {
-    return (p && store.all(p, 'routing-settings')[0]) || disabled()
+    const local = p && store.all(p,'routing-settings')[0]
+    if (!p || p===WORKSPACE_SCOPE || (local && local.mode!=='inherit')) return local || disabled()
+    const shared = store.all(WORKSPACE_SCOPE,'routing-settings')[0]
+    const revision = (local?.revision ?? 0) + (shared?.revision ?? 0)
+    const off = { ...disabled(), inherited:true, revision }
+    if (!shared || shared.mode==='off') return off
+    if (shared.problem) return {...off,problem:'工作空间分流配置需要重新确认。'}
+    // Inherit the rule, never the ability to invoke a different context.
+    // A missing grant leaves new tickets for manual triage.
+    try {
+      const botId = workflows.projectAgent(p,shared.botId,shared.botRevision)
+      const targets = shared.targets.map(t=> t.kind==='bot'
+        ? {...t,id:workflows.projectAgent(p,t.id,t.revision)} : t)
+      const effective = {...shared,inherited:true,revision,botId,targets}
+      bindings(p,effective)
+      return effective
+    } catch (error) {
+      if (![403,404,409].includes(error.status)) throw error
+      return {...off,problem:'缺少项目授权或可用的分流目标，已保留人工分配。'}
+    }
   }
 
   function agent(p, bot) {
+    if (p === WORKSPACE_SCOPE) check(bot.workspaceShared && !bot.missingBinding,'分流需要已允许工作空间派工的智能体。',409)
     check(bot.deviceId, '分流需要已绑定设备的智能体。', 409)
     const device = store.get(p, 'device', bot.deviceId)
     check(!device.revoked, '分流所需设备已停用。', 409)
@@ -89,14 +114,14 @@ export function createRoutingPolicy(db, store, access, workflows) {
 
   function permitted(p, target, actor) {
     if (target.kind === 'member') return true
-    const steps = target.kind === 'workflow' ? store.get(p, 'workflow', target.id).steps : [{ botId: target.id }]
+    const steps = target.kind === 'workflow' ? workflows.lookup(p,target.id).steps : [{ botId: target.id }]
     return steps.every(step => canInvoke(store.get(p, 'bot', step.botId), actor))
   }
 
   function options(p, actor) {
     if (!p) return { agents: [], targets: [] }
     const agents = eligible(store.all(p, 'bot').filter(bot => canInvoke(bot, actor)), bot => agent(p, bot).bot)
-    const flows = eligible(store.all(p, 'workflow'), flow => workflow(p, flow))
+    const flows = eligible(workflows.list(p), flow => workflow(p, flow))
     const targets = [
       ...dispatchMembers(db, p).map(member => ({ kind: 'member', ...member })),
       ...agents.map(bot => ({ kind: 'bot', ...bot })),
@@ -106,7 +131,7 @@ export function createRoutingPolicy(db, store, access, workflows) {
   }
 
   function bindings(p, policy) {
-    check(access.allowed(policy.actor, p, 'manage'), '分流配置人已无项目管理权限。', 403)
+    check(manager(policy.inherited ? WORKSPACE_SCOPE : p,policy.actor), '分流配置人已无管理权限。', 403)
     check(['suggest', 'auto'].includes(policy.mode), '项目未启用智能分流。', 409)
     const bot = store.get(p, 'bot', policy.botId)
     current(bot.revision, policy.botRevision)
@@ -142,9 +167,14 @@ export function createRoutingPolicy(db, store, access, workflows) {
   // must remain possible after a selected device or project member disappears.
   function configure(p, user, input) {
     fields(input, ['operationId', 'revision', 'mode', 'botId', 'botRevision', 'instructions', 'targets', 'labelOptions', 'autoPriority'])
-    check(access.allowed(user.id, p, 'manage'), '仅项目管理员可配置分流。', 403)
+    check(manager(p,user.id), '仅管理员可配置分流。', 403)
     current(settings(p).revision, input.revision)
     const next = { ...disabled(), mode: input.mode, actor: user.id, revision: input.revision + 1 }
+    if (input.mode === 'inherit') {
+      check(p!==WORKSPACE_SCOPE,'工作空间无上级分流规则。')
+      store.put(p,'routing-settings',next)
+      return settings(p)
+    }
     if (input.mode !== 'off') {
       check(['suggest', 'auto'].includes(input.mode), '分流模式无效。')
       for (const item of list(input.targets, '分流目标', 32)) {

@@ -56,7 +56,7 @@ function cellEditor(ctx,items,initial) {
     title:initial?"编辑"+fields[initial]:"批量编辑 "+items.length+" 张工单",
     eyebrow:row ? row.code+" · "+row.project : "已选择 "+rows.length+" 张工单",
     fields:[row && h("strong","",row.title),!initial && what,control,
-      items.some(t=>t.needsTriage && !unscoped(t.projectId)) && hint("修改待分配工单将接管它当前的智能分配。")],
+      ctx.board.triage.some(t=>ids.has(t.id) && t.routingMode) && hint("修改待分配工单将接管它当前的智能分配。")],
     actions:[submit("保存更改")],
     watch:b=>b.workIndex.filter(t=>ids.has(t.id)).map(t=>[t.id,t.version,t.status,scopeActions(b,t.projectId)?.dispatch]),
     onSubmit:form=>{

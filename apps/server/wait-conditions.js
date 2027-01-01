@@ -1,9 +1,8 @@
 import { check, current, field } from './data.js'
-import { createDispatch } from './dispatch.js'
 
 // Conditions only determine readiness. The caller authorizes and dispatches
 // in the same write transaction, using the ordinary dispatch/continue commands.
-export function createWaitConditions(db, store, access) {
+export function createWaitConditions(db, store, access, continuation) {
   // New direct children join the wait. Detaching an unfinished child must not
   // silently satisfy it, even when the project was paused during the edit.
   db.exec(`CREATE INDEX IF NOT EXISTS wait_children ON entities(project,json_extract(body,'$.parentId'))
@@ -36,7 +35,6 @@ export function createWaitConditions(db, store, access) {
   const step = db.query(`SELECT body FROM entities WHERE kind='assignment' AND project=? AND json_extract(body,'$.ticketId')=?
     AND json_extract(body,'$.workflow.runId')=? AND json_extract(body,'$.workflow.index')=?
     AND json_extract(body,'$.summary') IS NOT NULL ORDER BY rowid DESC LIMIT 1`)
-  const { continuation } = createDispatch(db, store, access)
 
   function member(p, key) {
     check(access.allowed(key,p,'dispatch') || access.allowed(key,p,'review'), '指定成员没有当前项目的评论权限。',409)

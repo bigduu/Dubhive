@@ -21,9 +21,15 @@ const pending = ['scheduled', 'queued']
 const active = ['running', 'unknown']
 const requiresNative = a => a.nativeSessions || a.thread?.previousId
 const hasRoute = flow => flow.index + 1 < flow.steps.length || flow.steps[flow.index].onFailure != null
-const publicAssignment = ({ prompt, claimId, actor, sessions, nativeSessions, sessionId, ...visible }) =>
-  ({ ...visible, ...(!sessions && sessionId && { sessionId }),
-    ...(visible.pendingReview && { returnIndex: returnStep(visible.workflow) }) })
+function publicAssignment(p, { prompt, claimId, actor, sessions, nativeSessions, sessionId, ...visible }) {
+  if (visible.pendingReview) visible.returnIndex = returnStep(visible.workflow)
+  if (p === WORKSPACE_SCOPE) {
+    // Work products are shared. The owner's execution recipe stays in the library.
+    return {...visible,skills:[],projectSkills:[],mcp:[]}
+  }
+  if (!sessions && sessionId) visible.sessionId = sessionId
+  return visible
+}
 
 // Creation can authorize one exact target, never schedules or context attachments.
 const createAndDispatchFields = new Set(['operationId', 'title', 'description', 'acceptance', 'goalId', 'priority',
@@ -75,6 +81,11 @@ export function createWork(db, store, access, workflows, rules) {
 
   // Time-based state is materialized at read and claim boundaries. No timer
   // may launch an agent or bypass the current actor and device authorizations.
+  function stillAuthorized(p,a) {
+    const bot = store.get(p, 'bot', a.botId)
+    return canInvoke(bot,a.actor) && (p !== WORKSPACE_SCOPE ||
+      (a.botRevision === bot.revision && a.deviceId === bot.deviceId))
+  }
   function reconcile(p, deviceId = null) {
     const items = []
     for (const { body } of openWork.all(p, deviceId)) {
@@ -89,8 +100,9 @@ export function createWork(db, store, access, workflows, rules) {
           continue
         }
         if (a.status === 'scheduled' && Date.parse(a.runAt) <= Date.now()) update(p, a, 'queued')
-      } else if (!a.authorityLost && (!allowed || !canInvoke(store.get(p, 'bot', a.botId), a.actor))) {
+      } else if (!a.authorityLost && (!allowed || !stillAuthorized(p,a))) {
         a.authorityLost = true
+        if (p===WORKSPACE_SCOPE) a.stopRequest ??= {by:'工作空间',at:now(),reason:'智能体或设备权限已变化。'}
         a.notice = '派工人或设备授权已变化，原任务可能仍在执行，请核对原执行端。'
         update(p, a, 'unknown')
       } else if (a.workflow && !a.handoffStopped && hasRoute(a.workflow)) {
@@ -150,10 +162,10 @@ export function createWork(db, store, access, workflows, rules) {
         if (selected) selected.source.canContinue = true
       }
     }
-    const restricted = new Set(store.all(p,'bot').filter(bot=>bot.access?.mode &&
+    const restricted = new Set(p === WORKSPACE_SCOPE ? [] : store.all(p,'bot').filter(bot=>bot.access?.mode &&
       bot.access.mode!=='project' && !(canDispatch && canInvoke(bot,scope?.user?.id))).map(bot=>bot.id))
     const deliveries = assignments.map(a=>{
-      const item=publicAssignment(a)
+      const item=publicAssignment(p,a)
       if (!restricted.has(a.botId)) return item
       delete item.sessionId
       return {...item,skills:[],projectSkills:[],mcp:[]}
@@ -228,7 +240,7 @@ export function createWork(db, store, access, workflows, rules) {
       const id = context?.id ?? WORKSPACE_SCOPE
       const actions = {
         dispatch: access.allowed(user.id, id, 'dispatch'),
-        manage: access.allowed(user.id, id, 'manage'),
+        manage: context ? access.allowed(user.id, id, 'manage') : user.admin,
       }
       if (context) projectActions[id] = actions
       else workspaceActions = actions
@@ -292,7 +304,6 @@ export function createWork(db, store, access, workflows, rules) {
 
   function createTicket({ projectId: p, user, boardColumns, manualIntake, squadPlanId }, input) {
     const target = initialDispatch(input)
-    check(!target || p !== WORKSPACE_SCOPE, '请在有授权的项目中派工。', 403)
     if (target) check(!controls.intake(p).paused, '项目已暂停接单，请恢复后再创建并派工。', 409)
     const created = planning.save(p, user, input, null, manualColumn(boardColumns, input.columnId))
     if (!target) {
@@ -325,7 +336,7 @@ export function createWork(db, store, access, workflows, rules) {
       if (path === 'tickets') return createTicket(board, input)
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
-      if (Object.hasOwn(input, 'stageTarget')) verifyStageMove({ store, controls, rules }, board, t, action, input)
+      if (Object.hasOwn(input, 'stageTarget')) verifyStageMove({ store, controls, rules, workflows }, board, t, action, input)
       if (action === 'routing') return routing.decide(p, t, user, input)
       if (action === 'triage' || action === 'edit') {
         const result = action === 'edit' ? planning.save(p, user, input, t) : planning.triage(p, t, user, input)
@@ -337,12 +348,12 @@ export function createWork(db, store, access, workflows, rules) {
       if (['submit', 'dispatch', 'continue'].includes(action)) routing.override(p, t, user)
       if (action === 'submit') return planning.submit(p, t, user, input)
       if (action === 'dispatch' || action === 'continue') planning.ready(p, t)
-      if (action === 'dispatch') return publicAssignment(dispatch.start(p, t, input, user.id, board))
+      if (action === 'dispatch') return publicAssignment(p,dispatch.start(p, t, input, user.id, board))
       if (action === 'continue') check(t.assignmentId, '此工单还没有可继续的派工。', 409)
       const a = store.get(p, 'assignment', t.assignmentId)
       if (action === 'interrupt') return controls.requestStop(p, a, user, input)
       if (action === 'resolve') return controls.resolve(p, a, user, input)
-      if (action === 'continue') return publicAssignment(dispatch.followUp(p, t, a, input, user.id, board.automaticReturn))
+      if (action === 'continue') return publicAssignment(p,dispatch.followUp(p, t, a, input, user.id, board.automaticReturn))
       if (action === 'stop') {
         if (a.status==='waiting' && a.autonomy) return squad.stop(p,a,user,input)
         check(a.workflow && active.includes(a.status) && !a.handoffStopped &&
@@ -551,6 +562,6 @@ export function createWork(db, store, access, workflows, rules) {
     const { plan, target } = dispatch.targets(project, input, actor)
     return plan?.name ?? target.botName
   }
-  return { snapshot, command, client, recheck, portfolio, progress, subscription, previewDispatch,
+  return { snapshot, command, client, recheck, portfolio, progress, subscription, previewDispatch, continuation:dispatch.continuation,
     holdRouting: (p, ticket, user) => routing.override(p, ticket, user, '已设置等待条件，停止自动分配。') }
 }

@@ -1,4 +1,4 @@
-/* Project-scoped assignment settings */
+/* Workspace and project assignment settings */
 #triage-settings, #triage-configure { gap: 7px; }
 #triage-settings .icon, #triage-configure .icon { color: var(--accent); }
 .routing-mode { border-left: 1px solid var(--border); padding-left: 7px; font-size: 12px; color: var(--muted); }

@@ -184,6 +184,8 @@ test("suggest, take over and auto-assign tickets, bypassing Triage for explicit 
   assert.deepEqual(adjusted.labels, ["发版"])
   await page.setViewportSize(desktop)
   await inbox.click()
+  await page.getByRole("combobox", {name:"筛选项目"}).click()
+  await page.getByRole("option", {name:project.name,exact:true}).click()
   await page.locator("#triage-configure").click()
   await choose("分配方式", "自动执行")
   assert.equal(await modal.locator(".routing-label-chip").count(), 3)

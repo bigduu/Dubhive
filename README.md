@@ -36,7 +36,7 @@ The MVP initializes the current SQLite schema directly. There is no automatic im
 - **个人对话** opens your private history. Start with your own workspace agent on a Client that supports isolated working directories. Selecting an authorized project starts a separate conversation with its own native session and directory. Other members cannot read the chat. Turning a reply into a ticket shares only the fields you confirm.
 - **知识库** lets you share documents with all active workspace members, keep them private or restrict them to a project. Workspace documents can be edited by their creator or a workspace administrator. Project documents follow project permissions.
 
-- **新建工单** defaults to **无项目** from the workspace and to the current project from a project page. All active members can see, edit, assign, submit and review workspace tickets. Agent dispatch and workflows require an authorized project. Switching the destination keeps text, dates, labels and priority and clears the assignee, dispatch confirmation and project-specific fields.
+- **新建工单** defaults to **无项目** from the workspace and to the current project from a project page. All active members can see, edit, assign, submit and review workspace tickets. You can dispatch to your own agent or an agent shared with you, or select a workspace workflow. Only the initiating dispatcher can resume a workspace ticket session. Private chats never become ticket history. Switching the destination keeps text, dates, labels and priority and clears the assignee, dispatch confirmation and project-specific fields.
 
 ## Coordinate human work and agent execution
 
@@ -58,9 +58,13 @@ Messages, replies and tool activity are private to the initiating account in Dub
 
 Resource owners can restrict invocation to an agent's owner or selected dispatchers. Existing agents default to project dispatchers. Ownership never grants project permissions. Checks cover chat, direct assignment, every workflow step, Triage and continuation. Shared ticket history retains project visibility.
 
-## Configure a project Triage Agent
+## Workspace workflows and Triage
 
-Open **智能体 → 分配助手** as a project manager, or choose the project from **待分配 · Triage**. Each project starts with routing off. Select a classifier bound to a non-Git device, describe the routing rules and allow up to 32 targets. Add a short specialty for each project dispatcher, direct text agent or bound workflow. Git workflows are supported. The classifier itself cannot be a target or participate in a target workflow.
+Use **工作流** in the sidebar to manage reusable text workflows. Workspace administrators can choose a default, add human steps and route failures back to an earlier step. Owners opt agents into **允许工作空间派工** in the agent editor. Invocation restrictions still apply. Git checkouts, repository access and CI require a project.
+
+A project follows the workspace default when every step has a current project grant and each named reviewer has review access. Project managers can choose a different default or restore inheritance. Granting a project access does not enable workspace sharing, and sharing an agent does not grant a project access.
+
+Open **待分配 · Triage** as a workspace administrator to configure the workspace rule. Routing starts off. Project managers can override the rule, turn it off or follow the workspace again. Missing permissions or an unavailable target leave the ticket for manual triage. Select a classifier bound to a non-Git device, describe the routing rules and allow up to 32 targets. Add a short specialty for each project dispatcher, direct text agent or bound workflow. Project rules also support Git workflows. The classifier itself cannot be a target or participate in a target workflow.
 
 Optionally add up to 32 allowed labels (24 characters each) in **可用标签** and enable **评估优先级**. Both features start disabled. The classifier sees the label catalog. Existing ticket labels stay private and are preserved. The assistant can add labels up to the 12-label ticket limit and fill an unset priority. For example, allow “Client” and “Bug” and ask the assistant to tag client crashes with both labels, mark them high priority and select the engineering workflow. Use suggestion mode to review each decision.
 

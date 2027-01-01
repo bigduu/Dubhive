@@ -72,8 +72,8 @@ export function workspaceTicket(ctx, initialProjectId = null, repeat = false) {
     priority.lastChild.options[0].text = "无优先级"
     priority.prepend(icon("levels"))
     const shared = unscoped(board?.projectId)
-    owner.lastChild.title = shared ? "指派给工作空间成员" : "指派给成员、智能体或工作流"
-    text.acceptance.lastChild.placeholder = shared ? "添加验收标准（人工交付时必填）" : "添加验收标准（派工时必填）"
+    owner.lastChild.title = "指派给成员、智能体或工作流"
+    text.acceptance.lastChild.placeholder = "添加验收标准（派工时必填）"
     assignee.replaceChildren(owner)
     controls.replaceChildren(priority, dueDate)
     scope.replaceChildren(...[message, plan, more, prior].filter(Boolean))

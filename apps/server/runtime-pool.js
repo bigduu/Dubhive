@@ -5,6 +5,12 @@ import { check, current } from './data.js'
 // resolution. The machine heartbeat belongs to its physical registration,
 // not to any specific alias, and stops being visible after withdrawal.
 export function runtimeSeen(db,project) {
+  if (project===WORKSPACE_SCOPE) {
+    const rows=db.query(`SELECT c.binding,d.seen FROM workspace_chat_bindings c JOIN devices d ON d.device=c.device
+      JOIN workspace_resources r ON r.id=c.device AND r.owner=c.owner JOIN access_users u ON u.id=r.owner
+      WHERE NOT u.disabled AND NOT json_extract(r.body,'$.revoked') AND json_extract(r.body,'$.sharedProjects')`).all()
+    return new Map(rows.map(r=>[r.binding,r.seen]))
+  }
   const rows = db.query(`SELECT g.binding,d.seen FROM resource_grants g JOIN devices d ON d.device=g.device
     WHERE g.target=? AND g.revokedAt IS NULL AND g.binding IS NOT NULL AND g.kind IN ('runtime','bot')
       AND (g.binding<>g.device OR (g.kind='runtime' AND g.target=d.project))`).all(project)
@@ -51,8 +57,11 @@ export function runtimePool(db, store, policy, chats) {
       const enabled = !!row.enabled && !device.revoked && !auth.device.revoked
       scopes.push({project:row.target,device,legacy,enabled})
     }
-    const personal = chats.workspaceLane(auth.device)
-    if (personal) scopes.push(personal)
+    const lane = (auth.device.sharedProjects || key) && store.resources.binding(home)
+    if (lane && (auth.device.sharedProjects || key===lane)) {
+      const device = store.get(WORKSPACE_SCOPE,'device',lane)
+      scopes.push({project:WORKSPACE_SCOPE,device,legacy:false,enabled:!device.revoked})
+    }
     const active = scopes.filter(s=>s.enabled)
     const busy = active.find(s=>running.get(s.project,s.device.id))
     const invoke = (scope,body=b) => {
@@ -96,7 +105,6 @@ export function runtimePool(db, store, policy, chats) {
     check(scope.enabled || op==='poll' || op==='report','共享授权已失效。',403)
     if (!scope.legacy || !scope.enabled) {
       const kind = job.id?.startsWith?.('chat-') ? 'chat-turn' : job.id?.startsWith?.('route-') ? 'routing' : 'assignment'
-      check(scope.project !== WORKSPACE_SCOPE || kind === 'chat-turn','没有此对话请求。',404)
       const item = store.get(scope.project,kind,job.id)
       check(item.deviceId===scope.device.id,'没有此任务。',404)
       current(item.generation,job.generation)
@@ -108,7 +116,10 @@ export function runtimePool(db, store, policy, chats) {
         if (op==='report' && !item.claimId && b.status==='not_started') return {ok:true}
         if (op==='report' && scope.legacy && item.claimId) return invoke({...scope,device:{...scope.device,revoked:true}})
         if (op==='report' && b.status!=='running' && item.claimId && item.claimId===b.claimId) {
-          if (kind==='chat-turn' && (item.cancelled || scope.project===WORKSPACE_SCOPE)) return invoke(scope)
+          // Keep the claim and session checks for a previously started detached
+          // job. A revoked device can acknowledge a stop or return a receipt,
+          // but cannot launch the next workflow step.
+          if (scope.project===WORKSPACE_SCOPE || (kind==='chat-turn' && item.cancelled)) return invoke(scope)
           if (kind==='assignment' && item.stopRequest) {
             if (['stopped','not_started','unknown'].includes(b.status)) return invoke(scope)
             // A late delivery proves the interrupted turn has ended. Drain the

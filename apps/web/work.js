@@ -163,7 +163,8 @@ function prepare(ctx, previous, ticket, move) {
   const devices = b.devices.filter(d => !d.revoked)
   const bots = bindings(b)
   const picker = workflowPicker(ctx, bots)
-  const makeAgent = can("manage") && button("新建智能体", "plus", () => ctx.newAgent((fresh, id) => {
+  const shared = unscoped(b.projectId)
+  const makeAgent = shared ? null : can("manage") && button("新建智能体", "plus", () => ctx.newAgent((fresh, id) => {
     if (fresh.tab !== "ticket" || move) detail(fresh, ticket.id, move)
     const field = document.querySelector('#modal[open] [name=botId], #ticket-detail [name=botId]')
     if (field && fresh.board.bots.find(b => b.id === id)?.deviceId) {
@@ -174,6 +175,14 @@ function prepare(ctx, previous, ticket, move) {
     }
   }), "quiet", "dispatch-agent")
   if (!bots.size) {
+    if (shared) {
+      const manage = button("管理智能体", "arrow", () => navigate("agents"), "light", "dispatch-agent")
+      return {
+        fields: [h("div", "agent-empty", h("span", "hint grow",
+          "尚无可派工的智能体。可创建自己的智能体，或请所有者开启「允许工作空间派工」。"), manage)],
+        actions: [],
+      }
+    }
     const limited = b.bots.some(bot => bot.canInvoke === false)
     const message = limited ? "暂无你可以调用的智能体，请联系项目管理员确认调用权限。" :
       can("manage") ? "派工前需要将智能体绑定到可用的执行端。" : "请联系项目管理员绑定可用的执行端。"
@@ -193,7 +202,7 @@ function prepare(ctx, previous, ticket, move) {
   const target = select("执行智能体", "botId", [["", "选择智能体和执行位置"], ...direct.map(bot =>
     [bot.id, [bot.name + " v" + bot.revision, bot.harness.name, bot.device.machine, bot.device.name].filter(Boolean).join(" · ")])])
   const notes = b.knowledge.length ? h("fieldset", "choices",
-    h("legend", "", "附加知识（可选，最多 8 条、合计 24 KB）"),
+    h("legend", "", (shared ? "附加工作空间共享文档" : "附加知识") + "（可选，最多 8 条、合计 24 KB）"),
     b.knowledge.map(note => h("div", "note-choice",
       choice("knowledgeIds", note.id, false, note.title + " v" + note.revision),
       h("details", "", h("summary", "", "查看"), h("p", "prose", note.content))))) : null
@@ -201,7 +210,7 @@ function prepare(ctx, previous, ticket, move) {
   const date = field("预约时间（本机时区）", "runAt", { type: "datetime-local", step: 1 })
   const info = h("div", "stack")
   const extras = h("div", "stack dispatch-extras",
-    b.overview && h("div", "note-choice",
+    !shared && b.overview && h("div", "note-choice",
       choice("overview", "yes", false, "附加项目概述"),
       h("details", "", h("summary", "", "查看"), h("p", "prose", b.overview))),
     notes, scheduled, date,
@@ -235,7 +244,7 @@ function prepare(ctx, previous, ticket, move) {
   scheduled.onchange = target.onchange = picker.selector.onchange = update
   update()
   return {
-    fields: [h("div", "row", h("h3", "grow", "派工设置"), !move && squadEntry(ctx,ticket), picker.manage, makeAgent),
+    fields: [h("div", "row", h("h3", "grow", "派工设置"), !move && !shared && squadEntry(ctx,ticket), picker.manage, makeAgent),
       h("div","dispatch-target",picker.field,target), info, extras],
     actions: [send],
     payload: values => {
@@ -248,7 +257,7 @@ function prepare(ctx, previous, ticket, move) {
       const selection = flow ? { workflowId: flow.id, workflowRevision: flow.revision }
         : { botId: bot.id, botRevision: bot.revision }
       const data = { ...selection, knowledgeIds, knowledgeRevisions }
-      if (values.has("overview")) data.overviewRevision = b.profiles[b.projectId].revision
+      if (!shared && values.has("overview")) data.overviewRevision = b.profiles[b.projectId].revision
       if (values.has("scheduled")) {
         const at = new Date(values.get("runAt"))
         if (!(at.getTime() > Date.now())) throw new Error("请选择未来的时间。")
@@ -295,16 +304,16 @@ export function ticketActions(ctx, id, move) {
     !move && ticket.canEdit && button("编辑工单", "edit", () => editTicket(ctx, ticket), "quiet", "edit-ticket")),
     attributes(ticket),
     (b.ticketFields || []).map(f=>ticket.attributes?.[f.id] && hint(f.name+" · "+ticket.attributes[f.id])),
-    !move && !unscoped(b.projectId) && h("div", { className: "ticket-routing", hidden: true }),
+    !move && h("div", { className: "ticket-routing", hidden: true }),
     ticket.description && h("p", "prose", ticket.description),
     preconditions.length > 0 && h("div", "prerequisites", h("h3", "", "前置工单"),
       preconditions.map(t => button([h("code", "", number(t)), h("span", "truncate grow", t.title), ticketState(b, t)],
         t.status === "accepted" ? "accept" : "lock", event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "board", event), "quiet"))),
     h("div", "requirements", h("h3", "", "验收标准"), ticket.acceptance
-      ? h("p", "prose", ticket.acceptance) : hint(unscoped(b.projectId) ? "请在人工交付前填写验收标准。" : "待补充。派工或提交人工交付前需填写验收标准。"))]
+      ? h("p", "prose", ticket.acceptance) : hint("待补充。派工或提交人工交付前需填写验收标准。"))]
   if (blocked) fields.push(warning("还有 " + ticket.blockedBy.length + " 张前置工单未通过验收，暂不能派工或交付。"))
   if (b.intake?.paused && (waiting || current === "backlog")) {
-    fields.push(warning("项目已暂停接单。新派工仍会排队，恢复接单前设备不会领取，排队时限不变。"))
+    fields.push(warning("已暂停接单。新派工仍会排队，恢复接单前设备不会领取，排队时限不变。"))
   }
   if (waiting) fields.push(hint((last.runAt ? "预约 " + stamp(last.runAt) : "等待设备接单") +
     (device?.online ? "" : " · 设备离线") + (last.expiresAt ? " · 最晚开始 " + stamp(last.expiresAt) : "")))
@@ -317,7 +326,7 @@ export function ticketActions(ctx, id, move) {
   if (move?.columnId) fields.push(hint("确认后移至「" + move.label + "」。"))
   if (move?.action === "dispatch" && ready) fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
   const actions = []
-  const prepareWork = !unscoped(b.projectId) && current === "backlog" && can("dispatch") && !!ready
+  const prepareWork = current === "backlog" && can("dispatch") && !!ready
   const config = prepareWork && prepare(ctx, history.find(a => a.status === "rework"), ticket, move)
   if (!move && ["running", "unknown"].includes(current)) {
     const control = runControls(ctx, ticket, last)
@@ -364,7 +373,7 @@ export function ticketActions(ctx, id, move) {
         if (!move || move.action==="approve") actions.push(submit((human ? "提交结果并交给 " : "通过并交给 ") + next.name, "check", "approve"))
         fields.push(hint("打回修复会续接原会话并重新审查。无法续接时，可退回待办结束本轮。"))
       }
-    } else fields.push(hint(human ? "等待「"+human.memberName+"」提交结果。" : "等待具备项目验收权限的成员审查。"))
+    } else fields.push(hint(human ? "等待「"+human.memberName+"」提交结果。" : "等待具备验收权限的成员审查。"))
   } else if (current === "review" && can("review")) {
     const blocked = requiresRework(last) || (squad && squad.phase!=="review")
     if (blocked && !squad) fields.push(warning((last.git ? "Git " : "") + "工作流尚未通过。请核对记录，填写意见并退回返工。"))
@@ -392,7 +401,7 @@ export function ticketActions(ctx, id, move) {
       }),
       next.ciBlocked?.[id], preconditions.map(row => find(next.tickets, row.id)?.version),
       next.assignments.find(a => a.ticketId === id && a.canContinue)?.id,
-      prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
+      prepareWork && [next.profiles[next.projectId]?.revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
         next.devices.map(item => [item.id, item.revoked, item.defaultHarnessId, item.harnesses,item.checkoutId,item.repositoryUnavailable])],
       (waiting || current === "running") && find(next.devices, last.deviceId)?.online,
       (waiting || current === "backlog") && next.intake?.revision, (move?.columnId || current === "backlog") && next.boardColumns],

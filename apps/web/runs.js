@@ -1,4 +1,5 @@
 import { badge, button, executionLocation, h, hint, icon, select, stamp, warning } from "./ui.js"
+import { unscoped } from "./workspace-context.js"
 import { workflowLibrary } from "./workflows.js"
 import { bindings, boundStep as bound, mayInvoke } from "./harnesses.js"
 
@@ -9,7 +10,7 @@ export function dispatchable(bots, flow) {
 export function resources(data) {
   const lines = [
     ["本地 Skill 指引", data.skills?.map(s => s.id + " v" + s.version)],
-    ["项目 Skill", data.projectSkills?.map(s => (s.name ?? s.id) + " v" + s.revision)],
+    ["关联 Skill", data.projectSkills?.map(s => (s.name ?? s.id) + " v" + s.revision)],
     ["MCP 连接", data.mcp?.map(m => m.id + "（" + m.tools.join("、") + "）")],
     ["附加知识", data.knowledge?.map(k => k.title + " v" + k.revision)],
     ["项目概述", data.overviewRevision ? ["v" + data.overviewRevision] : []],
@@ -25,17 +26,33 @@ export function agentPreview(bot, previous) {
       device.online ? badge("在线", "green") : badge("离线排队", "amber")),
     hint([bot.harness.name, device.name, device.workspace].join(" / ")),
     executionLocation(device), ...resources(bot),
-    h("details", "", h("summary", "", "查看智能体指引"), h("p", "prose", bot.instructions)),
+    bot.instructions && h("details", "", h("summary", "", "查看智能体指引"), h("p", "prose", bot.instructions)),
+    bot.workspaceShared === false && hint("只有你可派工给这个智能体。工单、会话和交付结果对工作空间成员可见。"),
     previous && hint("将附带第 " + previous.generation + " 轮退回意见，不含该轮交付正文。"),
     hint("工单、指引和所选资料将发送至该设备。执行可能修改文件、调用模型并产生费用。"))
 }
 
+export function availableFlows(board, bots) {
+  return board.workflows.filter(flow => !flow.disabled && mayInvoke(board,flow) &&
+    (!unscoped(board.projectId) || flow.steps.every(step => {
+      const bot = bots.get(step.botId)
+      return bot?.workspaceShared === true && !bot.device.git
+    })))
+}
+
+export function workflowLabel(board, flow) {
+  const { defaultId, inherited } = board.workflowSettings
+  const source = defaultId === flow.id
+    ? (unscoped(board.projectId) || inherited ? "工作空间默认" : "项目默认")
+    : flow.workspace && !unscoped(board.projectId) ? "工作空间" : null
+  return [flow.name, flow.steps[0].mode === "write" && "Git", flow.steps.length + " 步", source].filter(Boolean).join(" · ")
+}
+
 export function workflowPicker(ctx, bots) {
   const { board: b } = ctx
-  const flows = b.workflows.filter(flow => !flow.disabled && mayInvoke(b,flow))
-  const selector = select("派工方式", "workflowId", [["", "单个智能体"], ...flows.map(flow =>
-    [flow.id, flow.name + " · " + flow.steps.length + " 步" + (flow.id === b.workflowSettings.defaultId ? " · 项目默认" : "")])],
-  b.workflowSettings.defaultId ?? "", false)
+  const flows = availableFlows(b, bots)
+  const selector = select("派工方式", "workflowId", [["", "单个智能体"],
+    ...flows.map(flow => [flow.id, workflowLabel(b,flow)])], b.workflowSettings.defaultId ?? "", false)
   const selected = () => flows.find(flow => flow.id === selector.lastChild.value)
   const manage = button("工作流库", "workflow", () => workflowLibrary(ctx), "quiet", "dispatch-library")
   return {
@@ -54,7 +71,7 @@ export function planPreview(bots, flow) {
     const binding = route[index]
     const git = binding?.device.git
     return h("li", "run-stage", marker(index), h("div", "grow",
-      !binding ? warning(step.name + " · 智能体版本、设备、仓库或执行端有变化，请项目管理员在工作流库重新确认绑定并保存。") :
+      !binding ? warning(step.name + " · 智能体版本、设备、仓库或执行端有变化，请管理员在工作流库重新确认绑定并保存。") :
         h("details", "run-info",
           h("summary", "", h("span", "run-line", h("strong", "", step.name),
             h("span", "grow truncate", binding.name),
@@ -166,7 +183,7 @@ export function runTimeline(last, earlier, evidence, phases, ciBlocked) {
 export function projectPlan(b, ticketId) {
   const current = b.tickets.find(t => t.id === ticketId)
   if (current && current.status !== "backlog") return b.assignments.find(a => a.id === current.assignmentId)?.workflow
-  return b.workflows.find(flow => flow.id === b.workflowSettings.defaultId && mayInvoke(b,flow))
+  return availableFlows(b,bindings(b)).find(flow => flow.id === b.workflowSettings.defaultId)
 }
 
 export function planSummary(ctx, ticketId) {

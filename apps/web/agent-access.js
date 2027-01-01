@@ -21,10 +21,14 @@ export function accessEditor(board, bot) {
   const ownerId = bot?.ownerId ?? board.user.id
   const selected = new Set(bot?.access?.memberIds)
   let mode = bot?.access?.mode ?? "project"
-  const choices = { ...titles, project:board.workspace ? "已授权项目的派工成员" : titles.project, private: ownerId === board.user.id ? "仅自己" : "仅所有者" }
+  const choices = { ...titles, project:board.workspace ? "全部派工成员" : titles.project, private: ownerId === board.user.id ? "仅自己" : "仅所有者" }
   const members = board.members.filter(person => person.id !== ownerId)
   const unavailable = [...selected].filter(id => !members.some(person => person.id === id))
   const owner = ownerId === board.user.id ? "你" : ownerOf(board, ownerId)
+  const share = h("input",{type:"checkbox",name:"workspaceShared",checked:!!bot?.workspaceShared})
+  const scope = board.workspace && h("label","choice",share,h("span","",
+    h("strong","","允许工作空间派工"),
+    hint("开启后，符合调用范围的成员可在无项目工单、工作流和 Triage 中使用。关闭时只有你能派无项目工单。")))
   const info = hint("")
   const count = h("small", { "aria-live":"polite" })
   const options = h("div", { className:"agent-access-modes", role:"radiogroup", "aria-label":"调用范围" },
@@ -58,17 +62,22 @@ export function accessEditor(board, bot) {
     unavailable.length > 0 && hint(unavailable.length + (board.workspace ? " 名成员已停用，保存时从名单移除。" : " 名成员已失去派工权限，保存时从名单移除。")),error)
   const ids = () => people.filter(p => selected.has(p.person.id)).map(p => p.person.id)
   function update() {
+    if (board.workspace) {
+      share.disabled = mode === "private"
+      if (share.disabled) share.checked = false
+    }
     error.hidden = true
     panel.hidden = mode !== "members"
     count.textContent = panel.hidden ? "" : "已选 " + ids().length + " 人"
-    info.textContent = mode === "project" ? board.workspace ? "项目获授权后，有派工权限的成员可以调用。" : "项目中有派工权限的成员可以通过对话、工单和工作流调用。" :
+    info.textContent = mode === "project" ? board.workspace ? "在获授权的项目内，所有派工成员都可调用。无项目工单的共享范围由下方开关控制。" : "项目中有派工权限的成员可以通过对话、工单和工作流调用。" :
       (mode === "private" ? "仅限" + owner + "调用。" : owner + "和下列选中的成员可以调用。") +
-      "仍需项目派工权限。项目工单和交付物沿用原有可见范围。"
+      (board.workspace ? "项目内仍需单独授权，调用范围不改变工单和交付物的可见性。" : "仍需项目派工权限。项目工单和交付物沿用原有可见范围。")
   }
   update()
   return {
+    get workspaceShared() { return !share.disabled && share.checked },
     field: h("section","studio-section",h("div","row",h("h3","grow","调用权限"),count),
-      h("div","studio-card agent-access",options,info,panel)),
+      h("div","studio-card agent-access",options,info,panel,scope)),
     payload() {
       const memberIds = mode === "members" ? ids() : []
       if (mode === "members" && !memberIds.length) {

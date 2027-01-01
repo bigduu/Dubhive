@@ -36,7 +36,7 @@ function advance(rule) {
 }
 
 export function createAutomations(db, store, access, work, layout, rules) {
-  const waits = createWaitConditions(db,store,access)
+  const waits = createWaitConditions(db,store,access,work.continuation)
   const members = db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r
     ON u.id=r.userId WHERE r.projectId=? AND r.role IN ('owner','dispatcher','reviewer') ORDER BY u.name,u.id`)
   const paused = p => !!store.all(p,'intake')[0]?.paused

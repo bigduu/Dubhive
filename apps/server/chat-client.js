@@ -1,4 +1,3 @@
-import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, field, now } from './data.js'
 import { publishAssistance } from './collaboration.js'
 import { bindSession } from './threads.js'
@@ -56,7 +55,7 @@ export function createChatClient(db, store, work, access, { authorized, paused }
 
   function poll(auth, b) {
     const { project:p, device } = auth
-    const ordinary = () => p === WORKSPACE_SCOPE ? {job:null} : work.client('poll',auth,b)
+    const ordinary = () => work.client('poll',auth,b)
     if (b.executing && !privateId(b.executing.id)) return ordinary()
     const ready = b.sessions === true && b.nativeSessions === true
     let first

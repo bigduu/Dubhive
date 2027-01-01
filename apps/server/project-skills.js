@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, distinct, field, id, list, now } from './data.js'
 
 const keys = ['id', 'revision', 'name', 'description', 'text', 'files', 'operationId']
@@ -99,7 +100,15 @@ export function createProjectSkills(db, store) {
   return { snapshot: project => project ? documents(all.all(project)) : [], save }
 }
 
-export function resolveProjectSkills(db, project, pins = []) {
+export function resolveProjectSkills(db, project, pins = [], owner) {
+  if (project === WORKSPACE_SCOPE) return validatePins(pins, pin => {
+    const row = owner && db.query("SELECT body FROM workspace_resources WHERE id=? AND owner=? AND kind='skill'")
+      .get(pin.id,owner)
+    const doc = row && JSON.parse(row.body)
+    const version = doc && !doc.revoked && doc.versions.find(v=>v.revision===pin.revision)
+    check(version,'已绑定的工作空间 Skill 版本不可用。',409)
+    return {id:doc.id,...version}
+  })
   return validatePins(pins, pin => {
     const row = db.query('SELECT id,revision,name,text,files FROM project_skill_versions WHERE project=? AND id=? AND revision=?')
       .get(project, pin.id, pin.revision)

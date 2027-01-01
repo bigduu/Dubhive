@@ -9,6 +9,9 @@ export function workspaceStore(db) {
     ) STRICT;
     CREATE UNIQUE INDEX IF NOT EXISTS workspace_capability ON workspace_resources(kind,json_extract(body,'$.deviceId'),json_extract(body,'$.id'))
       WHERE kind IN ('localSkill','mcp');
+    CREATE TABLE IF NOT EXISTS workspace_chat_bindings (
+      device TEXT PRIMARY KEY, owner TEXT NOT NULL, binding TEXT NOT NULL UNIQUE
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS resource_grants (
       id TEXT PRIMARY KEY, target TEXT NOT NULL, actor TEXT NOT NULL,
       kind TEXT NOT NULL, resource TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -38,6 +41,17 @@ export function workspaceStore(db) {
       .run(key,target,actor,kind,resource,revision,device,binding,JSON.stringify(refs),createdAt,revokedAt,+direct,resourceId)
     return key
   }
+  // The detached workspace lane used by personal sessions can also schedule
+  // ticket threads. Authorize it lazily only for an isolation-capable Client.
+  function binding(device) {
+    const prior=db.query('SELECT binding FROM workspace_chat_bindings WHERE device=?').get(device)
+    if (prior) return prior.binding
+    const key=id()
+    const inserted=db.query(`INSERT INTO workspace_chat_bindings(device,owner,binding)
+      SELECT id,owner,? FROM workspace_resources WHERE kind='runtime' AND id=?
+      AND json_extract(body,'$.sharedProjects') AND NOT json_extract(body,'$.revoked')`).run(key,device)
+    return inserted.changes ? key : null
+  }
   function addDevice(owner,target,d) {
     const {git,...runtime}=d
     save('runtime',owner,git ? {...runtime,legacyGit:true} : runtime)
@@ -65,5 +79,5 @@ export function workspaceStore(db) {
     }
     return saved
   }
-  return {read, save, link, addDevice, attach}
+  return {read, save, link, addDevice, attach, binding}
 }

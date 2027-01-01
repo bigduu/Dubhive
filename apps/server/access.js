@@ -210,7 +210,9 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     const projectId = selected ?? projects[0]?.id ?? null;
     const permissions = permissionsFor(user.id, projectId);
     if (projectId !== null && !permissions.length) fail(404, "未找到项目");
+    // Managing workspace queue settings grants no project administration.
     const manager = permissions.includes("manage");
+    if (projectId === WORKSPACE_SCOPE && user.admin) permissions.push("manage");
     const grants = manager ? db.query(`SELECT subjectType,subjectId,role FROM access_grants
       WHERE projectId=? ORDER BY rowid`).all(projectId) : [];
     // Owners can select names for grants. Only space admins or a team's own

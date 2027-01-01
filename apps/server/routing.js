@@ -3,6 +3,7 @@ import { priorities } from './projects.js'
 import { needsTriage } from './tickets.js'
 import { createRoutingPolicy } from './routing-policy.js'
 import { createRoutingClient } from './routing-client.js'
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { requireInvocation } from './bot-access.js'
 
 const live = new Set(['queued', 'running', 'suggested'])
@@ -123,7 +124,8 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   }
 
   function recheck(project) {
-    const projects = project ? [project] : db.query("SELECT project FROM entities WHERE kind='routing-settings'").all().map(s => s.project)
+    const projects = project && project!==WORKSPACE_SCOPE ? [project] : db.query(
+      "SELECT DISTINCT project FROM entities WHERE kind IN ('routing-settings','routing')").all().map(s => s.project)
     for (const p of projects) {
       const cfg = policy.settings(p)
       const batch = { settings: cfg }
@@ -132,7 +134,8 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
         catch (error) {
           // A brief loss of membership or a replaced binding requires a new
           // administrator decision even if the previous grants later return.
-          batch.settings = store.put(p, 'routing-settings', { ...cfg, problem: expected(error), revision: cfg.revision + 1 })
+          batch.settings = cfg.inherited ? {...cfg,problem:expected(error)} :
+            store.put(p, 'routing-settings', { ...cfg, problem: expected(error), revision: cfg.revision + 1 })
         }
       }
       for (const row of pending.all(p)) refresh(p, JSON.parse(row.body), batch)
@@ -145,7 +148,8 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     return store.once(p, user.id, 'tickets/triage-settings', input, () => {
       const settings = policy.configure(p, user, input)
       for (const row of pending.all(p)) finish(p, JSON.parse(row.body), 'manual',
-        '项目分配设置已更新，原分析失效。', user)
+        '分配设置已更新，原分析失效。', user)
+      if (p === WORKSPACE_SCOPE) recheck(p)
       return { revision: settings.revision, mode: settings.mode }
     })
   }

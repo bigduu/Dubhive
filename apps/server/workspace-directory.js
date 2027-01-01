@@ -16,7 +16,7 @@ export function describe(resource, read) {
   if (kind==='mcp') item.tools=r.tools
   if (kind==='skill') item.description=r.description
   if (kind==='bot') Object.assign(item,{
-    description:r.description,modelId:r.modelId,personal:r.access?.mode==='private',
+    description:r.description,modelId:r.modelId,workspaceShared:r.workspaceShared===true,personal:r.access?.mode==='private',
     harness:d?.harnesses?.find(h=>h.id===r.harnessId)?.name ?? d?.harness,
     skills:[...(r.projectSkills??[]).map(s=>read(s.id)?.body.versions?.find(v=>v.revision===s.revision)?.name),
       ...(r.skills??[]).map(s=>d?.skills.find(m=>m.id===s.id)?.name)].filter(Boolean),

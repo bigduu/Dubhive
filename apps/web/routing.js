@@ -1,4 +1,5 @@
 import { button, h, hint, icon, stamp, submit, warning } from "./ui.js"
+import { ticketDestination } from "./workspace-context.js"
 import { code, editTicket, receipt } from "./ticket-edit.js"
 import { picker } from "./triage-picker.js"
 import { priority, priorities } from "./project-profile.js"
@@ -57,7 +58,7 @@ export function routingAction(ctx, ticket, decision, run) {
   const save = receipt()
   confirm.id = "confirm-routing"
   ctx.dialog({
-    title, eyebrow: b.projects.find(p => p.id === b.projectId).name + "　/　" + code(ticket),
+    title, eyebrow: ticketDestination(b).name + "　/　" + code(ticket),
     fields: [
       h("h3", "triage-subject", ticket.title),
       review ? h("div", "routing-confirm",
@@ -66,8 +67,8 @@ export function routingAction(ctx, ticket, decision, run) {
         : hint("将由「" + settings.botName + "」分析当前工单，可能产生模型费用。"),
       review && reviewFields(run, ticket),
       apply && run.target.kind !== "member" && warning("将直接派工，执行设备可能修改文件、调用模型并产生费用。交付后仍需人工验收。"),
-      !review && settings.categorizes && hint("按项目设置建议分类，已有标签和已设置的优先级会保留。"),
-      !review && (auto ? warning("项目已允许自动分配。分析后可能直接指派成员或启动智能体、工作流。")
+      !review && settings.categorizes && hint("按分配规则建议分类，已有标签和已设置的优先级会保留。"),
+      !review && (auto ? warning("已允许自动分配。分析后可能直接指派成员或启动智能体、工作流。")
         : hint("只生成建议，由你确认是否采用。")),
     ],
     actions: [confirm],

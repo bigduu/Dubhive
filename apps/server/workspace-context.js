@@ -11,7 +11,7 @@ export function selectedContext(params) {
   return WORKSPACE_SCOPE
 }
 
-const workspaceRoute = /^(?:chats\/.+|tickets(?:\/[^/]+\/(?:follow|read|order|artifacts|review|edit|comment|submit|triage))?)$/
+const workspaceRoute = /^(?:chats\/.+|workflows(?:\/(?:templates|default))?|tickets(?:\/triage-settings|\/[^/]+\/(?:follow|read|order|artifacts|review|edit|comment|submit|triage|dispatch|continue|cancel|stop|interrupt|resolve|routing))?)$/
 export function commandContext(path) {
   const project = /^\/api\/projects\/([^/]+)\/(.+)$/.exec(path)
   if (project && project[1] !== WORKSPACE_SCOPE) return project.slice(1)
