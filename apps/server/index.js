@@ -17,6 +17,7 @@ import { createColumns } from './columns.js'
 import { createOrder } from './order.js'
 import { projectEvents } from './events.js'
 import { createWorkflows } from './workflows.js'
+import { usageIndex } from './statistics.js'
 import { workspaceSearch } from './search.js'
 import { ticketContexts } from './ticket-context.js'
 import { createWork } from './work.js'
@@ -104,11 +105,12 @@ export function createServer({
     automations.recheck(p)
   })
   const search = workspaceSearch(db,library)
+  const statistics = usageIndex(db)
   const repos = repositories(store,access,rules,db)
   const links = createConnections(db, store, access, work, layout, rules, automations, repos)
   const pool = runtimePool(db,store,policy,chats)
   const board = db.transaction((req, selected, directory, hub, agent) => {
-    const state = access.snapshot(req, selected ?? (hub === 'personal' || hub === 'documents' ? WORKSPACE_SCOPE : null))
+    const state = access.snapshot(req, selected ?? (hub === 'personal' || hub === 'documents' || hub === 'statistics' ? WORKSPACE_SCOPE : null))
     if (!state.user) return state
     state.preferences = preferences.read(state.user.id)
     const guest = state.user.guest
@@ -136,6 +138,7 @@ export function createServer({
     }
     // These extra projections use only the server's current membership list.
     // Fetch them on their own pages, never on unrelated board polls.
+    if (hub === 'statistics') state.statistics = statistics(state.projects)
     if (hub === 'rules') state.ruleDirectory = automations.directory(state)
     if (hub === 'personal') state.personal = chats.personalIndex(state, portfolio.projectActions)
     if (hub === 'documents') {

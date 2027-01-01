@@ -13,6 +13,7 @@ import { workspaceTicket } from "./ticket-entry.js"
 import { documentsPage } from "./workspace-documents.js"
 import { chatPage, personalPage } from "./chat.js"
 import { repositoryList } from "./repositories.js"
+import { statisticsPage } from "./statistics.js"
 import { connectionsPage, usagePage } from "./connections.js"
 import { squadPage } from "./collaboration.js"
 import { automationPage, automationEditor } from "./automations.js"
@@ -464,7 +465,7 @@ function navigate(name, push = true) {
   if (target !== projectId && !board.user.guest) return activate(target, name, push)
   chooseProject(target, push)
   if (["agents","myAgents"].includes(tab) && new URL(location.href).searchParams.has("agent")) return refresh(true)
-  if (tab==="rules" || (needsLibrary(tab) && !board.library) || board.projectId !== projectId ||
+  if (tab==="rules" || tab==="statistics" || (needsLibrary(tab) && !board.library) || board.projectId !== projectId ||
       (tab === "ticket" && !board.tickets.some(t => t.id === ticketId))) return refresh(true)
   display()
   page.scrollTo(0, 0)
@@ -601,7 +602,7 @@ function projectAside(ctx) {
 }
 
 function display() {
-  if (!board?.user || (tab==="rules" && !board.ruleDirectory) || (needsLibrary(tab) && !board.library) || (hubKey(tab) && !board[tab])) return
+  if (!board?.user || (tab==="rules" && !board.ruleDirectory) || (tab==="statistics" && !board.statistics) || (needsLibrary(tab) && !board.library) || (hubKey(tab) && !board[tab])) return
   applyPreferences(board.preferences)
   const { projects, permissions } = board
   const manage = permissions.includes("manage")
@@ -683,7 +684,7 @@ function display() {
         navigate(key)
       }, key === tab))
     topbar.append(popup(titleButton, h("div", "view-choices", choices)))
-    if (!hubKey(tab) && !ctx.view && !["views","workflows","squads"].includes(tab) && !Object.hasOwn(libraryTabs,tab)) {
+    if (!hubKey(tab) && !ctx.view && !["views","workflows","squads","statistics"].includes(tab) && !Object.hasOwn(libraryTabs,tab)) {
       topbar.append(tool("搜索工作空间", "search", () => findWork(ctx)), h("span", "grow"))
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
@@ -698,6 +699,7 @@ function display() {
     : tab === "chat" ? [chatPage(ctx)]
     : tab === "squads" ? [squadPage(ctx,topbar)]
     : ["automations","rules"].includes(tab) ? [automationPage(ctx)]
+    : tab === "statistics" ? [statisticsPage(ctx,topbar)]
     : tab === "usage" ? [usagePage(ctx)]
     : tab === "repositories" ? [repositoryList(ctx)]
     : tab === "connections" ? [connectionsPage(ctx)]
@@ -797,7 +799,7 @@ async function loadSnapshot(request) {
   if (needsLibrary(tab)) params.set("library","1")
   const agent = new URL(location.href).searchParams.get("agent")
   if (agent && ["agents","myAgents"].includes(tab)) params.set("agent",agent)
-  if (hubKey(tab) || tab==="rules") params.set("hub", tab)
+  if (hubKey(tab) || tab==="rules" || tab==="statistics") params.set("hub", tab)
   let next
   try {
     next = await api("/board" + (params.size ? "?"+params : ""))

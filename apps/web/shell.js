@@ -13,7 +13,7 @@ export const libraryTabs = {
   runtimes:["运行时","device"], librarySkills:["Skills","skill"], mcp:["MCP","workflow"],
 }
 export const workspace = {
-  ...libraryTabs, ...settingsPages,
+  ...libraryTabs, ...settingsPages, statistics:["统计","levels"],
   squads:["智能体小队","group"], rules:["自动化","clock"], automations:["无项目自动化","clock"],
   personal:["个人对话","chat"], documents:["知识库","doc"],
   notifications:["通知","bell"], workflows:["工作流","workflow"],
@@ -154,6 +154,8 @@ function tree(ctx, project) {
   })
 }
 
+const teamView = tab => Object.hasOwn(libraryTabs,tab) || ["teams","squads","statistics"].includes(tab)
+
 function dock(ctx) {
   const { board: b, tab, navigate, newTicket } = ctx
   const dark = document.documentElement.dataset.theme === "dark"
@@ -167,7 +169,7 @@ function dock(ctx) {
     if (selected) el.setAttribute("aria-current", "page")
     return el
   }
-  const team = Object.hasOwn(libraryTabs,tab) || ["teams","squads"].includes(tab)
+  const team = teamView(tab)
   const theme = tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme")
   const settings = shortcut("个人设置","settings","preferences",()=>navigate("preferences"),Object.hasOwn(settingsPages,tab))
   if (b.user.guest) return [home, tool("搜索项目和工单"+searchHint(b), "search", () => findWork(ctx), "search-all"),
@@ -213,7 +215,7 @@ export function renderShell(ctx, project) {
   const pending = b.workIndex.filter(row => row.needsCheck).length
   if (pending) checks.append(h("span", "counter", pending))
   if (b.reviews.length) inbox.append(h("span", "counter", b.reviews.length))
-  const isTeam = Object.hasOwn(libraryTabs,tab) || ["teams","squads"].includes(tab)
+  const isTeam = teamView(tab)
   if (Object.hasOwn(settingsPages,tab)) rail.replaceChildren(
     h("div","rail-head",h("strong","","设置"),tool("收起导航","panel",()=>menu(false))),
     h("div","rail-label","个人"),...Object.keys(settingsPages).map(nav),
@@ -225,11 +227,11 @@ export function renderShell(ctx, project) {
     h("nav", { id:"projects", "aria-label":"切换项目" }, tree(ctx, project)))
   else if (isTeam) rail.replaceChildren(
     h("div","rail-head",h("strong","","团队"),tool("收起导航","panel",()=>menu(false))),
-    h("div","rail-label","智能体",b.library.canCreate && tool("新建智能体","plus",()=>ctx.libraryCreate("bot")) || null),
+    h("div","rail-label","智能体",b.library?.canCreate && tool("新建智能体","plus",()=>ctx.libraryCreate("bot")) || null),
     nav("agents"),nav("myAgents"),nav("squads"),
     b.user.admin ? h("div","rail-label","成员") : h("span",{hidden:true}),
     ...(b.user.admin ? [nav("teams")] : []),
-    h("div","rail-label","资源"),nav("workflows"),nav("librarySkills"),nav("runtimes"),nav("mcp"))
+    h("div","rail-label","资源"),nav("workflows"),nav("librarySkills"),nav("runtimes"),nav("mcp"),nav("statistics"))
   else rail.replaceChildren(
     h("div", "rail-head", h("strong", "", "工作"), tool("收起导航", "panel", () => menu(false))),
     h("div", "rail-label", h("span", "", "收件箱"), tool("刷新", "refresh", ctx.refresh, "refresh")),

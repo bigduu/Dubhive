@@ -1,0 +1,64 @@
+.usage-segment, .usage-filters, .usage-name { display:flex; align-items:center; min-width:0; gap:4px }
+.usage-segment { background:var(--layer); border:1px solid var(--border); border-radius:8px; padding:2px; gap:1px }
+.usage-segment button, .usage-sort { border-radius:5px; font-size:12px; color:var(--muted); padding:4px 9px; font-weight:500; white-space:nowrap; line-height:1.35 }
+.usage-segment button:hover, .usage-sort:hover { color:var(--ink); background:var(--hover) }
+.usage-segment [aria-pressed=true] { color:var(--ink); background:var(--active) }
+.usage-tabs .usage-segment { border:none; padding:0; background:transparent; margin-left:8px }
+.usage-tabs button { font-size:13px; height:48px; padding-inline:12px; border-radius:0 }
+.usage-tabs [aria-pressed=true] { box-shadow:inset 0 -2px var(--ink); background:transparent }
+.usage-filters .triage-picker { max-width:190px }
+.usage-filters .field label { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+.usage-filters .triage-picker-trigger { border:none; background:transparent; font-size:13px; min-height:30px; padding:6px 8px; gap:6px; white-space:nowrap }
+.usage-filters .triage-picker-trigger:hover { background:var(--hover) }
+.statistics { display:grid; gap:18px; padding:24px 0; max-width:1360px; margin:auto; font-variant-numeric:tabular-nums; grid-template-columns:minmax(0,1fr) }
+.statistics .row > .field { width:auto; display:flex; flex-direction:row; align-items:center }
+.statistics .row > .field .triage-picker-trigger { width:auto; gap:10px; min-height:30px }
+.usage-summary, .usage-panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; overflow:hidden }
+.usage-summary { display:grid; grid-auto-columns:minmax(0,1fr); grid-auto-flow:column }
+.usage-summary > div { display:grid; gap:10px; padding:20px; color:var(--muted); font-size:12px; min-width:0 }
+.usage-summary > div + div { border-left:1px solid var(--line) }
+.usage-summary small { text-transform:uppercase; font-size:11px; letter-spacing:.05em; font-weight:500 }
+.usage-summary strong { color:var(--ink); font-size:clamp(22px,2.25vw,34px); font-weight:600; overflow-wrap:anywhere; letter-spacing:-.035em; align-self:center }
+.usage-panel header { padding:14px 17px; flex-wrap:wrap; gap:9px }
+.usage-panel h3 { font-size:14px; font-weight:600 }
+.usage-chart { display:flex; gap:14px; padding:6px 24px 42px 14px; height:clamp(210px,33vh,365px) }
+.usage-axis { display:flex; flex-direction:column; justify-content:space-between; align-items:flex-end; margin-block:-6px }
+.usage-plot { display:flex; flex:1; background:linear-gradient(var(--line) 1px, transparent 1px) 0 0 /100% 25%; border-bottom:1px solid var(--border) }
+.usage-plot div { position:relative; flex:1; display:flex; align-items:flex-end; justify-content:center }
+.usage-plot div:hover { background:var(--hover) }
+.usage-plot i { width:78%; max-width:82px; background:var(--ink); opacity:.76; border-radius:3px 3px 0 0 }
+.usage-plot .usage-positive { min-height:2px }
+.usage-plot div:is(:hover,:focus-visible) i { opacity:1 }
+.usage-chart small { color:var(--muted); font-size:11px; white-space:nowrap }
+.usage-plot small { position:absolute; bottom:-25px }
+.usage-plot div:first-child small { left:0 }
+.usage-plot div:last-child small { right:0 }
+.usage-plot div:only-child small { left:auto; right:auto }
+.usage-unreported { color:var(--muted); text-align:center; padding:66px 0 }
+.usage-rank, .usage-run { display:grid; width:100%; gap:10px; padding:12px 18px; border-top:1px solid var(--line); color:var(--copy); font-weight:450; font-size:13px; text-align:right; align-items:center; border-radius:0 }
+.usage-rank { grid-template-columns:minmax(0,1fr) 12% 18% 14% 10% }
+.usage-rank .icon { width:14px; height:14px }
+.usage-rank > :first-child, .usage-run { text-align:left }
+.usage-caption { padding-block:5px; font-size:12px; color:var(--muted) }
+.usage-sort { justify-content:end; padding-inline:0; gap:2px }
+.usage-name { gap:8px; color:var(--ink) }
+.usage-track { margin-left:auto; width:45%; flex:none; height:6px; background:var(--active); border-radius:4px }
+.usage-track i { display:block; height:100%; background:var(--ink); opacity:.75; border-radius:4px }
+.usage-runs { background:var(--layer) }
+.usage-run { grid-template-columns:66px minmax(100px,1fr) 15% 14% 60px 85px 96px 16px; font-size:12px; color:var(--muted) }
+.usage-run strong { color:var(--ink); font-weight:500; font-size:13px }
+.usage-run:hover, button.usage-rank:hover { background:var(--hover) }
+@media(max-width:920px) {
+  .usage-summary > div { padding:12px }
+  .usage-track, .usage-run :is(time,span:nth-child(5)) { display:none }
+  .usage-run { grid-template-columns:52px minmax(80px,1fr) 15% 14% 80px 14px }
+}
+@media(max-width:680px) {
+  .usage-summary { grid-auto-flow:row; grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .usage-run span:nth-child(3), .usage-run span:nth-child(4),.usage-tabs + span { display:none }
+  .usage-run { grid-template-columns:50px minmax(80px,1fr) 76px 14px }
+  .usage-rank { padding-inline:8px; gap:4px; grid-template-columns:minmax(0,1fr) 15% 20% 14% 13%; font-size:11px }
+  .usage-plot div:nth-child(even) small { display:none }
+  .usage-tabs button,.usage-filters .triage-picker-trigger { padding-inline:4px }
+  .usage-filters .triage-picker { min-width:46px }
+}
