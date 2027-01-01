@@ -1,7 +1,7 @@
 import { button, h, hint, icon, select, stamp, submit } from "./ui.js"
 
 const source = { upload:"附件", delivery:"交付", check:"QA" }
-const size = n => n < 1024 ? n + " B" : (n / 1024).toFixed(1) + " KiB"
+import { size } from "./artifact-size.js"
 const byTicket = (ctx, ticket) => ctx.board.artifacts.filter(f => f.ticketId === ticket.id)
 const path = (ctx, file) => "/api/projects/" + ctx.board.projectId + "/tickets/" + file.ticketId + "/artifacts/" + file.id
 const label = (f, shortHash = true) => [
