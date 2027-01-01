@@ -1,4 +1,5 @@
 import { workspaceTicket } from "./ticket-entry.js"
+import { ticketContent } from "./ticket-content.js"
 import { badge, block, button, choice, empty, executionLocation, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
 import { agentPreview, decisionLabel, gitRecord, requiresRework, planPreview, resources, runTimeline, stepLabel, workflowPicker } from "./runs.js"
 import { execution, liveCard } from "./live.js"
@@ -180,7 +181,7 @@ function prepare(ctx, previous, ticket, move) {
     if (shared) {
       const manage = button("管理智能体", "arrow", () => navigate("agents"), "light", "dispatch-agent")
       return {
-        fields: [h("div", "agent-empty", h("span", "hint grow",
+        fields: [h("div", "dispatch-empty", h("span", "hint grow",
           "尚无可派工的智能体。可创建自己的智能体，或请所有者开启「允许工作空间派工」。"), manage)],
         actions: [],
       }
@@ -191,7 +192,7 @@ function prepare(ctx, previous, ticket, move) {
     const target = devices.length ? "bots" : "devices"
     const configure = button(devices.length ? "配置智能体" : "注册设备", "arrow", () => navigate(target), "light")
     if (!move && ticket.canSubmit) return {
-      fields: [h("div", "agent-empty", h("span", "hint grow", "可直接提交人工交付。" + message),
+      fields: [h("div", "dispatch-empty", h("span", "hint grow", "可直接提交人工交付。" + message),
         can("manage") && configure, makeAgent)],
       actions: [],
     }
@@ -295,7 +296,7 @@ export function detail(ctx, id, move) {
   ctx.dialog(config)
 }
 
-export function ticketActions(ctx, id, move) {
+export function ticketActions(ctx, id, move, { page = false } = {}) {
   const { board: b, can } = ctx
   const ticket = find(b.tickets, id)
   if (!ticket) return
@@ -319,14 +320,15 @@ export function ticketActions(ctx, id, move) {
     attributes(ticket),
     (b.ticketFields || []).map(f=>ticket.attributes?.[f.id] && hint(f.name+" · "+ticket.attributes[f.id])),
     !move && h("div", { className: "ticket-routing", hidden: true }),
-    ticket.description && h("p", "prose", ticket.description),
+    page ? ticketContent(ctx, ticket, "description") : ticket.description && h("p", "prose", ticket.description),
     (preconditions.length || external.length || ticket.restrictedBlocker) ? h("div", "prerequisites", h("h3", "", "前置工单"),
       preconditions.map(t => button([h("code", "", number(t)), h("span", "truncate grow", t.title), ticketState(b, t)],
         t.status === "accepted" ? "accept" : "lock", event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "board", event), "quiet")),
       external.map(t=>button([h("code","",number(t)),h("span","truncate grow",t.title),t.columnName],
         t.status==="accepted" ? "accept" : "lock", event=>ctx.openTicket(t,"board",event),"quiet")),
       ticket.restrictedBlocker && hint("存在尚未验收的受限前置工单。")) : null,
-    h("div", "requirements", h("h3", "", "验收标准"), ticket.acceptance
+    h("div", "requirements", h("h3", "", "验收标准"),
+      page && ticket.canEdit ? ticketContent(ctx, ticket, "acceptance") : ticket.acceptance
       ? h("p", "prose", ticket.acceptance) : hint("待补充。派工或提交人工交付前需填写验收标准。"))]
   if (blocked) fields.push(warning(ticket.restrictedBlocker ? "前置工单尚未通过验收，暂不能派工或交付。" : "还有 " + ticket.blockedBy.length + " 张前置工单未通过验收，暂不能派工或交付。"))
   if (b.intake?.paused && (waiting || current === "backlog")) {

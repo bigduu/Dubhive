@@ -1,3 +1,5 @@
+import { ticketChoice, ticketContent, ticketDate } from "./ticket-content.js"
+import { workspaceTicket } from "./ticket-entry.js"
 import { button, executionLocation, h, hint, icon, stamp, submit, tool } from "./ui.js"
 import { popup, dismiss } from "./popup.js"
 import { ticketState, ticketActions } from "./work.js"
@@ -6,7 +8,7 @@ import { projectPlan } from "./runs.js"
 import { workflow } from "./columns.js"
 import { bindings } from "./harnesses.js"
 import { code, due, editTicket, receipt } from "./ticket-edit.js"
-import { priority } from "./project-profile.js"
+import { priorities, priority } from "./project-profile.js"
 import { ticketActivity } from "./ticket-activity.js"
 import { artifactShortcut, ticketArtifacts } from "./artifacts.js"
 import { squadOrigin } from "./squad.js"
@@ -145,27 +147,58 @@ export function ticketProperties(ctx, ticket) {
     else document.querySelector("#dispatch-agent")?.click()
   }
   const canAssign = ticket.canEdit && ticket.acceptance && !ticket.blockedBy?.length && (ctx.can("manage") || bindings(b).size > 0)
+  const owners = (b.members || []).map(person => [person.id,person.name])
+  const eligible = !ticket.assigneeId || owners.some(([id]) => id === ticket.assigneeId)
+  const owner = ticket.canEdit && eligible
+    ? item("负责人", ticketChoice(ctx,ticket,"assigneeId","负责人",[
+        ["", ticket.assigneeId || ticket.needsTriage ? "未指派 · 待分配" : "未指派"], ...owners,
+      ],"person",true))
+    : edit("负责人","assigneeId",h("span","truncate",ticket.assigneeName || "未指派"))
+
+  // Empty properties stay out of the reading path. Never offer project fields
+  // in the workspace queue, or empty controls to a read-only viewer.
+  const visible = [], empty = []
+  const optional = (value, row) => {
+    if (value) visible.push(row)
+    else if (ticket.canEdit) empty.push(row)
+  }
+  optional(ticket.priority && ticket.priority !== "none", item("优先级", ticket.canEdit
+    ? ticketChoice(ctx,ticket,"priority","优先级",Object.entries(priorities),"levels")
+    : priority(ticket.priority)))
+  const date = (key, label, display) => optional(ticket[key],
+    item(label, ticket.canEdit ? ticketDate(ctx,ticket,key,label,display) : display))
+  date("startDate","开始日期",ticket.startDate)
+  date("dueDate","截止日期",due(ticket))
+  optional(ticket.labels?.length, edit("标签","labels",h("span",{ className:"truncate", title:ticket.labels?.join("，") },
+    ticket.labels?.join("，") || "添加标签")))
+  if (!shared) {
+    optional(goal, ticket.canEdit ? edit("目标","goalId",h("span","truncate",goal?.title || "关联目标"))
+      : goal && item("目标",link(goal.title,"target","goals")))
+    for (const f of b.ticketFields || []) {
+      const value = ticket.attributes?.[f.id]
+      optional(value,edit(f.name,f.id,h("span",{className:"truncate", title:value},value || "设置")))
+    }
+  }
+  const detail = document.querySelector("#ticket-detail")
   return h("aside", "properties issue-side",
     h("h2", "", "属性"),
     item("状态", h("span", "row", h("i", "point " + ticket.status), ticketState(b, ticket))),
-    edit("负责人", "assigneeId", h("span", "truncate", ticket.assigneeName || "未指派")),
-    edit("优先级", "priority", priority(ticket.priority || "none")),
-    edit("开始日期", "startDate", ticket.startDate || "未设置"),
-    edit("截止日期", "dueDate", due(ticket) ?? "未设置"),
-    edit("标签", "labels", h("span", { className:"truncate", title:ticket.labels?.join("，") }, ticket.labels?.join("，") || (ticket.canEdit?"添加标签":"无"))),
+    owner,
     human ? item("提交人", h("span", "truncate", current.submitterName)) :
     item("智能体", current ? link(current.botName, "bot", "bots","agent",current.botId) : canAssign ?
       button("未分配", "bot", assign, "resource unassigned")
       : "未分配"),
     item("项目", projectPicker(ctx, ticket, p, shared ? p.name : link(p.name, "folder", "overview"))),
     shared && item("可见范围", "工作空间所有成员"),
-    (b.ticketFields || []).map(f=>edit(f.name,f.id,h("span",{className:"truncate", title:ticket.attributes?.[f.id]}, ticket.attributes?.[f.id] || "未设置"))),
-    artifactShortcut(ctx, ticket),
+
     current?.squad ? item("小队", h("span","truncate",current.squad.name+" · v"+current.squad.revision)) : null,
     b.user.guest ? null : current?.autonomy ? item("交付方式","队长自动拆单") : human ? item("交付方式", "人工交付") :
       item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? "单个智能体"), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
-    shared ? null : ticket.canEdit ? edit("目标", "goalId", h("span", "truncate", goal?.title || "未归类"))
-      : item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),
+    visible,
+    empty.length > 0 && h("details", { className:"optional-props", open:detail?.openProps,
+      ontoggle:event => { if (detail) detail.openProps = event.currentTarget.open } },
+      h("summary","",icon("plus"),"添加属性"),empty),
+    artifactShortcut(ctx, ticket),
     current?.deviceName && item("执行设备", link(current.deviceName, "device", "devices","device",current.deviceId)),
     (current?.machine || current?.git) && item("执行位置", executionLocation(current)),
     current?.harness && item("执行端", current.harness),
@@ -181,16 +214,18 @@ function family(ctx,ticket) {
   const link=t=>button([h("span","point "+t.status),h("code","",code(t)),h("span","truncate",t.title)],null,
     event=>ctx.openTicket({...t,projectId:ctx.board.projectId},"board",event),"related-ticket")
   return h("div","ticket-family",
-    (parent || ticket.canEdit) && h("div","row",h("span","hint","父工单"),parent && link(parent),
+    parent && h("div","row",h("span","hint","父工单"),link(parent),
       ticket.canEdit && tool("设置父工单","edit",()=>editTicket(ctx,ticket,{focus:"parentId"}))),
     squadOrigin(ctx.board,ticket,parent),
-    (children.length>0 || ctx.can("dispatch")) && h("div","row",h("span","hint",squad?"其他子工单（不参与汇总）":"子工单"),
+    (children.length>0 || ctx.can("dispatch")) && h("div","row",
+      children.length>0 && h("span","hint",squad?"其他子工单（不参与汇总）":"子工单"),
       children.length>0 && h("span","hint",children.filter(t=>t.status==="accepted").length+" / "+children.length),
-      ctx.can("dispatch") && tool("新建子工单","plus",()=>editTicket(ctx,null,{parentId:ticket.id,goalId:ticket.goalId||""}),"add-child-ticket")),
+      ctx.can("dispatch") && button("添加子工单","plus",()=>workspaceTicket(ctx,ctx.board.projectId,
+        {parentId:ticket.id,goalId:ticket.goalId||""}),"quiet","add-child-ticket")),
     children.map(link))
 }
 export function ticketPage(ctx, ticket) {
-  const config = ticketActions(ctx, ticket.id)
+  const config = ticketActions(ctx, ticket.id, undefined, { page:true })
   const key = JSON.stringify([ctx.board.projectId, ticket.id, ctx.board.permissions, config.watch(ctx.board)],
     (name, value) => name === "progress" ? undefined : value)
   const previous = document.querySelector("#ticket-detail")
@@ -206,11 +241,9 @@ export function ticketPage(ctx, ticket) {
     return previous
   }
   const fail = h("p", { className: "error", role: "alert", hidden: true })
-  const fields = h("fieldset", "", h("h1", "", ticket.title),
+  const fields = h("fieldset", "", ticketContent(ctx,ticket,"title"),
     !unscoped(ctx.board.projectId) && ticketWait(ctx, ticket),
-    h("section", "issue-fields", config.fields),
-    family(ctx,ticket),
-    ticketArtifacts(ctx, ticket),
+    h("section", "issue-fields", config.fields, family(ctx,ticket), ticketArtifacts(ctx, ticket)),
     h("footer", { className: "issue-actions", hidden: !config.actions.length },
       fail, h("div", "actions", config.actions)))
   const form = h("form", { id: "ticket-detail", key }, fields)
@@ -218,6 +251,7 @@ export function ticketPage(ctx, ticket) {
   form.onsubmit = event => {
     event.preventDefault()
     if (fields.disabled || form.threads?.open) return
+    if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
     try {
       const command = config.onSubmit(new FormData(form), event.submitter?.value, form)
       if (command) ctx.submitCommand({ ...command, reopen: undefined }, fail, fields)
