@@ -33,7 +33,7 @@ function publicAssignment(p, { prompt, claimId, actor, sessions, nativeSessions,
 
 // Creation can authorize one exact target, never schedules or context attachments.
 const createAndDispatchFields = new Set(['operationId', 'title', 'description', 'acceptance', 'goalId', 'priority',
-  'attachments', 'attributes', 'startDate', 'dueDate', 'labels', 'parentId', 'dependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
+  'attachments', 'attributes', 'startDate', 'dueDate', 'labels', 'parentId', 'dependencyIds', 'crossDependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
 
 function initialDispatch(input) {
   if (!Object.hasOwn(input, 'dispatch')) return null
@@ -193,7 +193,9 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     json_extract(t.body,'$.startDate') startDate, json_extract(t.body,'$.labels') labels,
     json_extract(t.body,'$.goalId') goalId, json_extract(g.body,'$.title') goalTitle,
     json_extract(t.body,'$.parentId') parentId,
-    coalesce(json_array_length(t.body,'$.dependencyIds'),0) dependencyCount,
+    coalesce(json_array_length(t.body,'$.dependencyIds'),0) +
+      (SELECT count(*) FROM ticket_blockers b JOIN workspace_tickets other ON other.id=b.target
+        WHERE b.source=t.id AND EXISTS(SELECT 1 FROM access_ticket_roles r WHERE r.userId=?1 AND r.projectId=other.scope)) dependencyCount,
     json_extract(c.body,'$.actorId') creatorId, json_extract(c.body,'$.actorName') creatorName,
     json_extract(a.body,'$.botId') botId, json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
     json_extract(a.body,'$.workflow.id') workflowId, json_extract(a.body,'$.workflow.name') workflowName,
@@ -212,7 +214,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     LEFT JOIN entities g ON g.project=t.scope AND g.kind='goal' AND g.id=json_extract(t.body,'$.goalId')
     LEFT JOIN entities c ON c.rowid=(SELECT rowid FROM entities WHERE project=t.scope AND kind='activity'
       AND json_extract(body,'$.kind')='created' AND CAST(json_extract(body,'$.ticketId') AS TEXT)=t.id ORDER BY rowid LIMIT 1)
-    LEFT JOIN ticket_subscriptions f ON f.actor=? AND f.project=t.scope AND f.ticket=t.id
+    LEFT JOIN ticket_subscriptions f ON f.actor=?1 AND f.project=t.scope AND f.ticket=t.id
     WHERE t.scope=?`)
 
   // Derive direct-child progress from this project's rows only. A child

@@ -1,3 +1,4 @@
+import { ticketBlockers } from './ticket-blockers.js'
 import { check, distinct, field, id, list, now } from './data.js'
 import { moveEligibility } from './ticket-context.js'
 import { ticketFields } from './ticket-fields.js'
@@ -45,6 +46,7 @@ export function dispatchMembers(db, project) {
 }
 
 export function createTickets(db, store, rules) {
+  const blockers = ticketBlockers(db)
   // Follow the proposed parent chain in the write transaction. UNION terminates
   // even on an existing cycle. CROSS JOIN keeps the next lookup keyed by
   // the workspace UUID instead of scanning the entire project at each step.
@@ -78,6 +80,7 @@ export function createTickets(db, store, rules) {
         needsTriage: dispatch && needsTriage(t),
         blockedBy: (t.dependencyIds ?? []).filter(key => !done.has(key)) }]
     }))
+    blockers.project(scope,ticketActions)
     if (!dispatch) {
       for (const event of activity) {
         if (event.kind === 'routing') event.body = '更新了工单分配进度'
@@ -129,23 +132,9 @@ export function createTickets(db, store, rules) {
     return store.put(p, 'ticket', updated)
   }
 
-  function dependencies(p, ticketId, input) {
-    const keys = distinct(list(input, '前置工单'), '前置工单')
-    const seen = new Set()
-    const pending = [...keys]
-    while (pending.length) {
-      const key = pending.pop()
-      check(key !== ticketId, '前置工单形成循环，请重新选择。', 409)
-      if (seen.has(key)) continue
-      seen.add(key)
-      const ticket = store.get(p, 'ticket', key)
-      pending.push(...(ticket.dependencyIds ?? []))
-    }
-    return keys
-  }
-
   function ready(p, ticket) {
     check(ticket.acceptance, '请先补充验收标准。', 409)
+    check(!blockers.pending(ticket.id), '其他范围的前置工单尚未验收。',409)
     for (const key of ticket.dependencyIds ?? []) {
       const dependency = store.get(p, 'ticket', key)
       check(dependency.status === 'accepted', '前置工单 D-' + String(dependency.number).padStart(3, '0') + ' 尚未验收。', 409)
@@ -167,9 +156,10 @@ export function createTickets(db, store, rules) {
     const description = field(data.description, '任务描述', 4000, true)
     const canInferTitle = !previous && !!description
     const title = field(data.title, '工单标题', titleLimit, canInferTitle) || titleFromDescription(description)
+    const links = blockers.save(p,user,ticketId,data.dependencyIds,input.crossDependencyIds)
     const values = { attributes: ticketFields(store, p, data.attributes), title, description, acceptance: field(data.acceptance, '验收标准', 2000, true),
       ...categories, startDate, dueDate, goalId: goal?.id ?? null, assigneeId: data.assigneeId,
-      assigneeName: assignee?.name ?? null, parentId: data.parentId, dependencyIds: dependencies(p, ticketId, data.dependencyIds) }
+      assigneeName: assignee?.name ?? null, parentId: data.parentId, dependencyIds: links.dependencyIds }
     let ticket
     if (!previous) {
       ticket = { id: ticketId, ...values, columnId, version: 1, status: 'backlog', createdAt: at, updatedAt: at }
@@ -178,6 +168,7 @@ export function createTickets(db, store, rules) {
     } else {
       check(previous.status === 'backlog', '请先取消预约或退回工单，再修改本轮要求。', 409)
       const changes = Object.keys(labels).filter(k => JSON.stringify(values[k]) !== JSON.stringify(base[k]))
+      if (links.changed && !changes.includes('dependencyIds')) changes.push('dependencyIds')
       if (!changes.length) return previous
       ticket = { ...previous, ...values, version: previous.version + 1, updatedAt: at }
       if (assignee) delete ticket.triageDeferred

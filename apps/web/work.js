@@ -295,6 +295,7 @@ export function ticketActions(ctx, id, move) {
   const waiting = ["scheduled", "queued"].includes(current)
   const device = last && find(b.devices, last.deviceId)
   const preconditions = (ticket.dependencyIds ?? []).map(id => find(b.tickets, id)).filter(Boolean)
+  const external = (ticket.crossDependencyIds ?? []).map(id=>find(b.workIndex,id)).filter(Boolean)
   const blocked = !!ticket.blockedBy?.length
   const ready = ticket.acceptance?.trim() && !blocked
   const fields = [h("div", "row issue-labels", badge(ticketState(b, ticket), current), h("span", "hint grow", label(b, ticket)),
@@ -306,12 +307,15 @@ export function ticketActions(ctx, id, move) {
     (b.ticketFields || []).map(f=>ticket.attributes?.[f.id] && hint(f.name+" · "+ticket.attributes[f.id])),
     !move && h("div", { className: "ticket-routing", hidden: true }),
     ticket.description && h("p", "prose", ticket.description),
-    preconditions.length > 0 && h("div", "prerequisites", h("h3", "", "前置工单"),
+    (preconditions.length || external.length || ticket.restrictedBlocker) ? h("div", "prerequisites", h("h3", "", "前置工单"),
       preconditions.map(t => button([h("code", "", number(t)), h("span", "truncate grow", t.title), ticketState(b, t)],
-        t.status === "accepted" ? "accept" : "lock", event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "board", event), "quiet"))),
+        t.status === "accepted" ? "accept" : "lock", event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "board", event), "quiet")),
+      external.map(t=>button([h("code","",number(t)),h("span","truncate grow",t.title),t.columnName],
+        t.status==="accepted" ? "accept" : "lock", event=>ctx.openTicket(t,"board",event),"quiet")),
+      ticket.restrictedBlocker && hint("存在尚未验收的受限前置工单。")) : null,
     h("div", "requirements", h("h3", "", "验收标准"), ticket.acceptance
       ? h("p", "prose", ticket.acceptance) : hint("待补充。派工或提交人工交付前需填写验收标准。"))]
-  if (blocked) fields.push(warning("还有 " + ticket.blockedBy.length + " 张前置工单未通过验收，暂不能派工或交付。"))
+  if (blocked) fields.push(warning(ticket.restrictedBlocker ? "前置工单尚未通过验收，暂不能派工或交付。" : "还有 " + ticket.blockedBy.length + " 张前置工单未通过验收，暂不能派工或交付。"))
   if (b.intake?.paused && (waiting || current === "backlog")) {
     fields.push(warning("已暂停接单。新派工仍会排队，恢复接单前设备不会领取，排队时限不变。"))
   }

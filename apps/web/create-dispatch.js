@@ -37,7 +37,7 @@ export function createDispatch(board, owner, acceptance, save, dependencies) {
     preview, blocked, h("label", "choice", confirm, h("span", "", "确认创建后立即派工",
       h("small", "", "跳过待分配，直接排队。1 小时内未开始将退回待办，交付后由人工验收。"))))
 
-  const pending = new Set(board.tickets.filter(t => t.status !== "accepted").map(t => t.id))
+  const pending = new Set((board.workIndex ?? board.tickets).filter(t => t.status !== "accepted").map(t => t.id))
   let target
   function checkDependencies() {
     if (!target) return

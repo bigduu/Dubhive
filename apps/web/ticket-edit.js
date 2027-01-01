@@ -2,7 +2,7 @@ import { ticketFiles } from "./ticket-files.js"
 import { ticketCode } from "./ticket-code.js"
 import { choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
 import { fieldInputs, readFields } from "./ticket-fields.js"
-import { unscoped } from "./workspace-context.js"
+import { unscoped, scopeActions } from "./workspace-context.js"
 import { deadline } from "./deadline.js"
 import { priorities, priority } from "./project-profile.js"
 import { createDispatch } from "./create-dispatch.js"
@@ -47,11 +47,15 @@ export function attributes(ticket) {
 
 function dependencies(board, ticket) {
   const options = board.tickets.filter(row => row.id !== ticket?.id).reverse()
-  if (!options.length) return null
+  const other = (board.workIndex ?? []).filter(t=>t.projectId!==board.projectId && scopeActions(board,t.projectId)?.dispatch)
+  if (!options.length && !other.length) return null
   const chosen = new Set(ticket?.dependencyIds)
   const list = h("div", "dependency-list", options.map(row =>
     choice("dependencyIds", row.id, chosen.has(row.id), code(row) + "　" + row.title,
-      row.status === "accepted" ? "已验收" : "未验收")))
+      row.status === "accepted" ? "已验收" : "未验收")),
+    other.map(row=>choice("crossDependencyIds",row.id,ticket?.crossDependencyIds?.includes(row.id),
+      code(row)+" · "+(board.projects.find(p=>p.id===row.projectId)?.name ?? "无项目")+" · "+row.title,
+      row.status==="accepted" ? "已验收" : "未验收")))
   const count = h("span")
   list.onchange = () => {
     const size = list.querySelectorAll("input:checked").length
@@ -209,6 +213,12 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
       if (workspace) delete values.goalId
       values.labels = [...new Set(values.labels.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
       values.dependencyIds = data.getAll("dependencyIds")
+      const cross = data.getAll("crossDependencyIds")
+      const editable = new Set((board.workIndex ?? []).filter(t=>scopeActions(board,t.projectId)?.dispatch).map(t=>t.id))
+      const priorCross = (ticket?.crossDependencyIds ?? []).filter(id=>editable.has(id))
+      if (cross.length !== priorCross.length || cross.some(id=>!priorCross.includes(id))) {
+        values.crossDependencyIds = [...cross,...(ticket?.crossDependencyIds ?? []).filter(id=>!editable.has(id))]
+      }
       if (ticket) {
         const changes = {}
         for (const [key, value] of Object.entries(values)) {

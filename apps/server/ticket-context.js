@@ -16,6 +16,9 @@ export function moveEligibility(db, scope, tickets, activity, rules) {
       for (const key of [t.id,...related]) blocked.set(key,'请先解除父子和前置依赖关系。')
     }
   }
+  const cross = db.query(`SELECT t.id FROM workspace_tickets t WHERE t.scope=?
+    AND EXISTS(SELECT 1 FROM ticket_blockers WHERE source=t.id OR target=t.id)`)
+  for (const {id} of cross.all(p)) blocked.set(id,'请先解除跨范围的前置依赖关系。')
   for (const rule of rules) {
     if (rule.ticketId && ['waiting','attention'].includes(rule.status))
       blocked.set(rule.ticketId,'请先处理绑定的自动化等待条件。')
