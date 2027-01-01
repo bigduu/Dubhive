@@ -148,7 +148,7 @@ Discovery checks the local installation directories, eligible `PATH` entries, `~
 
 To expand a single Bamboo registration, wait for all work to finish. Run `./dubhive service uninstall`, then `./dubhive harnesses --enable` and `./dubhive service install` with the new CLI and the original client home. This retains the device, project and receipts. Only enable discovery if you trust this project with the additional local harnesses.
 
-Every probe and job gets a temporary home and cache. This separates Codex rollouts and indexes, Claude project history and Kimi state. Bamboo uses native temporary session storage with local provider settings. The client removes the directories on ordinary completion, cancellation and failure. A hard kill can leave temporary files. Tickets retain activity, results and session IDs. Some adapters reuse local login or settings files via links and may update them during credential refresh. History isolation does not restrict file access, enforce third-party storage behavior or control provider retention.
+Every probe and task conversation gets a private home and cache. This separates Codex rollouts and indexes, Claude project history and Kimi state. Bamboo uses native temporary session storage with local provider settings. Only conversations eligible for follow-up keep an idle peer. The client cleans up on eviction, normal shutdown, cancellation and failure. A hard kill can leave temporary files. Some adapters reuse local login or settings files via links and may update them during credential refresh. History isolation does not restrict file access, enforce third-party storage behavior or control provider retention.
 
 ### Local configuration
 
@@ -169,7 +169,16 @@ Registration sends device and agent labels, the workspace folder name, and resou
 1. In **工单看板**, create a ticket with a title and acceptance criteria. Optionally create a goal in **目标** first and select it when creating the ticket.
 2. Open the ticket and select a workflow or one agent. Check the device and workspace. Attach the project overview or entries from **知识库** only if needed. Dispatch captures the selected versions.
 3. Choose **确认派工** to queue the job now, or **指定时间派工** to schedule it once in your browser's time zone. You can cancel before execution starts. If the device misses the one-hour start window, the ticket returns to **待办**.
-4. Open the delivery in **待我验收** or the ticket. Check the text against the acceptance criteria. Choose **验收通过**, or enter a reason and choose **退回返工**. Dispatch the next attempt manually. The agent receives the latest rework note without the previous delivery text. Earlier attempts stay in the ticket history.
+4. Open the delivery in **待我验收** or the ticket. Check the text against the acceptance criteria. Choose **验收通过**, or enter a reason and choose **退回返工**. A dispatcher can continue the conversation or start a separate assignment with the latest rework note.
+
+### Continue a conversation
+
+Open **会话** on a ticket. Select a conversation to see the task, follow-ups, visible deliveries, Review feedback and QA evidence. Keep secrets out of these messages. They are visible to project members. Two steps using the same agent have separate conversations.
+
+- Configure Review and QA to return failures to development. The worker continues the last developer turn for that step in this run, checks out the latest delivery and runs downstream checks again. Automatic returns still count against the original budget.
+- While a delivery awaits acceptance or after a reviewer requests changes, a dispatcher can choose **继续会话**, add a message and select **发送并继续**. The workflow returns to the configured step or the latest writer. Accepted tickets, active attempts and changed bindings are read-only. Use a fresh dispatch to change the agent, resources or workflow.
+- The client sends the next prompt to the same ACP process and session. Each client retains up to four idle peers for 30 minutes. After eviction, peer exit or restart, the client restores context with the original brief and up to eight recent locally confirmed turns, keeping up to 4096 characters per delivery. The UI distinguishes this from a live continuation. Hidden model state cannot be recovered. A mismatched device, revision, harness or predecessor blocks continuation. Legacy deliveries remain readable.
+- The Git directory stays in place for a live process. The client clears its contents after each delivery and verifies a fresh checkout of the assigned commit before continuing. The original working copy and default branch remain untouched.
 
 ## Local data and recovery
 

@@ -67,8 +67,10 @@ test('a running Client reconnects, delivers the original receipt and starts the 
     });
     const { assignments } = await owner.board(project);
     expect(assignments.map(a => a.status)).toEqual(['review', 'review']);
-    expect(assignments[0]).toMatchObject({ summary: receipt.summary, sessionId: receipt.sessionId });
-    expect(prompts().map(p => p.sessionId)).toEqual(assignments.map(a => a.sessionId));
+    expect(assignments[0]).toMatchObject({ summary: receipt.summary, sessionMode: 'new', thread: { id: first.id } });
+    expect(assignments[1]).toMatchObject({ sessionMode: 'new', thread: { id: second.id } });
+    expect(assignments.every(a => !a.sessionId)).toBe(true);
+    expect(prompts().map(p => p.sessionId)).toEqual(assignments.map(a => journal.previous(a.thread.id).sessionId));
     expect(journal.pending()).toEqual([]);
     expect(messages).toHaveLength(2);
     expect(messages[0]).toContain('自动重连');

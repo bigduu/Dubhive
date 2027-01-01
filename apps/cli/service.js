@@ -2,7 +2,8 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { endpoint, transport } from './endpoint.js';
-import { runAcp } from '../../packages/acp/index.js';
+import { acpConversation } from '../../packages/acp/index.js';
+import { disposeSession, recoveryContext, sessionPool, threadBinding } from './sessions.js';
 import { check, configure, inventory, label, metadata, preflight, scan } from './local.js';
 import { checkoutGit } from './git.js';
 import { runCheck } from './check.js';
@@ -64,7 +65,7 @@ async function deliver(journal, profile, receipt, signal) {
   journal.acknowledge(receipt.id);
 }
 
-export async function execute(journal, profile, job, signal) {
+export async function execute(journal, profile, job, signal, sessions) {
   check(job?.projectId === profile.projectId && label(job.id) && Number.isSafeInteger(job.generation) && job.generation > 0,
     '派工身份或项目与本机登记不匹配。');
   const claim = journal.claim(job);
@@ -79,25 +80,39 @@ export async function execute(journal, profile, job, signal) {
   if (claim.sessionId) {
     return finish({ sessionId: claim.sessionId, status: 'unknown', notice: '原会话已绑定，不能再次派工。' });
   }
-  let selected;
+  let selected, turn;
   try {
     check(!job.revoked, '本次派工授权已撤销。');
     selected = preflight(profile, job);
+    turn = threadBinding(journal, profile, job, selected);
   } catch (error) {
     return finish({ status: 'not_started', notice: error.notice ?? '无法核对本机执行条件。' });
   }
   // Retry a lost start acknowledgement with the same durable claim. An HTTP
   // failure here must not be treated as an ACP failure or release the job.
-  await post(profile, 'start', { ...key, ...(job.harnessId && { harnessId: job.harnessId }) }, signal);
-  let sessionId, checkout, proof, refused = false;
+  await post(profile, 'start', { ...key, ...(turn && { sessions: true }), ...(job.harnessId && { harnessId: job.harnessId }) }, signal);
+  let sessionId, checkout, proof, outcome, refused = false;
+  let entry = {};
+  const retain = sessions && turn && job.retainSession !== false;
   const progress = progressReporter(batch => post(profile, 'progress', { ...key, sessionId, ...batch }, signal));
   try {
     preflight(profile, job);
-    if (job.git) checkout = await checkoutGit(profile.git, profile.workspace.real, job, journal.home);
+    if (turn) {
+      entry = await sessions?.acquire(turn) ?? {};
+      turn.mode = entry.peer ? 'resumed' : turn.last ? 'restored' : 'new';
+    }
+    if (job.git) {
+      checkout = await checkoutGit(profile.git, profile.workspace.real, job, journal.home, entry.directory);
+      entry.directory = checkout.directory;
+    }
     const files = profile.git?.files && await sourceFiles(checkout, profile.git.files, job.git.mode === 'write');
-    const prompt = [selected.prompt, files?.prompt].filter(Boolean).join('\n\n');
-    const { text } = await runAcp(selected.harness, checkout?.cwd ?? profile.workspace.real, prompt, {
-      signal, mcpServers: selected.mcpServers, onProgress: progress.add,
+    const history = turn?.mode === 'restored' && recoveryContext(journal, turn);
+    const prompt = [history, selected.prompt, files?.prompt].filter(Boolean).join('\n\n');
+    entry.peer ??= acpConversation(selected.harness, checkout?.cwd ?? profile.workspace.real, {
+      mcpServers: selected.mcpServers,
+    });
+    const { text } = await entry.peer.prompt(prompt, {
+      signal, onProgress: progress.add,
       beforePrompt: job.git?.mode !== 'test' ? undefined : async () => {
         await checkout.verifyClean();
         proof = await runCheck(profile.git.check, checkout.cwd, signal);
@@ -106,10 +121,11 @@ export async function execute(journal, profile, job, signal) {
           '只核对结果，不重新运行测试，不修改文件。非零退出码将自动判定失败。\n' + JSON.stringify(proof);
       },
       async onSession(sid) {
-        journal.bind(id, sid);
+        check(turn?.mode !== 'resumed' || sid === turn.last.sessionId, '原 ACP 会话已变化。');
+        journal.bind(id, sid, turn);
         sessionId = sid;
         try {
-          await post(profile, 'report', { ...key, sessionId, status: 'running' }, signal);
+          await post(profile, 'report', { ...key, sessionId, status: 'running', ...(turn && { sessionMode: turn.mode }) }, signal);
         } catch (error) {
           // An explicit refusal precedes both the server binding and the ACP
           // prompt. A lost response could mean the server already bound it.
@@ -121,7 +137,8 @@ export async function execute(journal, profile, job, signal) {
     });
     const summary = files ? await files.apply(text) : text;
     const git = checkout && { ...await checkout.finish(), ...(proof && { check: proof }) };
-    return finish({ sessionId, status: 'completed', summary, ...(git && { git }) });
+    if (retain && checkout) await checkout.directory.clear();
+    outcome = { sessionId, status: 'completed', summary, ...(git && { git }) };
   } catch (error) {
     if (error.code === 'ACP_AUTH' && profile.harnesses) {
       const harnesses = profile.harnesses.map(item => item.id === selected.harness.id
@@ -129,13 +146,21 @@ export async function execute(journal, profile, job, signal) {
       const harness = harnesses.find(item => item.id === profile.defaultHarnessId);
       journal.updateHarnesses(profile, { harnesses, harness, agent: harness.agent ?? {}, supportsMcp: harness.supportsMcp });
     }
-    if (refused) return finish({ status: 'not_started', notice: '服务端拒绝绑定执行会话，任务尚未发送。' });
     const notice = error.notice ?? '本机或服务端回执不完整，请核对执行状态。';
-    return finish(sessionId ? { sessionId, status: 'unknown', notice } : { status: 'not_started', notice });
+    outcome = refused ? { status: 'not_started', notice: '服务端拒绝绑定执行会话，任务尚未发送。' }
+      : sessionId ? { sessionId, status: 'unknown', notice } : { status: 'not_started', notice };
   } finally {
     progress.stop();
-    if (checkout) await checkout.close();
+    // Persist before cleanup. Network failures while delivering this receipt
+    // must never replace it with an "unknown" result or trigger a new prompt.
+    try {
+      if (outcome) journal.finish({ ...key, ...outcome });
+    } finally {
+      if (sessions) await sessions.release(retain && outcome?.status === 'completed' && turn, { ...entry, assignmentId: id, sessionId });
+      else await disposeSession(entry);
+    }
   }
+  await deliver(journal, profile, { ...key, ...outcome }, signal);
 }
 
 function connectionFailure(error) {
@@ -151,6 +176,12 @@ function connectionFailure(error) {
 }
 
 export async function daemon(journal, profile, signal, { log = console.error, wait = delay } = {}) {
+  const sessions = sessionPool({ log });
+  try { await serve(journal, profile, signal, log, wait, sessions); }
+  finally { await sessions.close(); }
+}
+
+async function serve(journal, profile, signal, log, wait, sessions) {
   for (const row of journal.interrupted()) {
     journal.finish({ ...row, status: 'unknown', notice: 'Client 在执行中断开，请核对原会话。' });
   }
@@ -185,7 +216,7 @@ export async function daemon(journal, profile, signal, { log = console.error, wa
     failures = 0;
   }
   async function poll(stop) {
-    const { job } = await post(profile, 'poll', inventory(profile), stop);
+    const { job } = await post(profile, 'poll', { ...inventory(profile), sessions: true }, stop);
     check(job === null || (job && typeof job === 'object' && !Array.isArray(job)), '轮询回执无效。');
     journal.heartbeat();
     return job;
@@ -232,7 +263,7 @@ export async function daemon(journal, profile, signal, { log = console.error, wa
         phase = 'execute';
         const done = new AbortController();
         const alive = keepAlive(AbortSignal.any([signal, done.signal]));
-        try { await execute(journal, profile, job, signal); }
+        try { await execute(journal, profile, job, signal, sessions); }
         finally { done.abort(); await alive; }
         if (incident?.phase === 'execute') recovered();
       }

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configure, enableDiscovery, metadata, scan } from '../apps/cli/local.js';
 import { openJournal } from '../apps/cli/journal.js';
+import { sessionPool } from '../apps/cli/sessions.js';
 import { daemon, execute, setup } from '../apps/cli/service.js';
 import { runAcp } from '../packages/acp/index.js';
 
@@ -330,4 +331,87 @@ test('one client pins a distinct harness per assignment and rejects unavailable 
   assert.equal(rescanned.defaultHarnessId, 'bamboo');
   assert.equal(rescanned.harness.status, 'missing');
   assert.equal(rescanned.harnesses[1].status, 'ready');
+});
+
+test('only the latest authorized turn reuses the live peer, cold recovery uses confirmed local history', async () => {
+  const { config, options, job, calls, byAction, reports, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  let journal = reopen();
+  await setup(journal, options);
+  const profile = journal.profile();
+  const sessions = sessionPool();
+  cleanup.push(() => sessions.close());
+  const thread = { id: job.id, previousId: null, ticketId: 'ticket', botId: 'bot', botRevision: 1, runId: null, step: null };
+  const start = { ...job, thread };
+  const next = (id, previousId, generation, instruction) => ({ ...start, id, generation, instruction,
+    prompt: instruction, thread: { ...thread, previousId } });
+  const send = task => execute(journal, profile, task, undefined, sessions);
+  await send(start);
+  const first = journal.previous(thread.id);
+  const follow = next('next', job.id, 2, '补上遗漏的检查');
+  await send(follow);
+  await send(follow);
+  const running = () => reports().filter(r => r.status === 'running');
+  assert.deepEqual(running().map(r => r.sessionMode), ['new', 'resumed']);
+  assert(byAction('start').every(row => row.sessions));
+  assert.equal(calls('session/new').length, 1);
+  assert.equal(calls('session/prompt').length, 2);
+  assert.equal(calls('session/prompt')[1].params.prompt[0].text, follow.prompt);
+  assert.equal(journal.previous(thread.id).sessionId, first.sessionId);
+  const third = next('third', 'next', 3, '请整理检查结果');
+  const mutations = [
+    { previousId: job.id }, { botRevision: 2 }, { botId: 'other' }, { ticketId: 'other' },
+    { runId: 'another', step: 0 }, { id: 'foreign' }, { previousId: null },
+  ];
+  for (const [i, change] of mutations.entries()) {
+    await send({ ...third, id: 'tamper' + i, thread: { ...third.thread, ...change } });
+    assert.equal(reports().at(-1).status, 'not_started');
+  }
+  await send({ ...third, id: 'resources', skills: [{ id: 'text', version: 'v1' }] });
+  assert.equal(reports().at(-1).status, 'not_started');
+  assert.equal(calls('session/prompt').length, 2);
+  await sessions.close();
+  journal = reopen();
+  await send(third);
+  assert.equal(calls('session/new').length, 2);
+  assert.equal(running().at(-1).sessionMode, 'restored');
+  assert.notEqual(running().at(-1).sessionId, first.sessionId);
+  const prompt = calls('session/prompt').at(-1).params.prompt[0].text;
+  assert(prompt.includes(follow.instruction) && prompt.includes(reports()[1].summary.split('\n')[1]));
+  assert(!prompt.includes('private thought') && !prompt.includes('本机指引'));
+  assert(prompt.endsWith(third.instruction));
+  await send(next('fourth', third.id, 4, '再继续'));
+  assert.equal(running().at(-1).sessionMode, 'resumed');
+  assert.equal(calls('session/new').length, 2);
+});
+
+test('an unacknowledged turn cannot be branched or replaced during receipt replay', async () => {
+  const { config, options, job, calls, state, reports, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  const journal = reopen();
+  await setup(journal, options);
+  const profile = journal.profile();
+  const thread = { id: job.id, previousId: null, ticketId: 'ticket', botId: 'bot', botRevision: 1, runId: null, step: null };
+  state.nextFailure = 'completed';
+  await assert.rejects(execute(journal, profile, { ...job, thread }), { status: 503 });
+  await execute(journal, profile, { ...job, id: 'next', started: false, generation: 2,
+    thread: { ...thread, previousId: thread.id } });
+  assert.equal(reports().at(-1).status, 'not_started');
+  assert.equal(journal.pending().length, 1);
+  assert.equal(calls('session/prompt').length, 1);
+});
+
+test('the daemon releases idle peers on eviction, expiry and shutdown', async () => {
+  const sessions = sessionPool({ limit: 1, idleMs: 25 });
+  const closed = [];
+  const store = id => sessions.release({ id, scope: 's' }, { assignmentId: id, sessionId: id,
+    peer: { alive: true, async close() { closed.push(id); } },
+    directory: { async close() { closed.push(id + '.git'); } } });
+  await store('evicted');
+  await store('expired');
+  assert.deepEqual(closed, ['evicted', 'evicted.git']);
+  await until(() => closed.includes('expired.git'));
+  await store('shutdown');
+  await sessions.close();
+  assert.deepEqual(closed, ['evicted', 'evicted.git', 'expired', 'expired.git', 'shutdown', 'shutdown.git']);
 });

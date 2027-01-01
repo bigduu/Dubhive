@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openJournal } from '../apps/cli/journal.js';
+import { sessionPool } from '../apps/cli/sessions.js';
 import { execute, setup } from '../apps/cli/service.js';
 import { createServer } from '../apps/server/index.js';
 import { connection } from './http.js';
@@ -34,10 +35,11 @@ function seed(root) {
   return { origin, base: git(dev, 'rev-parse', 'HEAD') };
 }
 
-test('setup and execute route a real failing Bun check back to development before manual acceptance', async () => {
+for (const threaded of [false, true]) test(
+  'real QA failure returns to development with ' + (threaded ? 'the same live ACP session' : 'a legacy client'), async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dubhive delivery-')));
   const server = createServer({ home: join(root, 'server'), port: 0, clientPort: 0 });
-  const journals = [];
+  const journals = [], pools = [], retained = new Set();
   try {
     const { origin, base } = seed(root);
     expect(server.clientUrl).not.toBe(server.url);
@@ -62,24 +64,34 @@ test('setup and execute route a real failing Bun check back to development befor
       } }));
       const journal = openJournal(workspace + '.client');
       journals.push(journal);
+      const sessions = threaded ? sessionPool() : undefined;
+      if (sessions) pools.push(sessions);
       const endpoint = mode === 'write' ? server : { url: server.clientUrl };
       await setup(journal, { server: endpoint.url, name, code, workspace, config });
       const profile = journal.profile();
       const bot = await post('bots', { name, deviceId: profile.deviceId, instructions: '执行' + name });
       const step = { name, botId: bot.id, botRevision: bot.revision, mode, onFailure: mode === 'write' ? null : 0 };
       async function run(reply, input, sourceId) {
-        const { job } = await connection(endpoint, profile.token).client('poll');
+        const { job } = await connection(endpoint, profile.token).client('poll', threaded ? { sessions: true } : {});
         expect(job).toMatchObject({ started: false, git: { mode, base, input, sourceId } });
+        if (threaded) expect(job.retainSession).toBe(mode === 'write');
         writeFileSync(answer, reply);
-        await execute(journal, profile, job);
+        await execute(journal, profile, job, undefined, sessions);
         const { receipt, last } = journal.status();
         expect(receipt, receipt?.notice).toMatchObject({ id: job.id, status: 'completed' });
         expect(last.acknowledged).toBe(1);
         const messages = readFileSync(trace, 'utf8').trim().split('\n').map(line => JSON.parse(line))
           .filter(row => row.sessionId === receipt.sessionId);
         const { cwd } = messages.find(row => row.method === 'session/new').params;
-        expect(existsSync(cwd)).toBe(false);
-        const prompt = messages.find(row => row.method === 'session/prompt').params.prompt[0].text;
+        if (threaded && job.retainSession) {
+          expect(readdirSync(cwd)).toEqual([]);
+          retained.add(cwd);
+          // The daemon keeps the cwd, but must discard all stale data before re-checkout.
+          if (!sourceId) writeFileSync(join(cwd, 'stale.txt'), 'do not publish');
+          expect(messages.filter(row => row.method === 'session/new')).toHaveLength(1);
+          expect(messages.filter(row => row.method === 'session/prompt')).toHaveLength(sourceId ? 2 : 1);
+        } else expect(existsSync(cwd)).toBe(false);
+        const prompt = messages.findLast(row => row.method === 'session/prompt').params.prompt[0].text;
         return { id: job.id, prompt, ...receipt.git };
       }
       return { step, run };
@@ -129,6 +141,13 @@ test('setup and execute route a real failing Bun check back to development befor
 
     const final = await board();
     expect(final.tickets[0].status).toBe('accepted');
+    if (threaded) {
+      const [first, , , repair] = final.assignments;
+      expect(first.sessionMode).toBe('new');
+      expect(repair).toMatchObject({ sessionMode: 'resumed', thread: { id: first.id, previousId: first.id } });
+      expect(git(origin, 'ls-tree', '-r', '--name-only', input)).not.toContain('stale.txt');
+      expect(final.assignments.every(a => !a.sessionId)).toBe(true);
+    }
     expect(final.assignments.map(a => a.machine)).toEqual(['Laptop', 'Desk', 'Desk', 'Laptop', 'Desk', 'Desk']);
     expect(final.assignments.map(row => row.status)).toEqual([
       'handed_off', 'handed_off', 'returned', 'handed_off', 'handed_off', 'accepted',
@@ -140,8 +159,10 @@ test('setup and execute route a real failing Bun check back to development befor
       expect(git(join(root, mode), 'rev-parse', 'HEAD')).toBe(base);
     }
   } finally {
+    await Promise.all(pools.map(pool => pool.close()));
     for (const journal of journals) journal.close();
     await server.stop();
     rmSync(root, { recursive: true, force: true });
+    expect([...retained].some(cwd => existsSync(cwd))).toBe(false);
   }
 }, 20000);

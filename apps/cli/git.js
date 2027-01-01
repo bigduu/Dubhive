@@ -59,10 +59,26 @@ async function temporary({ root, origin }) {
   const temp = await realpath(tmpdir());
   check([root, origin].every(path => temp !== path && !temp.startsWith(path + sep)));
   const cwd = await mkdtemp(join(temp, 'dubhive-git-'));
-  const close = () => safe(() => rm(cwd, { recursive: true, force: true }));
+  const info = await lstat(cwd, { bigint: true });
+  async function owned() {
+    const current = await lstat(cwd, { bigint: true });
+    check(current.isDirectory() && current.dev === info.dev && current.ino === info.ino &&
+      await realpath(cwd) === cwd, dirty);
+  }
+  // A live ACP peer owns a cwd inode. Discard all files (including .git,
+  // ignored or untracked files) between turns without replacing that inode.
+  const clear = () => safe(async () => {
+    await owned();
+    for (const name of await readdir(cwd)) await rm(join(cwd, name), { recursive: true, force: true });
+  });
+  let closing;
+  const close = () => closing ??= safe(async () => {
+    await owned();
+    await rm(cwd, { recursive: true, force: true });
+  });
   try {
     await git(cwd, 'init', '--quiet', '--template=');
-    return { cwd, close };
+    return { cwd, clear, close };
   } catch (error) {
     await close();
     throw error;
@@ -125,7 +141,7 @@ async function recordUnconfirmed(cwd, home, id, input, error) {
   throw new GitError(reason + ' 开发机 Client 数据目录已保留 recovery-' + id + '/delivery.bundle，请人工核对远端分支。');
 }
 
-export async function checkoutGit(profile, workspace, job, home) {
+export async function checkoutGit(profile, workspace, job, home, retained) {
   return safe(async () => {
     const { input, base, source, ref } = plan(profile, job);
     async function revalidate() {
@@ -134,8 +150,13 @@ export async function checkoutGit(profile, workspace, job, home) {
       return current;
     }
     const { root, origin } = await revalidate();
-    const { cwd, close } = await temporary({ root, origin });
+    const directory = retained ?? await temporary({ root, origin });
+    const { cwd, close } = directory;
     try {
+      if (retained) {
+        await directory.clear();
+        await git(cwd, 'init', '--quiet', '--template=');
+      }
       await transfer(cwd, source ? origin : root, (source || base) + ':refs/dubhive/input',
         source ? profile.transport : 'local');
       check(await git(cwd, 'rev-parse', 'refs/dubhive/input') === input);
@@ -183,9 +204,9 @@ export async function checkoutGit(profile, workspace, job, home) {
         }
         return { head, ref };
       }
-      return { cwd, finish: () => safe(finish), verifyClean, close };
+      return { cwd, finish: () => safe(finish), verifyClean, close, directory };
     } catch (error) {
-      await close();
+      if (!retained) await close();
       throw error;
     }
   });
