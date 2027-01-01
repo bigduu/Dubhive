@@ -82,7 +82,7 @@ export function createChats(db, store, access, work, layout) {
   }
 
   // Use the same per-user query and execution policy as a direct chat.
-  // An index entry never carries messages, prompts, recipes, or device grants.
+  // An index entry never carries chat history, recipes, or device grants.
   function personalIndex({user, projects}, projectActions) {
     // Reveal an alias only if both contexts grant this actor permission to chat.
     const aliases = new Map(db.query(`SELECT CASE WHEN g.direct THEN g.resource ELSE g.id END alias,
@@ -98,7 +98,7 @@ export function createChats(db, store, access, work, layout) {
           const {bot,device,harness} = target(projectId,user.id,candidate.id)
           if (personal) accessible.add(bot.id)
           const alias=aliases.get(bot.id)
-          bots.push({id:bot.id,name:bot.name,avatar:bot.avatar,revision:bot.revision,description:bot.description ?? '',
+          bots.push({id:bot.id,name:bot.name,avatar:bot.avatar,starters:bot.starters,revision:bot.revision,description:bot.description ?? '',
             workspaceBotId:personal ? bot.id : accessible.has(alias) ? alias : undefined,
             device:{name:device.name},harness:{name:harness.name}})
         } catch (err) {

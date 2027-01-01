@@ -1,0 +1,8 @@
+.starter-list, .starter-fields { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+.starter-list > :is(.starter-default,.starter-summary,.starter-fields) {
+  border:1px solid var(--line); border-radius:var(--radius-control); padding:6px 8px 6px 12px;
+}
+.starter-list > .starter-fields { padding:10px; }
+.starter-list > .starter-default { border-style:dashed; color:var(--muted); }
+.starter-summary > .grow { min-width:0; }
+.starter-summary .truncate { display:block; }

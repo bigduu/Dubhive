@@ -184,6 +184,7 @@ export function createCatalog(db, store, access) {
     const hiddenDevices = new Set(), hiddenSkills = new Set()
     for (const bot of bots) {
       if (readOnly.has(bot.id)) bot.canEdit=false
+      if (!bot.canInvoke && bot.ownerId!==userId) delete bot.starters
       if (bot.access.mode==='project' || bot.canInvoke || bot.ownerId===userId) continue
       if (bot.shared && store.get(project,'device',bot.deviceId).botOnly) hiddenDevices.add(bot.deviceId)
       if (bot.shared) for (const ref of bot.projectSkills) hiddenSkills.add(ref.id)
@@ -298,6 +299,19 @@ function agentAvatar(value) {
   return {avatar:value}
 }
 
+// Starters are public suggestions for authorized chats, never agent instructions.
+export function agentStarters(value, draft = false) {
+  if (value === undefined) return {}
+  const starters = list(value, '开场建议', 3).map(item => {
+    check(typeof item?.label === 'string' && typeof item.prompt === 'string' &&
+      Object.keys(item).length === 2 && item.label.length <= 80 && item.prompt.length <= 4000, '请检查开场建议的名称和内容。')
+    const label = field(item.label, '开场建议名称', 80, draft)
+    const prompt = field(item.prompt, '开场建议内容', 4000, draft)
+    return draft ? item : {label, prompt}
+  })
+  return starters.length ? {starters} : {}
+}
+
 export function defineBot(access,board,prior,data,device,resolve) {
   if (prior) current(prior.revision, data.revision)
   const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, updatedAt: now() }
@@ -313,6 +327,7 @@ export function defineBot(access,board,prior,data,device,resolve) {
   const projectSkills = resolve(pins).map(({id,revision})=>({id,revision}))
   return { ...entry, ...agentAvatar(data.avatar === undefined ? prior?.avatar : data.avatar), deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
     ...invocationPolicy(access, board, prior, data.access),
+    ...agentStarters(data.starters === undefined ? prior?.starters : data.starters),
     description: field(description, '智能体简介', 500, true), projectSkills,
     ...(selected.id && { harnessId: selected.id }),
     ...(modelId && {modelId}),

@@ -72,6 +72,7 @@ export function workspaceExecution(db, records) {
       item.canEdit = false
       if (!own) {
         Object.assign(item,{instructions:'',skills:[],mcp:[],projectSkills:[]})
+        delete item.starters
         delete item.modelId
         delete item.sharingRevision
         delete item.chatRevision

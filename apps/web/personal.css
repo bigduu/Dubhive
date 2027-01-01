@@ -10,7 +10,7 @@
 #page[data-view=personal] .chat-history .chat-item { align-items:center; }
 #page[data-view=personal] .chat-history .chat-item .avatar { flex-shrink:0; }
 #page[data-view=personal] .chat-history .chat-item small { gap:7px; }
-.chat-starters { margin-top:10px; display:grid; gap:4px; width:min(325px,100%); }
+.chat-starters { margin-top:10px; display:grid; grid-template-columns:minmax(0,1fr); gap:4px; width:min(325px,100%); }
 #project-chat .chat-starters .quiet { flex-direction:row-reverse; justify-content:space-between; text-align:left;
   padding:9px 13px; border:1px solid var(--line); border-radius:var(--radius-control); font-size:13px; color:var(--copy); }
 #page[data-view=personal] .chat-history { width:min(34%,320px); }

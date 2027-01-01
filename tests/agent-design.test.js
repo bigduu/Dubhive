@@ -74,3 +74,43 @@ test('AI writing uses a private disposable job, validates runtime access and exp
     rmSync(home,{recursive:true,force:true})
   }
 })
+
+test('conversation starters follow chat grants without changing the recipe or authorizing a session', async () => {
+  const home = mkdtempSync(join(tmpdir(),'dubhive-starters-'))
+  const server = createServer({home,port:0})
+  try {
+    const owner=connection(server), peer=connection(server)
+    await owner.request('setup',{name:'Owner',password:crypto.randomUUID()})
+    const credentials={name:'Member',password:crypto.randomUUID()}
+    const member=await owner.request('users',credentials)
+    await peer.request('login',credentials)
+    const {code}=await owner.request('library/pair',op())
+    const {token,deviceId}=await owner.request('client/register',{name:'Mac',workspace:'Install',harness:'Bamboo',code})
+    await connection(server,token).client('poll',{sessions:true,nativeSessions:true,sharedProjects:true})
+    const save=(payload,status)=>owner.request('library/bots',op({...bot,...payload}),status)
+    const bot={name:'校对',instructions:'核对说明',deviceId,workspaceShared:true}
+    const one={label:'检查安装步骤',prompt:'逐项核对本地安装说明。'}
+    for (const starters of [42,[one,one,one,one],[{...one,label:''}],[{...one,prompt:' '}],
+      [{...one,label:'a'.repeat(81)}],[{...one,prompt:'b'.repeat(4001)}],[{...one,memberIds:[]} ]])
+      await save({starters},400)
+    const {id,revision}=await save({starters:[one]})
+    const index=async actor=>(await actor.request('board?hub=personal')).personal
+    expect((await index(owner))[0].bots[0].starters).toEqual([one])
+    expect(await index(peer)).toEqual([])
+    expect(JSON.stringify(await peer.request('board?scope=workspace'))).not.toContain(one.prompt)
+    const project=await owner.request('projects',{name:'客户端'})
+    await owner.project(project,'grants',{subjectType:'user',subjectId:member.id,role:'dispatcher'})
+    await owner.request('library/grant',op({resourceId:id,targetId:project.id,revision}))
+    expect((await index(peer)).find(p=>p.projectId===project.id).bots[0].starters).toEqual([one])
+    const updated=await save({id,revision,starters:[{...one,label:'更新步骤'}]})
+    expect(updated.revision).toBe(revision)
+    expect((await peer.board(project)).bots[0].starters[0].label).toBe('更新步骤')
+    await save({id,revision,starters:[]},409)
+    await save({id,revision,sharingRevision:updated.sharingRevision,starters:[]})
+    expect((await peer.board(project)).bots[0].starters).toBeUndefined()
+    expect((await index(owner))[0].chats).toEqual([])
+  } finally {
+    await server.stop()
+    rmSync(home,{recursive:true,force:true})
+  }
+})

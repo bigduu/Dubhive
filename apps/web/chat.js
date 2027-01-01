@@ -235,7 +235,7 @@ function projectAgentList(ctx, bots, select) {
 }
 
 function welcome(bot, first, input, blocked, ctx) {
-  const starters = [
+  const starters = bot?.starters?.map(({label,prompt})=>[label,prompt]) ?? [
     ["你能帮我做什么？", "简要介绍你擅长的工作和需要我提供的信息。"],
     ["建议第一个任务", "请推荐三个适合交给你的任务，并说明如何验收。"],
     ["把想法整理成工单草稿", "请帮我把下面的想法整理成工单草稿，列出目标、步骤和验收标准。"]
@@ -253,7 +253,7 @@ function welcome(bot, first, input, blocked, ctx) {
       first && hint("可以先让它梳理需求、总结进展，或为你规划下一步。"),
     bot && !blocked && h("div", { className:"chat-starters", "aria-label":"对话开场建议" },
       starters.map(([label, text]) => {
-        const row = button(label, "right", () => fill(text), "quiet")
+        const row = button(h("span","truncate",label), "right", () => fill(text), "quiet")
         row.title = text
         return row
       })))
