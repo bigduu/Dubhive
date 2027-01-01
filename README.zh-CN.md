@@ -378,7 +378,7 @@ Client 在本机安装目录与可用的 `PATH` 中查找程序，也会检查 `
 
 ## 运行测试
 
-运行 `bun test` 检查 Bun 平台，或用 `npm test` 一并运行 Bun 和旧版 Node.js 测试。运行全部测试或浏览器测试需要 Node.js 22.13 或更高版本。
+运行 `bun test` 检查 Bun 平台，或用 `npm test` 一并运行 Bun 和旧版 Node.js 测试。完整测试和浏览器测试统一使用 Node.js 24.x，与 CI 保持一致。
 
 浏览器测试使用 Playwright、Chromium 和编译后的 CLI。
 

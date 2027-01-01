@@ -336,7 +336,7 @@ After a disconnect, the client retries with jitter and up to 30 seconds between 
 
 ## Run tests
 
-Run `bun test` for the Bun platform or `npm test` for both the Bun and older Node.js suites. The combined suite and browser tests require Node.js 22.13 or later.
+Run `bun test` for the Bun platform or `npm test` for both the Bun and older Node.js suites. Use Node.js 24.x for both the combined suite and browser tests to match CI.
 
 Run the browser tests with Playwright, Chromium, and the compiled CLI.
 
