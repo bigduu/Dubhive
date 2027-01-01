@@ -25,7 +25,7 @@ function createRule(ctx, state, original, preset) {
   if (!target.available) return ctx.dialog({
     title: "暂无可用的执行目标", eyebrow: projectName(ctx.board),
     fields: [hint(ctx.board.projectId ?
-      "请先为项目授权能执行任务的智能体，或配置项目工作流。Git 运行时需要通过工作流使用。" :
+      "请先为项目授权能执行任务的智能体，或配置项目工作流。Git 执行环境需要通过工作流使用。" :
       "请为智能体开启「允许工作空间派工」，或配置可执行的工作空间工作流。")],
     actions: [button("查看智能体", "bot", () => ctx.navigate(ctx.board.projectId?"bots":"agents"))],
   })

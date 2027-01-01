@@ -11,7 +11,7 @@ import { saveView, sidebarViews } from "./saved-views.js"
 
 export const libraryTabs = {
   agents:["全部智能体","bot"], myAgents:["我的智能体","person"],
-  runtimes:["运行时","device"], librarySkills:["Skills","skill"], mcp:["MCP","workflow"],
+  runtimes:["执行环境","device"], librarySkills:["Skills","skill"], mcp:["MCP","workflow"],
 }
 export const workspace = {
   ...libraryTabs, ...settingsPages, statistics:["统计","levels"],
@@ -19,10 +19,10 @@ export const workspace = {
   personal:["个人对话","chat"], documents:["知识库","doc"],
   notifications:["通知","bell"], workflows:["工作流","workflow"],
   views: ["全部视图", "stack"],
-  created:["我创建的","new"], subscribed:["已订阅","bell"],
+  created:["我创建的","new"], subscribed:["已订阅","star"],
   unfiled:["无项目","inbox"], projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
   mine: ["我的工作", "person"], triage: ["待分配 · Triage", "triage"], checks: ["待核对", "warning"],
-  running: ["运行中", "bot"], scheduled: ["已预约", "clock"], teams: ["成员与团队", "group"],
+  running: ["运行中", "bot"], scheduled: ["已预约", "calendar"], teams: ["成员与团队", "group"],
 }
 const code = row => ticketCode(row.number)
 const point = row => h("span", { className: "point " + row.status, title: phases[row.status] })
@@ -121,11 +121,11 @@ export function workList(ctx,topbar) {
   return renderWork(ctx,topbar)
 }
 
-function ticketLink(ctx, row, pinned = false) {
+function ticketLink(ctx, row) {
   const link = navigation([point(row), h("span", "truncate", row.title)], null,
     event => ctx.openTicket(row, "board", event), ctx.currentTicket === row.id)
   link.title = code(row) + " · " + row.title
-  if (!pinned) link.dataset.railTicket = row.id
+  link.dataset.railTicket = row.id
   return link
 }
 
@@ -133,7 +133,7 @@ function pinnedTickets(ctx) {
   const rows = ctx.board.workIndex.filter(row => row.pinned)
   if (!rows.length) return []
   return [h("div","rail-label","已固定"),
-    h("nav", { "aria-label":"已固定工单" }, rows.map(row => ticketLink(ctx, row, true)))]
+    h("nav", { "aria-label":"已固定工单" }, rows.map(row => ticketLink(ctx, row)))]
 }
 
 function tree(ctx, project) {
@@ -143,7 +143,8 @@ function tree(ctx, project) {
   for (const item of b.workIndex) groups.get(item.projectId)?.push(item)
   const expanded = ctx.filters.expanded ??= new Set()
   return contexts.map(p => {
-    const rows = groups.get(p.id)
+    const all = groups.get(p.id)
+    const rows = all.filter(row => !row.pinned)
     const unfiled = p.id === null
     const go = () => activate(p.id,unfiled ? "unfiled" : "board")
     const link = navigation(h("span", "truncate", p.name), unfiled ? "inbox" : "folder",
@@ -156,7 +157,7 @@ function tree(ctx, project) {
       })
     if (unfiled) {
       link.dataset.view = "unfiled"
-      link.append(h("span","counter",String(rows.length)))
+      link.append(h("span","counter",String(all.length)))
     } else link.dataset.project = p.id
     if (!rows.length) return create ? h("div","tree-row",link,create) : link
     const current = rows.findIndex(row => row.id === ctx.currentTicket)
@@ -164,7 +165,7 @@ function tree(ctx, project) {
     if (current >= visible.length) visible[visible.length - 1] = rows[current]
     const children = h("div", { className: "branches", hidden: !expanded.has(p.id) },
       visible.map(row => ticketLink(ctx, row)),
-      rows.length > 5 && button("查看全部 " + rows.length + " 张工单", null, go, "nav-link"))
+      rows.length > 5 && button("查看全部 " + all.length + " 张工单", null, go, "nav-link"))
     const toggle = tool("展开或收起「" + p.name + "」的工单", "right", () => {
       if (children.hidden) expanded.add(p.id)
       else expanded.delete(p.id)
@@ -176,48 +177,94 @@ function tree(ctx, project) {
   })
 }
 
-const teamView = tab => Object.hasOwn(libraryTabs,tab) || ["teams","squads","statistics"].includes(tab)
-
-function dock(ctx) {
-  const { board: b, tab, navigate, newTicket } = ctx
-  const dark = document.documentElement.dataset.theme === "dark"
-  const account = () => accountDialog(ctx)
-  const profile = button(avatar(b.user), null, account, "tool", "account")
-  profile.title = b.user.name + " · 账户"
-  profile.setAttribute("aria-label", profile.title)
-  const home = tool("Dubhive · 全部项目", "logo", () => navigate("projects"), "workspace")
-  const shortcut = (label, glyph, key, go, selected = key === tab) => {
-    const el = tool(label, glyph, () => { ctx.menu(false); go() }, "dock-" + key)
-    if (selected) el.setAttribute("aria-current", "page")
-    return el
-  }
-  const team = teamView(tab)
-  const theme = tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme")
-  const settings = shortcut("个人设置","settings","preferences",()=>navigate("preferences"),Object.hasOwn(settingsPages,tab))
-  if (b.user.guest) return [home, tool("搜索项目和工单"+searchHint(b), "search", () => findWork(ctx), "search-all"),
-    h("span", "grow"), theme, settings, profile]
-  return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间"+searchHint(b), "search", () => findWork(ctx), "search-all"),
-    h("div", "dock-gap"),
-    shortcut("工作", "tasks", "work", () => navigate("issues"), !team && !Object.hasOwn(settingsPages,tab) && !["personal","documents","rules","scheduled"].includes(tab)),
-    shortcut("团队 · 智能体", "bot", "bots", () => navigate("agents"), team && tab!=="teams"),
-    shortcut("个人对话", "chat", "chat", () => navigate("personal"), tab === "personal"),
-    shortcut("知识库", "doc", "knowledge", () => navigate("documents"), tab === "documents"),
-    shortcut("自动化", "clock", "rules", () => navigate("rules")),
-    shortcut("已预约", "calendar", "scheduled", () => navigate("scheduled")),
-    h("span", "grow"),
-    theme, settings,
-    b.user.admin && shortcut("成员与团队", "group", "teams", () => navigate("teams")), profile]
+// A section owns the second column. Individual destinations live in that
+// column only. Reopening a section must not reset an active view or draft.
+function sectionFor(tab) {
+  if (Object.hasOwn(settingsPages, tab)) return "preferences"
+  if (Object.hasOwn(libraryTabs, tab) || ["teams","squads","statistics"].includes(tab)) return "bots"
+  if (tab === "personal") return "chat"
+  if (tab === "documents") return "knowledge"
+  return "work"
 }
 
-export function renderShell(ctx, project) {
-  const { board: b, tab, navigate, newProject, menu } = ctx
+function dock(ctx, section) {
+  const { board, navigate } = ctx
+  const { user } = board
+  const item = (id, label, glyph, action, description = label) => {
+    const el = button(h("span", "", label), glyph, action, "dock-item", id)
+    el.title = description
+    el.setAttribute("aria-label", description)
+    return el
+  }
+  function group(key, title, glyph, landing) {
+    const active = section === key
+    const el = item("dock-"+key, title, glyph, () => {
+      if (active) return key === "chat" ? ctx.menu(false) : ctx.toggleMenu()
+      if (key !== "chat") ctx.menu(true)
+      navigate(landing)
+    })
+    el.dataset.section = key
+    if (active) el.setAttribute("aria-current", "true")
+    return el
+  }
+  const dark = document.documentElement.dataset.theme === "dark"
+  const account = item("account", "账户", null, () => accountDialog(ctx), user.name + " · 账户")
+  account.prepend(avatar(user))
+  const search = user.guest ? "搜索项目和工单" : "搜索工作空间"
+  return [
+    h("div", {id:"workspace",title:"DubHive"},icon("logo")),
+    !user.guest && item("compose","新建工单","new",ctx.newTicket),
+    item("search-all","搜索","search",() => { ctx.menu(false); findWork(ctx) },search + searchHint(board)),
+    h("div","dock-gap"),
+    group("work","工作","briefcase",user.guest ? "projects" : "issues"),
+    !user.guest && group("bots","团队","group","agents"),
+    !user.guest && group("chat","对话","chat","personal"),
+    !user.guest && group("knowledge","知识库","book","documents"),
+    h("span","grow"),
+    item("theme","主题",dark ? "sun" : "moon",ctx.toggleTheme,dark ? "切换到浅色" : "切换到深色"),
+    group("preferences","设置","settings","preferences"),
+    account,
+  ]
+}
+
+function railHeader(title, menu) {
+  return h("div","rail-head",h("strong","",title),tool("收起导航","panel",()=>menu(false)))
+}
+
+function workLinks(ctx, nav, project) {
+  const {board:b} = ctx
+  const counted = (key,count) => {
+    const link = nav(key)
+    if (count) link.append(h("span","counter",String(count)))
+    return link
+  }
+  const projects = tree(ctx, project)
+  return [
+    railHeader("工作空间", ctx.menu),
+    h("div","rail-label","收件箱",tool("刷新","refresh",ctx.refresh,"refresh")),
+    counted("notifications", b.notifications?.unread),
+    counted("triage", b.triage?.length),
+    counted("inbox", b.reviews.length),
+    counted("checks", b.workIndex.filter(row => row.needsCheck).length),
+    ...pinnedTickets(ctx),
+    h("div","rail-label","视图",tool("新建视图","plus",()=>saveView(ctx),"create-view")),
+    h("nav",{"aria-label":"空间视图"},sidebarViews(ctx,nav), nav("views")),
+    h("div","rail-label","流程"),
+    nav("workflows"), nav("rules"),
+    h("div","rail-label","项目",tool("新建项目","plus",ctx.newProject,"new-project")),
+    h("nav",{id:"projects","aria-label":"切换项目"},projects),
+  ]
+}
+
+function secondary(ctx, section, project) {
+  const { board:b, tab, navigate, menu } = ctx
   const nav = key => {
-    const [name, glyph] = workspace[key]
-    const el = navigation(name, glyph, () => {
-      if (ctx.view?.saved) {
+    const [name,glyph] = workspace[key]
+    const el = navigation(name,glyph,() => {
+      if (ctx.view?.saved && key === tab) {
         const url = new URL(location.href)
         url.searchParams.delete("saved")
-        if (key === tab) ctx.visit(url)
+        ctx.visit(url)
       }
       if (key === "triage") ctx.filters.triageScope = {}
       navigate(key)
@@ -225,50 +272,34 @@ export function renderShell(ctx, project) {
     el.dataset.view = key
     return el
   }
-  const rail = document.querySelector("#rail")
-  const scroll = rail.scrollTop
-  const inbox = nav("inbox")
-  const notices = nav("notifications")
-  if (b.notifications?.unread) notices.append(h("span", "counter", b.notifications.unread))
-  const triage = nav("triage")
-  if (b.triage?.length) triage.append(h("span", "counter", b.triage.length))
-  const checks = nav("checks")
-  checks.classList.add("needs-check")
-  const pending = b.workIndex.filter(row => row.needsCheck).length
-  if (pending) checks.append(h("span", "counter", pending))
-  if (b.reviews.length) inbox.append(h("span", "counter", b.reviews.length))
-  const isTeam = teamView(tab)
-  if (Object.hasOwn(settingsPages,tab)) rail.replaceChildren(
-    h("div","rail-head",h("strong","","设置"),tool("收起导航","panel",()=>menu(false))),
-    h("div","rail-label","个人"),...Object.keys(settingsPages).map(nav),
-    navigation("账户与登录","person",()=>accountDialog(ctx)),
-    h("div","rail-label","工作"),nav(b.user.guest ? "projects" : "issues"))
-  else if (b.user.guest) rail.replaceChildren(
-    h("div","rail-head",h("strong","","项目访客"),tool("收起导航","panel",()=>menu(false))),
-    nav("projects"),h("div","rail-label","已授权项目"),
-    h("nav", { id:"projects", "aria-label":"切换项目" }, tree(ctx, project)))
-  else if (isTeam) rail.replaceChildren(
-    h("div","rail-head",h("strong","","团队"),tool("收起导航","panel",()=>menu(false))),
-    h("div","rail-label","智能体",b.library?.canCreate && tool("新建智能体","plus",()=>ctx.libraryCreate("bot")) || null),
+  if (section === "preferences") return [
+    railHeader("个人设置",menu), ...Object.keys(settingsPages).map(nav),
+  ]
+  if (b.user.guest) return [
+    railHeader("项目访客",menu),nav("projects"),h("div","rail-label","已授权项目"),
+    h("nav",{id:"projects","aria-label":"切换项目"},tree(ctx,project)),
+  ]
+  if (section === "bots") return [
+    railHeader("团队管理",menu),
+    h("div","rail-label","智能体",!["agents","myAgents"].includes(tab) && b.library?.canCreate && tool("新建智能体","plus",()=>ctx.libraryCreate("bot"))),
     nav("agents"),nav("myAgents"),nav("squads"),
-    b.user.admin ? h("div","rail-label","成员") : h("span",{hidden:true}),
-    ...(b.user.admin ? [nav("teams")] : []),
-    h("div","rail-label","资源"),nav("workflows"),nav("librarySkills"),nav("runtimes"),nav("mcp"),nav("statistics"))
-  else rail.replaceChildren(
-    h("div", "rail-head", h("strong", "", "工作"), tool("收起导航", "panel", () => menu(false))),
-    h("div", "rail-label", h("span", "", "收件箱"), tool("刷新", "refresh", ctx.refresh, "refresh")),
-    notices, triage, inbox,
-    ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), row.pendingReview && h("small","notice-gate","审查"), h("span", "truncate", row.title)],
-      null, event => ctx.openReview(row, event), "nav-link preview-item")),
-    checks, nav("workflows"), nav("rules"), ...pinnedTickets(ctx),
-    h("div", "rail-label", "视图", tool("新建视图", "plus", () => saveView(ctx), "create-view")),
-    h("nav", { "aria-label": "空间视图" }, sidebarViews(ctx,nav), nav("views")),
-    h("div", "rail-label", "项目", tool("新建项目", "plus", newProject, "new-project")),
-    h("nav", { id: "projects", "aria-label": "切换项目" }, tree(ctx, project),
-      button("新建项目", "plus", newProject, "nav-link add-project")))
-  rail.scrollTop = rail.dataset.team === String(isTeam) ? scroll : 0
-  rail.dataset.team = String(isTeam)
-  document.querySelector("#dock").replaceChildren(...dock(ctx).filter(Boolean))
+    h("div","rail-label","资源"), nav("runtimes"),nav("librarySkills"),nav("mcp"),
+    h("div","rail-label","管理"),b.user.admin && nav("teams"),nav("statistics"),
+  ]
+  // The knowledge tree and personal history are rendered by their pages.
+  if (section === "knowledge" || section === "chat") return []
+  return workLinks(ctx,nav,project)
+}
+
+export function renderShell(ctx, project) {
+  const {board:b,navigate} = ctx
+  const section = sectionFor(ctx.tab)
+  const rail = document.querySelector("#rail")
+  const scroll = rail.dataset.section === section ? rail.scrollTop : 0
+  rail.dataset.section = section
+  if (section !== "knowledge") rail.replaceChildren(...secondary(ctx,section,project).filter(Boolean))
+  rail.scrollTop = scroll
+  document.querySelector("#dock").replaceChildren(...dock(ctx,section).filter(Boolean))
   if (b.user.guest) {
     document.querySelector("#statusline").replaceChildren(
       h("span","row",icon("lock"),"项目访客 · 只读"),
@@ -277,7 +308,7 @@ export function renderShell(ctx, project) {
   }
   const active = activeClients(b.devices).filter(d => d.online).length
   document.querySelector("#statusline").replaceChildren(...[
-    project && button(b.devices.length ? active + " 台设备在线" : "项目运行时", "device", () => navigate("devices"), "status-action"),
+    project && button(b.devices.length ? active + " 台设备在线" : "项目执行设备", "device", () => navigate("devices"), "status-action"),
     button("搜索工作空间", "search", () => findWork(ctx), "status-action"),
     tool("最近更新的工单", "history", () => navigate("issues")),
   ].filter(Boolean))

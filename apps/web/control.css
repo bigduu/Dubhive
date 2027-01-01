@@ -10,7 +10,7 @@
 .control-history p { margin: 0; }
 #modal .eyebrow { overflow-wrap: anywhere; }
 .event-stream .activity small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rail-label + .nav-link.needs-check, .nav-link.needs-check .counter { color: var(--amber); }
+#rail [data-view="checks"] .counter { color: var(--amber); }
 .work-deadline.late { color: var(--red); }
 .work-deadline.soon { color: var(--amber); }
 @media(max-width: 960px) {

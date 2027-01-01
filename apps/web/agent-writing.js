@@ -38,10 +38,10 @@ export function agentWriting(ctx, runtime, fields, model) {
     const selection = runtime.selection()
     const device = devices.find(d=>d.id===selection.deviceId)
     const harness = device && harnessFor(device,selection.harnessId)
-    const reason = !device ? "先选择运行时，再让 AI 起草。" :
-      device.git || device.legacyGit ? "请更换为普通运行时。" :
+    const reason = !device ? "先选择执行环境，再让 AI 起草。" :
+      device.git || device.legacyGit ? "请更换为普通执行环境。" :
       ctx.workspace && !device.sharedProjects ? "请接入支持独立工作目录的 Client。" :
-      !device.online ? "运行时离线，请连接后重试。" :
+      !device.online ? "执行设备离线，请连接后重试。" :
       harness?.status !== "ready" ? "请选择可用执行端。" : ""
     const next = reason ? null : {...selection, modelId:model().trim()}
     if (JSON.stringify(target) !== JSON.stringify(next)) {
@@ -83,7 +83,7 @@ export function agentWriting(ctx, runtime, fields, model) {
           return
         }
         if (!["queued","running"].includes(result.status)) throw Error(result.notice || "生成失败，请重试。")
-        status.textContent = result.status==="queued" ? "已排队，等待运行时…" : "AI 正在起草…"
+        status.textContent = result.status==="queued" ? "已排队，等待设备接单…" : "AI 正在起草…"
         await new Promise(resolve=>setTimeout(resolve,1000))
       }
       if (current===run) cancel()

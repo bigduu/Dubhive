@@ -86,7 +86,7 @@ function resources(ctx, compact = false) {
     h("div", "section-list",
       step("bots", "bot", "智能体", b.bots, "授权智能体"),
       step("skills", "skill", "Skill", [...(b.projectSkills ?? []),...b.devices.filter(d=>!d.revoked && !d.botOnly).flatMap(d=>d.skills)], "授权 Skill"),
-      step("devices", "device", "执行设备", devices, "授权运行时", online.length + " / " + devices.length + " 在线"),
+      step("devices", "device", "执行设备", devices, "授权执行环境", online.length + " / " + devices.length + " 在线"),
       step("knowledge", "book", "知识库", b.knowledge, "添加知识")),
     manage && button("工作空间智能体","right",()=>navigate("agents"),"section-action"))
 }

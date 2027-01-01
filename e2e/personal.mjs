@@ -49,7 +49,7 @@ test("personal chat opens directly, merges private history and addresses drafts 
   await modal.locator("#save-agent").click()
   await modal.locator("#agent-complete").waitFor()
   await page.keyboard.press("Escape")
-  await page.getByRole("button",{name:"绑定运行时",exact:true}).click()
+  await page.getByRole("button",{name:"绑定执行环境",exact:true}).click()
   await modal.locator("#agent-change-runtime").waitFor()
   await page.keyboard.press("Escape")
   const login = { name: "同事", password: crypto.randomUUID() }

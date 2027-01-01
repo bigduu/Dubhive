@@ -37,6 +37,7 @@ const paths = {
   chat: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5",
   more: "M4 12h.8M11.6 12h.8M19.2 12h.8",
   expand: "M14 4h6v6m0-6L4 20m0-6v6h6",
+  briefcase: "M4 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M2 12q10 4 20 0M12 13v2",
   portfolio: "M3 6q0-2 2-2h4l2 3h8q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM8 15v-2m4 3v-6m4 5v-3",
   new: "M11 5H6q-2 0-2 2v11q0 2 2 2h11q2 0 2-2v-5M10 11l8-8 3 3-8 8-4 1Z",
   tasks: "M9 5H7q-2 0-2 2v12q0 2 2 2h10q2 0 2-2V7q0-2-2-2h-2M9 3h6v4H9zM9 13l2 2 4-4",

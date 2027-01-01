@@ -96,7 +96,7 @@ export function documentsPage(ctx,topbar,rail) {
   ctx.filters.documents ??= {term:"",project:"",folder:null}
   const before = rail.scrollTop
   rail.replaceChildren(
-    h("div","rail-head",h("strong","","知识库"),tool("收起导航","panel",()=>ctx.menu(false))),
+    h("div","rail-head",h("strong","","文档目录"),tool("收起导航","panel",()=>ctx.menu(false))),
     h("div","rail-label doc-section",button("工作区","book",()=>root(false),"quiet"),
       tool("新建工作区文档","plus",()=>editor(ctx,null,false,null,null))),
     ...(shared.length ? shared : [hint("还没有工作区文档")]),

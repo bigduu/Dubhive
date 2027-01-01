@@ -10,7 +10,7 @@ export function agentDraft(ctx, bot, source) {
   const key = "agent/" + JSON.stringify(scope)
   const request = (action,data) => ctx.api("/account/agent-drafts",{...scope,action,...data})
   const status = h("span",{className:"studio-autosave",role:"status",
-    title:"只保存身份、指令和开场建议。运行环境、工具和共享权限需重新确认。"})
+    title:"只保存身份、指令和开场建议。执行环境、工具和共享权限需重新确认。"})
   let draftId, revision = null, dirty, timer, forked = false, writing = false
 
   function flush(event) {
@@ -60,7 +60,7 @@ export function agentDraft(ctx, bot, source) {
     if (draftId) return null
     const list = h("div","studio-copies")
     const box = h("section",{className:"studio-section",hidden:true},
-      h("h3","studio-copies-title","私人草稿",hint("仅自己可见 · 恢复后请确认运行环境与权限")),list)
+      h("h3","studio-copies-title","私人草稿",hint("仅自己可见 · 恢复后请确认执行环境与权限")),list)
     function run(task) {
       enqueue(key,async () => {
         if (!box.isConnected) return

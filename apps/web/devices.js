@@ -74,7 +74,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
         h("span","hint",users(d).length+" 个智能体"),status(d),icon("right")),
         !d.revoked && d.harnesses && h("details","device-list-probe",h("summary","","执行端检测 · "+ready.length+" / "+d.harnesses.length+" 可用"),inventory(d)))
     }) : [empty("device",board.devices.length?"没有匹配的设备":"还没有执行设备",
-      board.devices.length?"调整搜索内容或切换设备状态。":manage?"可授权工作空间运行时，或在本项目内注册设备。":"请联系项目管理员登记。")]))
+      board.devices.length?"调整搜索内容或切换设备状态。":manage?"可授权工作空间执行环境，或在本项目内注册设备。":"请联系项目管理员登记。")]))
   }
   for(const [value,label] of [["active","已登记 "+active.length],["online","在线 "+active.filter(d=>d.online).length],
     ["revoked","已撤销 "+revoked.length]]) {
@@ -84,9 +84,9 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
   }
   search.oninput=()=>{state.term=search.value;show()}
   show()
-  return [block("执行设备","点击设备查看运行环境、项目绑定和最近在线时间。",cli(),
+  return [block("执行设备","点击设备查看执行环境、项目绑定和最近在线时间。",cli(),
     manage && button("项目内注册","plus",()=>pair(ctx),"light","pair-device"),
-    manage && button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"primary","workspace-runtimes")),
+    manage && button("工作空间执行环境","device",()=>ctx.navigate("runtimes"),"primary","workspace-runtimes")),
     h("div","row skill-filters",tabs,h("span","grow"),h("label","view-search",icon("search"),search)),directory,
     manage && !active.length && download(board)]
 }

@@ -160,7 +160,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const dispatch = !ticket ? createDispatch(board, owner, acceptance, save, prior) : null
   if (options.botId) {
     if (!dispatch || !Array.from(owner.lastChild.options).some(o => o.value === "bot:" + options.botId))
-      throw Error("当前智能体暂时无法接单，请检查运行时和接单设置。")
+      throw Error("当前智能体暂时无法接单，请检查执行环境和接单设置。")
     owner.lastChild.value = "bot:" + options.botId
     owner.lastChild.dispatchEvent(new Event("change",{bubbles:true}))
   }

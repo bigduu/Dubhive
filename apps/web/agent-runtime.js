@@ -8,7 +8,7 @@ const online = device => device.online ? badge("在线", "green") : badge("离�
 
 export function studioSteps(current) {
   return h("ol", { className: "studio-steps", "aria-label": "创建进度" },
-    ["运行环境", "配置", "完成"].map((label, index) => h("li", {
+    ["执行环境", "配置", "完成"].map((label, index) => h("li", {
       className: index < current ? "passed" : "", "aria-current": current === index ? "step" : null,
     }, h("span", "", index < current ? icon("check") : String(index + 1)), label)))
 }
@@ -20,7 +20,7 @@ export function chooseRuntime(ctx, options) {
   const devices = active(ctx.board).sort((a, b) => rank(b) - rank(a))
   const list = h("div", "runtime-groups")
   const search = h("input", { id: "runtime-search", type: "search", placeholder: "搜索机器、设备、执行端或仓库",
-    "aria-label": "搜索运行环境", value: state.search ?? "" })
+    "aria-label": "搜索执行环境", value: state.search ?? "" })
   const status = h("span", { className: "runtime-selected", role: "status" })
   const next = button("下一步", null, () => configure(ctx, selection), "primary", "agent-continue")
   next.append(icon("right"))
@@ -40,7 +40,7 @@ export function chooseRuntime(ctx, options) {
     }
     chooseRuntime(fresh, deviceId ? { ...options, pairedId: deviceId } : options)
   }
-  const connectButton = button(ctx.workspace ? "添加运行时" : "连接设备", "plus", () => connect(ctx, returnToRuntime), devices.length ? "light" : "primary", "agent-connect")
+  const connectButton = button("连接设备", "plus", () => connect(ctx, returnToRuntime), devices.length ? "light" : "primary", "agent-connect")
   const groups = devices.map(device => {
     const items = device.harnesses ?? [harnessFor(device)]
     const owner = device.borrowed && ctx.board.library?.items.find(r => r.kind === "runtime" && r.id === device.id)?.ownerName
@@ -76,10 +76,10 @@ export function chooseRuntime(ctx, options) {
       open: isNew || !ctx.workspace || devices.length === 1 || state.deviceId === device.id },
       h("summary", "row", icon("device"), h("div", "grow", h("strong", "", device.name), hint(environment(device))),
         isNew && badge("刚连接", "green"), count, online(device), icon("chevron")),
-      device.borrowed && hintRuntime("任务在" + (owner || "其他成员") + "的设备上运行。使用此运行时的智能体仅限自己调用。"),
+      device.borrowed && hintRuntime("任务在" + (owner || "其他成员") + "的设备上运行。使用这台设备的智能体仅限自己调用。"),
       rows.map(r => r.row))
     const help = hintRuntime(!device.online ? "任务将在设备上线后执行。请确认 Client 正在运行，且设备网络正常。" :
-      device.borrowed ? "请联系运行时所有者处理登录或安装问题。" :
+      device.borrowed ? "请联系设备所有者处理登录或安装问题。" :
       ["完成安装或登录后，在设备上运行 ", h("code", "", "dubhive harnesses --refresh"), "。检测结果会自动更新。"])
     group.append(help)
     list.append(group)
@@ -91,11 +91,11 @@ export function chooseRuntime(ctx, options) {
     search.focus()
   }, "light", "runtime-clear")
   const empty = h("div", "runtime-empty", icon(devices.length ? "search" : "device"),
-    h("strong", "", devices.length ? "没有匹配的运行环境" : ctx.workspace ? "还没有可用的运行时" : "当前项目还没有可用的运行时"),
+    h("strong", "", devices.length ? "没有匹配的执行环境" : ctx.workspace ? "还没有可用的执行环境" : "当前项目还没有可用的执行环境"),
     hint(devices.length ? "试试设备名或执行端名称。" : ctx.workspace ?
       "在执行机器上运行 Client 连接命令，即可选择本机的执行端。也可以先填写配置。" :
-      "可以授权工作空间已有的运行时，或连接一台新设备。"),
-    devices.length ? clearSearch : h("div","row", !ctx.workspace && button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"light"),connectButton))
+      "可以授权工作空间已有的执行环境，或连接一台新设备。"),
+    devices.length ? clearSearch : h("div","row", !ctx.workspace && button("工作空间执行环境","device",()=>ctx.navigate("runtimes"),"light"),connectButton))
   search.oninput = () => {
     state.search = search.value
     const terms = search.value.toLowerCase().match(/\S+/g) ?? []
@@ -138,9 +138,9 @@ export function chooseRuntime(ctx, options) {
     title, eyebrow: project, className: "agent-studio", expand: editing ? null : studioSteps(0),
     fields: [
       h("div", "studio-title", h("h2", "grow", "这个智能体在哪里运行？"), devices.length>0 && connectButton),
-      hint(ctx.workspace ? "创建在工作空间，按需授权给项目。" : "创建在工作空间，并自动授权给当前项目。"),
+      hint(ctx.workspace ? "选择设备和执行端。智能体保存在工作空间，按需授权给项目。" : "创建在工作空间，并自动授权给当前项目。"),
       restore(ctx),
-      !!drafts.length && h("section","studio-section",h("h3","","已保存 · 暂未绑定运行时 · "+drafts.length),
+      !!drafts.length && h("section","studio-section",h("h3","","已保存 · 暂未绑定执行环境 · "+drafts.length),
         h("div","studio-card runtime-drafts",drafts.map(bot=>button([
           h("span","grow truncate",bot.name), h("small","","继续配置"), icon("right")
         ],"bot",()=>resume(ctx,bot,selection),"row","resume-"+bot.id)))),
@@ -194,9 +194,9 @@ export function runtimeSettings(board, { bot, source, state, grants, onChange })
     onChange(device)
     if (!device) {
       resources.replaceChildren(origin?.deviceId && !devices.some(d => d.id === origin.deviceId)
-        ? warning("原设备已撤销。请重新选择，或稍后绑定运行时。")
+        ? warning("原设备已撤销。请重新选择，或稍后绑定执行环境。")
         : bot?.deviceId ? warning("确认保存将解除原设备绑定，清空设备本地 Skill 和 MCP。其他 Skill 保留。")
-        : hint(board.workspace ? "保存至工作空间后，仍需绑定运行时才能派工。" : "确认保存后，项目成员可见。绑定运行时后才能派工。"))
+        : hint(board.workspace ? "保存至工作空间后，仍需绑定执行环境才能派工。" : "确认保存后，项目成员可见。绑定执行环境后才能派工。"))
       return
     }
     const same = origin?.deviceId === device.id

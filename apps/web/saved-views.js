@@ -4,7 +4,7 @@ import { dismiss } from "./popup.js"
 
 const scopeNames = { projects: "全部项目", issues: "全部工单", board: "项目工单" }
 const builtin = { projects: "全部项目", issues: "全部工单", mine: "我的工作", running: "运行中", subscribed:"已订阅", scheduled: "已预约" }
-const names = { projects: "portfolio", issues: "tasks", mine: "person", running: "bot", scheduled: "clock", subscribed:"bell" }
+const names = { projects: "portfolio", issues: "tasks", mine: "person", running: "bot", scheduled: "calendar", subscribed:"star" }
 const keyFor = (ctx, part) => "dubhive.views.1/" + ctx.board.user.id + "/" + part
 function read(ctx, part) {
   try { return JSON.parse(localStorage.getItem(keyFor(ctx,part))) }

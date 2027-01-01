@@ -121,9 +121,9 @@ function completed(ctx, id, connect, open) {
     title: "新建智能体", className: "agent-studio", expand: studioSteps(2),
     fields: [h("section", { id: "agent-complete" },
       h("div", "studio-success", avatar(saved), icon("check")),
-      h("h2", "", saved.name + (saved.deviceId ? " 已创建" : " 已保存，待绑定运行时")),
+      h("h2", "", saved.name + (saved.deviceId ? " 已创建" : " 已保存，待绑定执行环境")),
       hint(binding ? [binding.harness.name, device.name, device.online ? "设备在线" : "离线排队"].join(" · ")
-        : saved.deviceId ? "执行端暂不可用，请检查绑定。" : ctx.workspace ? "绑定运行时后，可将智能体授权给项目。" : "绑定一个执行端后，即可在项目中派工。"),
+        : saved.deviceId ? "执行端暂不可用，请检查绑定。" : ctx.workspace ? "绑定执行环境后，可将智能体授权给项目。" : "绑定一个执行端后，即可在项目中派工。"),
       ctx.workspace && binding && hint(!device.sharedProjects ? "无项目派工与个人对话需要支持隔离的 Client。" :
         saved.useReceipts ? "使用了他人授权的能力，仅限你自己调用。" :
         shared ? "已按调用范围共享" + shared + "。项目需要单独授权。"
@@ -211,7 +211,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
           [affected.length && affected.length + " 条工作流", routing && "自动分配"].filter(Boolean).join("和") + "的绑定。"),
         h("section", "studio-section", h("h3", "", "身份信息"), fields.identity),
         h("section", "studio-section", h("h3", "", "职责与行为"), fields.behavior),
-        h("section", "studio-section", h("div", "row", h("h3", "grow", "运行环境与能力"), change),
+        h("section", "studio-section", h("div", "row", h("h3", "grow", "执行环境与能力"), change),
           h("div", "studio-card", runtime.fields,
             h("div","studio-model",model,hint("指定模型需要执行端支持 session/set_model。不可用时停止派工，不自动切换。")),
             shared.field)),
@@ -245,7 +245,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         return {
           path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...profile, starters:profile.starters ?? [], sharingRevision:bot?.sharingRevision ?? 0, modelId, ...target,
             projectSkills: shared.payload(), access: policy, ...(current.workspace && {workspaceShared:!borrowed() && access.workspaceShared,allowChat:!borrowed() && access.allowChat}) },
-          success: target.deviceId ? "智能体已保存" : current.workspace ? "已保存至工作空间" : "已授权给当前项目，绑定运行时后即可派工",
+          success: target.deviceId ? "智能体已保存" : current.workspace ? "已保存至工作空间" : "已授权给当前项目，绑定执行环境后即可派工",
           clearDraft: draft.clear,
           after: result => { savedId = result.id },
           reopen: fresh => {

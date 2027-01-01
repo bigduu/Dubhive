@@ -208,10 +208,10 @@ function unavailableAgent(ctx) {
       "新建智能体", () => ctx.libraryCreate("bot"))
   }
   if (only && !only.deviceId && library.canCreate) {
-    return panel("device", "智能体需要绑定运行时", "为「" + only.name + "」选择支持隔离工作目录的运行时，即可开始对话。",
-      "绑定运行时", () => ctx.libraryCreate("bot", only))
+    return panel("device", "智能体需要绑定执行环境", "为「" + only.name + "」选择支持隔离工作目录的执行环境，即可开始对话。",
+      "绑定执行环境", () => ctx.libraryCreate("bot", only))
   }
-  return panel("lock", "暂无可用的对话智能体", "请为自己的智能体绑定运行时，或请所有者开启「允许个人对话」。",
+  return panel("lock", "暂无可用的对话智能体", "请为自己的智能体绑定执行环境，或请所有者开启「允许个人对话」。",
     "管理智能体", manage)
 }
 
@@ -351,7 +351,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     return page(h("div", "chat-empty", icon(can ? "bot" : "lock"),
       h("h2", "", can ? "本项目暂无可对话的智能体" : "需要项目派工权限"),
       hint(!can ? "请联系项目管理员申请派工权限。" : manage
-        ? "为项目授权一个已绑定运行时的工作空间智能体，即可开始私密对话。"
+        ? "为项目授权一个已绑定执行环境的工作空间智能体，即可开始私密对话。"
         : "请联系项目管理员授权可对话的智能体。"),
       can && button("查看项目智能体", "bot", () => ctx.navigate("bots"), "primary")))
   }

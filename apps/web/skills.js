@@ -286,9 +286,9 @@ export function cliGuide(ctx, download, connect) {
   const manage=ctx.can("manage")
   const step=(number,title,...body)=>h("section","cli-guide-step",h("span","step-count",number),h("div","grow",h("h3","",title),body))
   return [h("div","cli-layout",
-    block("Client CLI","项目可以复用已授权的工作空间运行时，也可以单独配对一台设备。",button("设备列表 · "+online+" / "+devices.length+" 在线","device",()=>ctx.navigate("devices"),"light")),
-    manage && block("复用工作空间运行时","在运行时详情中授权给本项目即可。各项目使用独立工作目录，无需重复配对。",
-      button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"primary","cli-runtimes")),
+    block("Client CLI","项目可以复用已授权的工作空间执行环境，也可以单独配对一台设备。",button("设备列表 · "+online+" / "+devices.length+" 在线","device",()=>ctx.navigate("devices"),"light")),
+    manage && block("复用工作空间执行环境","在执行环境详情中授权给本项目即可。各项目使用独立工作目录，无需重复配对。",
+      button("工作空间执行环境","device",()=>ctx.navigate("runtimes"),"primary","cli-runtimes")),
     step(1,"仅为本项目配对 · 下载 CLI",hint("请核对目标设备的系统与架构。以下命令只为当前项目登记设备。"),
       manage ? download(ctx.board) : hint("请联系项目管理员下载并配对设备。")),
     step(2,"在下载目录运行一条命令",hint("本机和远程连接都使用一次性配对码。命令 10 分钟内有效，连接后尝试设置登录自启，断线自动重连。"),

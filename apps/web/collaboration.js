@@ -219,7 +219,7 @@ export function squadPage(ctx,topbar) {
       item.unavailable && hint("需更新"),icon("right")],null,()=>inspect(item),"resource"))) :
       empty("group",archived?"暂无已归档小队":"还没有智能体小队",
         archived?null:ready?"创建小队后，派工时可选择仅队长执行或自动拆单。":
-          "已有 "+count+" 个可选智能体。请为至少两个绑定普通运行时的智能体开启「允许工作空间派工」。",
+          "已有 "+count+" 个可选智能体。请为至少两个绑定普通执行环境的智能体开启「允许工作空间派工」。",
         !archived && !ready && button("查看智能体","bot",()=>ctx.navigate("agents"),"primary")))
 }
 

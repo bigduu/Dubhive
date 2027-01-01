@@ -29,8 +29,8 @@ export function repositoryGuide(ctx) {
   ctx.dialog({title:"接入 Git 仓库",eyebrow:ctx.board.projects.find(p=>p.id===projectId)?.name,
     className:"repo-guide",wide:true,
     fields:[
-      step(1,"授权工作空间运行时或智能体",
-        hint("在资源详情中把运行时或智能体授权给本项目。仓库需要在执行机器上另行批准。"),
+      step(1,"授权工作空间执行环境或智能体",
+        hint("在资源详情中把执行环境或智能体授权给本项目。仓库需要在执行机器上另行批准。"),
         h("div","repo-code",h("code","",projectId),copy("复制项目 ID",projectId,"guide-project-id"))),
       step(2,"在执行机器上编辑仓库列表",
         hint("将示例保存为 repositories.json，替换仓库根目录、标识、分支和远端。示例使用已配置的 SSH 远端。"),
@@ -42,10 +42,10 @@ export function repositoryGuide(ctx) {
           h("pre","",JSON.stringify({check:{name:"测试",command:"/absolute/path/to/bun",args:["test"]}},null,2)),
           hint("自动发布需在 git 内配置 publish，并在项目连接中设置 GitHub Actions，在工单的 CI 等待中启用。"),
           h("pre","",JSON.stringify({publish:{repo:"owner/repo",remote:"github",transport:"ssh",prefix:"dubhive-ci/"}},null,2)))),
-      step(3,"同步后回到这里绑定运行时",
+      step(3,"同步后回到这里绑定执行环境",
         hint("同步会替换该 Client 的完整仓库列表。先运行 dubhive repositories 核对已有批准，保留仍在使用的条目。"),
         h("div","repo-code",h("code","",command),copy("复制同步命令",command,"repo-copy-sync")),
         hint("Client 空闲时会上报变更，无需重新配对。仓库目录、密钥和测试命令保留在本机。"))],
-    actions:[button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"light"),
+    actions:[button("工作空间执行环境","device",()=>ctx.navigate("runtimes"),"light"),
       button("完成","check",ctx.closeModal,"primary")]})
 }

@@ -35,7 +35,7 @@ function catalog(board) {
     for (const entry of row.entries) {
       const d=entry.d
       const agents=board.bots.filter(bot=>bot.deviceId===d.id).map(bot=>bot.name)
-      entry.name=[d.name,d.botOnly ? agents.join("、") || "智能体专用" : "运行时"].join(" · ")
+      entry.name=[d.name,d.botOnly ? agents.join("、") || "智能体专用" : "执行环境"].join(" · ")
       entry.info=[d.machine,d.id.slice(0,8),entry.git.check && "QA · "+entry.git.check,
         entry.git.publish && "发布 "+entry.git.publish.repo].filter(Boolean).join(" · ")
     }
@@ -86,9 +86,9 @@ function setup(ctx,{alias,entries,repo}) {
       (e.stale || e.git.base!==base.lastChild.value || e.git.branch && e.git.branch!==branch.lastChild.value.trim())))
     const impact=ctx.board.bots.filter(b=>changed.some(e=>e.d.id===b.deviceId))
     const flows=ctx.board.workflows.filter(w=>!w.disabled && w.steps.some(s=>impact.some(b=>b.id===s.botId)))
-    preview.replaceChildren(hint(remove ? "解除本项目对该仓库的全部绑定，保留运行时授权。之后可选择其他仓库。" :
-      empty ? "请勾选已获本机批准且基准一致的运行时。" :
-      "绑定后，这些运行时在本项目中仅处理 Git 工作流。已有任务和其他项目的仓库配置保持不变。"))
+    preview.replaceChildren(hint(remove ? "解除本项目对该仓库的全部绑定，保留执行环境授权。之后可选择其他仓库。" :
+      empty ? "请勾选已获本机批准且基准一致的执行环境。" :
+      "绑定后，这些执行环境在本项目中仅处理 Git 工作流。已有任务和其他项目的仓库配置保持不变。"))
     if (impact.length) preview.append(hint("受影响的智能体 · "+impact.map(b=>b.name).join("、")))
     if (flows.length) preview.append(hint("绑定变更后请重新选择智能体并保存工作流 · "+flows.map(w=>w.name).join("、")))
   }
@@ -120,11 +120,11 @@ function setup(ctx,{alias,entries,repo}) {
   render()
   ctx.dialog({title:"配置 Git 仓库",eyebrow:alias,className:"repo-editor",
     fields:[field("仓库名称","name",{value:repo?.name||alias,maxLength:100}),h("div","repo-fields",branch,base),
-      h("div","row",h("strong","grow","本项目可用的运行时"),detach),rows,preview],
+      h("div","row",h("strong","grow","本项目可用的执行环境"),detach),rows,preview],
     actions:[confirm],watch,
     onSubmit:form=>{
       const deviceIds=form.getAll("deviceIds")
-      if (!deviceIds.length && !(canDetach && detachAll)) throw Error("请至少选择一个运行时。")
+      if (!deviceIds.length && !(canDetach && detachAll)) throw Error("请至少选择一个执行环境。")
       const repositoryKeys=Object.fromEntries(usable.filter(e=>e.key && deviceIds.includes(e.d.id)).map(e=>[e.d.id,e.key]))
       const data={alias,name:form.get("name"),branch:deviceIds.length ? form.get("branch").trim() : repo.branch,
         base:deviceIds.length ? form.get("base") : repo.base,deviceIds,revision:repo?.revision ?? 0}
@@ -141,7 +141,7 @@ function repository(ctx,row) {
   const stale=bound.some(e=>e.stale)
   const target=repo ?? entries[0]?.git
   const label=stale ? "需重新授权" : !entries.length ? "等待本机批准" :
-    entries.every(e=>e.other) ? "运行时已绑定其他仓库" :
+    entries.every(e=>e.other) ? "执行环境已绑定其他仓库" :
     bound.length ? bound.length+" 个绑定" : "待绑定"
   const detail=h("details","repo-clients",h("summary","",icon("chevron"),label),
     entries.map(({d,git,name,info,stale,active,key,other})=>h("div","repo-client",icon(d.botOnly ? "bot" : "device"),
@@ -152,9 +152,9 @@ function repository(ctx,row) {
     h("div","row",icon("git"),h("div","grow",h("strong","",repo?.name || alias),
       h("div","repo-branch",repo?.name!==alias && repo && h("code","",alias),
         h("span","",target?.branch || "仅登记提交"),target && h("code",{title:target.base},short(target.base)))),
-      entries.length ? button(editing ? "配置映射" : "绑定运行时",editing ? "edit" : "plus",()=>setup(ctx,row),"light") :
+      entries.length ? button(editing ? "配置映射" : "绑定执行环境",editing ? "edit" : "plus",()=>setup(ctx,row),"light") :
         button("查看接入指南","terminal",()=>repositoryGuide(ctx),"quiet")),
-    stale && hint("Client 撤回或变更了批准。请重新选择运行时，或解除旧绑定。"),
+    stale && hint("Client 撤回或变更了批准。请重新选择执行环境，或解除旧绑定。"),
     entries.length ? detail : hint(label))
 }
 
@@ -165,11 +165,11 @@ export function repositoryList(ctx) {
     h("header","row",h("h2","grow","Git 仓库"),
       !dedicated && button("项目仓库设置","arrow",()=>ctx.navigate("repositories"),"quiet"),
       button("接入仓库","plus",()=>repositoryGuide(ctx),"primary","repo-guide")),
-    hint("在 Client 批准本机仓库，再为当前项目选择运行时。同一绑定一次只能使用一个仓库。"),
+    hint("在 Client 批准本机仓库，再为当前项目选择执行环境。同一绑定一次只能使用一个仓库。"),
     rows.length ? h("div","repo-grid",rows.map(row=>repository(ctx,row))) :
       h("section","repo-empty",icon("git"),h("h3","","还没有可用的仓库"),
-        hint("授权运行时或智能体后，在执行机器上同步仓库列表。"),
-        button("查看工作空间运行时","device",()=>ctx.navigate("runtimes"),"light","repo-runtimes")),
+        hint("授权执行环境或智能体后，在执行机器上同步仓库列表。"),
+        button("查看工作空间执行环境","device",()=>ctx.navigate("runtimes"),"light","repo-runtimes")),
     dedicated && h("footer","row",h("span","hint","项目 ID"),h("code","truncate",ctx.board.projectId),
       tool("复制项目 ID","copy",event=>copyRepositoryText(ctx,ctx.board.projectId,event.currentTarget),"copy-project-id"),
       h("span","grow"),button("项目连接","workflow",()=>ctx.navigate("connections"),"quiet")))

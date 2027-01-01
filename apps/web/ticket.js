@@ -38,7 +38,7 @@ function ticketMenu(ctx, ticket) {
     if (!row) return
     ctx.menu(true)
     const branch = row.closest(".branch")
-    branch.querySelector('[aria-expanded="false"]')?.click()
+    branch?.querySelector('[aria-expanded="false"]')?.click()
     row.focus({preventScroll:true})
     row.scrollIntoView({block:"nearest"})
   }

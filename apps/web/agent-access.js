@@ -124,8 +124,8 @@ export function accessEditor(board, bot, api) {
     setDevice(device) {
       if (!board.workspace) return
       isolated = !!device?.sharedProjects
-      unavailableSharing.textContent = device ? "此运行时不支持隔离。更换运行时后可使用无项目派工与个人对话。" :
-        "绑定支持隔离的运行时后，可开启派工和对话共享。"
+      unavailableSharing.textContent = device ? "此执行环境不支持隔离。更换执行环境后可使用无项目派工与个人对话。" :
+        "绑定支持隔离的执行环境后，可开启派工和对话共享。"
       update()
     },
     get allowChat() { return !chat.disabled && chat.checked },

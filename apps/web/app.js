@@ -325,7 +325,7 @@ function menu(show) {
 function toggleMenu() {
   if (narrow.matches) {
     menu(!shell.classList.contains("opened"))
-    if (!$("#rail").inert) $("#rail button").focus()
+    if (!$("#rail").inert) ($("#rail button") ?? $("#dock [aria-current]"))?.focus()
   } else {
     shell.classList.toggle("collapsed")
     menu(false)
@@ -556,7 +556,7 @@ async function openAutomation(destination,id,preset) {
 function context() {
   return { board, tab, api, currentTicket: tab === "ticket" ? ticketId : null, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openAutomation, openReview, openTicket, openResource, redraw: display, toast,
-    newProject, newTicket, selectInHub, visit, menu, refresh, preference, toggleTheme, save: scopedSave, busyEditing, goBack, relocateTicket,
+    newProject, newTicket, selectInHub, visit, menu, toggleMenu, refresh, preference, toggleTheme, save: scopedSave, busyEditing, goBack, relocateTicket,
     libraryCreate: (kind,item,focus) => libraryCreate(context(),kind,item,focus),
     libraryOpen: item => libraryOpen(context(),item,context),
     openDocument: doc => {

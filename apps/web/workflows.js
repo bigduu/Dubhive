@@ -25,7 +25,7 @@ function capability(mode, bot, first) {
   if (!bot) return ""
   const git = bot.device.git
   if (!mode || mode === "text") return git ? "此设备仅支持 Git 交付，请更换智能体或切换执行方式。" : ""
-  if (!git) return "请先在项目的 Git 仓库中绑定此运行时，或更换智能体。"
+  if (!git) return "请先在项目的 Git 仓库中绑定此执行环境，或更换智能体。"
   if (first && (first.repository !== git.repository || first.base !== git.base)) return "请使用与第一步相同的仓库和基线。"
   if (mode === "test" && !git.check) return "此设备未登记自动测试，请更换智能体或调整步骤。"
   return ""
