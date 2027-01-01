@@ -9,6 +9,7 @@ import { checkoutGit, publishDelivery } from './git.js';
 import { runCheck } from './check.js';
 import { sourceFiles } from './files.js';
 import { progressReporter } from './progress.js';
+import { authorizedJob, sharedProfile } from './shared.js';
 
 async function post(profile, action, body, signal) {
   const { server, token } = profile;
@@ -62,16 +63,17 @@ async function deliver(journal, profile, receipt, signal) {
     // a receipt if the model might have seen a prompt.
     if (receipt.status !== 'not_started' || ![404, 409].includes(error.status)) throw error;
   }
-  journal.acknowledge(receipt.id);
+  journal.acknowledge(receipt.id, receipt.bindingId);
 }
 
-export async function execute(journal, profile, job, signal, sessions, interrupt) {
-  check(job?.projectId === profile.projectId && label(job.id) && Number.isSafeInteger(job.generation) && job.generation > 0,
+export async function execute(journal, registration, job, signal, sessions, interrupt) {
+  let profile = registration;
+  check(authorizedJob(registration, job),
     '派工身份或项目与本机登记不匹配。');
   const claim = journal.claim(job);
   if (claim.receipt) return;
-  const { id, generation, claimId } = claim;
-  const key = { id, generation, claimId };
+  const { generation, claimId } = claim;
+  const key = { id: job.id, generation, claimId, ...(job.bindingId && { bindingId: job.bindingId }) };
   const protocol = job.thread ? { sessions: true, ...(job.nativeSessions && { nativeSessions: true }) } : {};
   const receiptFor = outcome => ({ ...key, ...(outcome.status === 'not_started' && protocol), ...outcome });
   const finish = async outcome => {
@@ -88,6 +90,7 @@ export async function execute(journal, profile, job, signal, sessions, interrupt
   try {
     check(!job.revoked, '本次派工授权已撤销。');
     check(!job.nativeSessions || job.thread, '缺少原生会话绑定。');
+    if (job.bindingId) profile = await sharedProfile(journal, registration, job);
     selected = preflight(profile, job);
     turn = threadBinding(journal, profile, job, selected);
   } catch (error) {
@@ -135,7 +138,7 @@ export async function execute(journal, profile, job, signal, sessions, interrupt
           turn.resumable = capabilities.resumable;
           check(!turn.last || Boolean(turn.last.resumable) === turn.resumable, '执行端原生续接能力已变化。');
         }
-        journal.bind(id, sid, turn);
+        journal.bind(claim.id, sid, turn);
         sessionId = sid;
         try {
           await confirm();
@@ -177,7 +180,7 @@ export async function execute(journal, profile, job, signal, sessions, interrupt
       const harnesses = profile.harnesses.map(item => item.id === selected.harness.id
         ? { id: item.id, name: item.name, status: 'login_required', supportsMcp: false } : item);
       const harness = harnesses.find(item => item.id === profile.defaultHarnessId);
-      journal.updateHarnesses(profile, { harnesses, harness, agent: harness.agent ?? {}, supportsMcp: harness.supportsMcp });
+      journal.updateHarnesses(registration, { harnesses, harness, agent: harness.agent ?? {}, supportsMcp: harness.supportsMcp });
     }
     const bambooStart = !sessionId && turn?.native?.bamboo && ['ACP_START', 'ACP_DISCONNECTED'].includes(error.code);
     const notice = bambooStart ? 'Bamboo 无法打开原生会话，请核对本机存储和当前版本是否支持 acp --isolated --session-dir。'
@@ -206,7 +209,7 @@ export async function execute(journal, profile, job, signal, sessions, interrupt
     try {
       if (outcome) journal.finish(receiptFor(outcome));
     } finally {
-      if (sessions) await sessions.release(retain && outcome?.status === 'completed' && turn, { ...entry, assignmentId: id, sessionId });
+      if (sessions) await sessions.release(retain && outcome?.status === 'completed' && turn, { ...entry, assignmentId: claim.id, sessionId });
       else await disposeSession(entry);
       if (!sessionId && turn?.native) await turn.native.discard();
     }
@@ -269,6 +272,7 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
   async function poll(stop, executing) {
     const { job, refreshId, publication } = await post(profile, 'poll', {
       ...(profile.git?.publish && {canPublish:true}),
+      ...(!profile.git && { sharedProjects: true }),
       ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
       ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
     }, stop);
@@ -298,14 +302,14 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
 
   // Only the foreground loop may start work. A heartbeat may cancel this
   // exact turn but cannot adopt a different job or replay a prompt.
-  async function keepAlive(stop, { id, generation }, interrupt) {
+  async function keepAlive(stop, { id, generation, projectId, bindingId }, interrupt) {
     let ms = heartbeat;
     while (!stop.aborted) {
       await pause(ms, stop);
       if (stop.aborted) return;
       try {
-        const active = await poll(stop, { id, generation });
-        if (active?.stopRequested === true && active.started && active.projectId === profile.projectId &&
+        const active = await poll(stop, { id, generation, ...(bindingId && { bindingId }) });
+        if (active?.stopRequested === true && active.started && active.projectId === projectId && active.bindingId === bindingId &&
             active.id === id && active.generation === generation) {
           interrupt.abort();
           return;

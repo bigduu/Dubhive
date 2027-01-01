@@ -236,6 +236,12 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     if (resumeId !== undefined && (!persistent || !validSessionId(resumeId))) throw resumeFailed();
     home = sessionHome(client, searchPath ?? client.searchPath, storage);
     const { env } = await home.catch(() => { throw failure('ISOLATION', '无法创建隔离的 ACP 会话目录，未启动执行端。'); });
+    // The launching shell may itself be inside a different project's checkout.
+    // Do not let its PWD or Git overrides redirect tools out of the assigned cwd.
+    for (const key of Object.keys(env)) {
+      if (/^(?:OLDPWD|PWD|GIT_(DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|PREFIX))$/i.test(key)) delete env[key];
+    }
+    env.PWD = workspace;
     checkAlive();
     const startError = () => failure('START', '无法启动 ACP 客户端，请检查本机安装和工作区。');
     try {

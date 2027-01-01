@@ -32,7 +32,7 @@ export function bindings(board, { includeRestricted = false } = {}) {
   const devices = new Map(board.devices.filter(d => !d.revoked).map(d => [d.id, d]))
   const result = new Map()
   for (const bot of board.bots) {
-    if (!includeRestricted && bot.canInvoke === false) continue
+    if (bot.missingBinding || (!includeRestricted && bot.canInvoke === false)) continue
     const device = devices.get(bot.deviceId)
     const repo = device?.git && board.repositories?.find(r=>r.id===device.git.repository)
     if (repo && (repo.base!==device.git.base || !repo.deviceIds.includes(device.id))) continue

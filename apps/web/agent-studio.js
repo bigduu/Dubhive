@@ -153,7 +153,7 @@ function completed(ctx, id, connect, open) {
   })
 }
 
-export function agentStudio(ctx, { bot, source, deviceId, after, proposal, projectSkill, deviceSkill }, connect) {
+export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary, after, proposal, projectSkill, deviceSkill }, connect) {
   if (!ctx.can("manage")) return
   const project = ctx.board.projects.find(p => p.id === ctx.board.projectId).name
   const title = bot ? "编辑智能体" : source ? "复制智能体" : "新建智能体"
@@ -161,7 +161,9 @@ export function agentStudio(ctx, { bot, source, deviceId, after, proposal, proje
   const access = accessEditor(ctx.board, bot)
   const grants = new Map()
   if (deviceSkill) grants.set(JSON.stringify([deviceId, "skill", deviceSkill.id, deviceSkill.version]), true)
-  const pins = new Map((bot?.projectSkills ?? []).map(s => [s.id, s.revision]))
+  const pins = new Map((bot?.projectSkills ?? [])
+    .filter(ref=>ctx.board.projectSkills?.some(s=>s.id===ref.id && !s.botOnly))
+    .map(s => [s.id, s.revision]))
   if (projectSkill) pins.set(projectSkill.id, projectSkill.revision)
   let text = source ? duplicate(source) : textOf(proposal ?? bot)
   let modelId = bot?.modelId ?? ""
@@ -219,7 +221,7 @@ export function agentStudio(ctx, { bot, source, deviceId, after, proposal, proje
           after: result => { savedId = result.id; draft.write(null) },
           reopen: fresh => {
             if (after) return after(fresh, savedId)
-            if (!bot && !deviceId) completed(fresh, savedId, connect,
+            if (!bot && (!deviceId || fromLibrary)) completed(fresh, savedId, connect,
               (next, options) => agentStudio(next, options, connect))
           },
         }
@@ -228,6 +230,6 @@ export function agentStudio(ctx, { bot, source, deviceId, after, proposal, proje
   }
   const prior = bot ?? source
   if (prior || deviceId || after) configure(ctx, { deviceId: deviceId ?? prior?.deviceId,
-    harnessId: !deviceId || deviceId === prior?.deviceId ? prior?.harnessId : undefined })
+    harnessId: harnessId ?? (!deviceId || deviceId === prior?.deviceId ? prior?.harnessId : undefined) })
   else selectRuntime(ctx, {})
 }

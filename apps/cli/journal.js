@@ -4,6 +4,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { check } from './local.js';
+import { localKey, wireKey } from './shared.js';
 
 // The process lock has its own database. Never hold a transaction on the job
 // database across network or ACP I/O. SQLite releases this lock after a crash.
@@ -45,6 +46,8 @@ export function openJournal(home, readonly = false) {
     if (!readonly) db.exec(
       'PRAGMA synchronous=FULL;' +
       'CREATE TABLE IF NOT EXISTS device (singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile TEXT NOT NULL, seen TEXT);' +
+      'CREATE TABLE IF NOT EXISTS shared_bindings (bindingId TEXT PRIMARY KEY, projectId TEXT NOT NULL);' +
+      'CREATE TABLE IF NOT EXISTS shared_workspaces (threadId TEXT PRIMARY KEY, slot TEXT NOT NULL UNIQUE, identity TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS assignments (' +
       'id TEXT PRIMARY KEY, generation INTEGER NOT NULL, claimId TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, ' +
       'sessionId TEXT, receipt TEXT, acknowledged INTEGER NOT NULL DEFAULT 0);' +
@@ -81,10 +84,22 @@ export function openJournal(home, readonly = false) {
         const { seen } = db.query('SELECT seen FROM device').get();
         const last = db.query('SELECT id,sessionId,receipt,acknowledged FROM assignments ORDER BY rowid DESC LIMIT 1').get();
         const receipt = last?.receipt && JSON.parse(last.receipt);
-        return { seen, last, receipt };
+        return { seen, last: wireKey(last), receipt };
+      },
+      sharedWorkspace(key) {
+        return db.query('SELECT slot,identity FROM shared_workspaces WHERE threadId=?').get(key);
+      },
+      saveSharedWorkspace(key, slot, identity) {
+        db.query('INSERT INTO shared_workspaces VALUES (?,?,?)').run(key, slot, identity);
       },
       claim(job) {
-        const { id, generation, projectId, prompt, skills, mcp } = job;
+        const { bindingId, generation, projectId, prompt, skills, mcp } = job;
+        const id = localKey(bindingId, job.id);
+        if (bindingId) {
+          db.query('INSERT OR IGNORE INTO shared_bindings VALUES (?,?)').run(bindingId, projectId);
+          check(db.query('SELECT projectId FROM shared_bindings WHERE bindingId=?').get(bindingId).projectId === projectId,
+            '共享授权与原项目不一致，已停止本次执行。');
+        }
         const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : []), ...(job.harnessId !== undefined ? [job.harnessId] : []),
           ...(job.thread ? [job.thread, job.instruction] : []), ...(job.nativeSessions ? [true] : [])])).digest('hex');
         const row = db.query('SELECT * FROM assignments WHERE id=?').get(id);
@@ -123,10 +138,10 @@ export function openJournal(home, readonly = false) {
       },
       finish(receipt) {
         const update = db.query('UPDATE assignments SET receipt=? WHERE id=? AND receipt IS NULL');
-        check(update.run(JSON.stringify(receipt), receipt.id).changes === 1, '交付记录冲突，需要核对原会话。');
+        check(update.run(JSON.stringify(receipt), localKey(receipt.bindingId, receipt.id)).changes === 1, '交付记录冲突，需要核对原会话。');
       },
       interrupted() {
-        return db.query('SELECT id,generation,claimId,sessionId FROM assignments WHERE sessionId IS NOT NULL AND receipt IS NULL').all();
+        return db.query('SELECT id,generation,claimId,sessionId FROM assignments WHERE sessionId IS NOT NULL AND receipt IS NULL').all().map(wireKey);
       },
       pending() {
         return db.query('SELECT receipt FROM assignments WHERE receipt IS NOT NULL AND acknowledged=0 ORDER BY rowid')
@@ -137,8 +152,8 @@ export function openJournal(home, readonly = false) {
         const receipt=row?.receipt && JSON.parse(row.receipt);
         return receipt?.status==='completed' ? receipt.git : null;
       },
-      acknowledge(id) {
-        db.query('UPDATE assignments SET acknowledged=1 WHERE id=?').run(id);
+      acknowledge(id, bindingId) {
+        db.query('UPDATE assignments SET acknowledged=1 WHERE id=?').run(localKey(bindingId, id));
       },
     };
   } catch (error) {

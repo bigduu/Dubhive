@@ -38,7 +38,7 @@ function records(board) {
   return board.bots.map(bot => {
     const device = devices.get(bot.deviceId)
     const harness = harnessFor(device, bot.harnessId)
-    const usable = bound.has(bot.id)
+    const usable = !bot.missingBinding && bound.has(bot.id)
     const status = !bot.deviceId ? "草稿" : !device || device.revoked ? "授权已撤销"
       : harness?.status !== "ready" ? harnessState(harness)[0] : !usable ? "需重新绑定"
       : device.online ? "设备在线" : "设备离线"
@@ -65,7 +65,7 @@ function card(ctx, r, studio, manage) {
       device && h("span", "truncate", device.name)), signal(r),
     h("span", "agent-volume", summary))
   return h("article", { className:"agent-card", "data-agent-id":bot.id }, link,
-    manage && h("div", "agent-tools", tool("复制智能体","copy",()=>studio({ source:bot })),
+    manage && !bot.shared && h("div", "agent-tools", tool("复制智能体","copy",()=>studio({ source:bot })),
       tool("编辑智能体","edit",()=>studio({ bot }))))
 }
 
@@ -129,10 +129,10 @@ function recent(ctx, { bot, runs }) {
 function detail(ctx, r, studio, connect, back) {
   const { board:b, can } = ctx
   const { bot, device, harness, usable } = r
-  const manage = can("manage")
+  const manage = can("manage") && !bot.shared
   const bind = () => b.devices.some(d=>!d.revoked) ? studio({ bot }) : connect(bot.id)
   const dispatch = usable && bot.canInvoke !== false && !device.git && can("dispatch") && !b.intake?.paused
-  const note = !usable ? !bot.deviceId ? "草稿需绑定设备和执行端后才能派工。"
+  const note = bot.missingBinding ? "共享资源已撤销。请重新选择运行时、Skill 和 MCP 并保存。" : !usable ? !bot.deviceId ? "草稿需绑定设备和执行端后才能派工。"
     : device?.revoked ? "原设备已撤销，请重新绑定。" : harnessState(harness)[1] || "请重新核对执行端和 MCP 授权。"
     : device.git ? "此设备只接收 Git 工作流中的任务。" : b.intake?.paused ? "项目已暂停接单。"
     : !device.online ? "设备离线，派工后将等待设备上线。" : ""
@@ -145,7 +145,7 @@ function detail(ctx, r, studio, connect, back) {
       dispatch && ctx.openChat && button("发起对话","chat",()=>ctx.openChat(bot.id),"light","agent-chat"),
       dispatch && button("新建工单","plus",()=>ctx.createTicketForAgent(bot.id),"primary","agent-ticket")),
     h("header","agent-identity",avatar(bot),h("div","grow",
-      h("div","row",h("h1","",bot.name),h("small","","v"+bot.revision)),bot.description && h("p","",bot.description))),
+      h("div","row",h("h1","",bot.name),h("small","","v"+bot.revision),bot.shared && hint("来自团队授权")),bot.description && h("p","",bot.description))),
     h("div","agent-split",
       h("div","agent-main",recent(ctx,r),h("section","agent-part",h("h3","","工作指令"),h("p","prose",bot.instructions))),
       h("aside","agent-meta",h("section","agent-part",h("h3","","执行环境"),

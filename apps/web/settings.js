@@ -131,7 +131,7 @@ const state = (text, online = false) => h("span", {
   className: "connect-state" + (online ? " online" : ""), role: "status",
 }, text)
 
-function registerDevice(ctx, botId) {
+export function registerDevice(ctx, botId) {
   ctx.dialog({
     ...heading(ctx, "连接执行设备"),
     fields: [h("div", "connect-flow", downloadStep(ctx.board),
@@ -277,7 +277,7 @@ export function configureAgent(ctx, after, proposal) {
   agentForm(ctx, { after, proposal })
 }
 
-function agentForm(ctx, options) {
+export function agentForm(ctx, options) {
   agentStudio(ctx, options, registerDevice)
 }
 

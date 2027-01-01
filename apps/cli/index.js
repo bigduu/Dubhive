@@ -28,7 +28,8 @@ const usage = [
   'dubhive harnesses [--refresh]  查看本机执行端，--refresh 通知已登记的后台 Client 在空闲时重新发现。',
   'dubhive daemon start',
   '使用 --code-stdin 从标准输入读取单行配对码。',
-  '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个项目。',
+  '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个来源项目。',
+  '非 Git 设备可经项目授权共享。每条共享会话使用独立目录，仍继承本机执行程序和账号的权限。',
   'daemon start 在前台运行。派工将使用本机执行端、账号和工具权限，请只绑定信任的项目和工作区。',
 ].join('\n');
 
@@ -58,6 +59,7 @@ function status(journal, profile) {
   if (profile.machine) console.log('机器', profile.machine);
   if (profile.git) console.log('Git', profile.git.repository, profile.git.base, profile.git.transport === 'ssh' ? 'SSH' : '本机', profile.git.check?.name ?? '');
   console.log('最近心跳', seen ?? '尚无');
+  if (last?.bindingId) console.log('最近共享授权', last.bindingId);
   if (last) console.log('最近派工', last.id, receipt?.status ?? (last.sessionId ? '会话已绑定' : '已登记'),
     receipt && !last.acknowledged ? '回执待确认' : '', receipt?.notice ?? '');
 }

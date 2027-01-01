@@ -1,7 +1,7 @@
 import { badge, button, choice, executionLocation, filterBox, h, hint, icon, select, warning } from "./ui.js"
 import { authHint, harnessFor, harnessPicker, harnessState } from "./harnesses.js"
 
-const active = board => board.devices.filter(d => !d.revoked)
+const active = board => board.devices.filter(d => !d.revoked && !d.botOnly)
 const environment = d => [d.machine, d.workspace, d.git?.repository].filter(Boolean).join(" / ")
 const online = device => device.online ? badge("在线", "green") : badge("离线排队", "amber")
 
@@ -15,7 +15,8 @@ export function studioSteps(current) {
 // Selection is always an explicit device + harness pair, even across a live refresh.
 export function chooseRuntime(ctx, options) {
   const { title, project, state, configure, connect, restore, editing } = options
-  const devices = active(ctx.board).sort((a, b) => Number(b.online) - Number(a.online))
+  const choices = options.choices ?? active
+  const devices = choices(ctx.board).sort((a, b) => Number(b.online) - Number(a.online))
   const list = h("div", "runtime-groups")
   const search = h("input", { id: "runtime-search", type: "search", placeholder: "搜索机器、设备、执行端或仓库",
     "aria-label": "搜索运行环境", value: state.search ?? "" })
@@ -52,8 +53,10 @@ export function chooseRuntime(ctx, options) {
         !usable && h("span", "runtime-status", label), input)
       return { row, keywords: [device.name, environment(device), item.id, item.name].join(" ").toLowerCase() }
     })
-    const group = h("section", "runtime-group", h("header", "row", icon("device"),
-      h("div", "grow", h("strong", "", device.name), hint(environment(device))), online(device)), rows.map(r => r.row))
+    const group = h("details", {className:"runtime-group", open:!options.choices || devices.length===1 || state.deviceId===device.id},
+      h("summary","row", icon("device"),h("div", "grow", h("strong", "", device.name), hint(environment(device))),
+        h("small","",items.filter(item=>item.status==="ready").length+" 个可用"),online(device),icon("chevron")),
+      rows.map(r => r.row))
     list.append(group)
     return { group, rows }
   })
@@ -66,6 +69,7 @@ export function chooseRuntime(ctx, options) {
     for (const { group, rows } of groups) {
       for (const { row, keywords } of rows) row.hidden = !keywords.includes(term)
       group.hidden = rows.every(item => item.row.hidden)
+      if (term && !group.hidden) group.open = true
     }
     const unavailable = list.querySelector(".runtime-row[hidden] input:checked")
     if (unavailable) {
@@ -80,20 +84,21 @@ export function chooseRuntime(ctx, options) {
   search.onkeydown = event => {
     if (event.key !== "Enter" || event.isComposing) return
     event.preventDefault()
-    list.querySelector(".runtime-row:not([hidden]) input:enabled")?.focus()
+    const first = list.querySelector(".runtime-row:not([hidden]) input:enabled")
+    if (first) { first.closest("details").open = true; first.focus() }
   }
   ctx.dialog({
     title, eyebrow: project, className: "agent-studio", expand: editing ? null : studioSteps(0),
     fields: [
-      h("div", "studio-title", h("h2", "grow", "选择运行环境"),
+      h("div", "studio-title", h("h2", "grow", "这个智能体在哪里运行？"),
         button("连接设备", "plus", () => connect(ctx), "light", "agent-connect")),
-      hint("按设备选择执行端。检测状态不代表账号已登录或具有模型额度。"),
+      hint("展开机器，选择一个运行时。请在机器上确认账号和模型额度。"),
       restore(ctx), devices.length ? h("label", "runtime-search", icon("search"), search) : null,
       list, empty,
     ],
     actions: [status, button(editing ? "暂不绑定" : "先创建草稿", null, () => configure(ctx, {}), devices.length ? "quiet" : "primary", "agent-draft"),
       !!devices.length && next],
-    watch: b => active(b).map(d => [d.id, d.online, d.harnesses]),
+    watch: b => choices(b).map(d => [d.id, d.online, d.harnesses]),
     live: fresh => chooseRuntime(fresh, options),
   })
 }

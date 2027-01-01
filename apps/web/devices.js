@@ -29,7 +29,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
     const links = (items,render)=>items.length ? items.map(render) : hint("暂无")
     return [h("section",{id:"device-detail",className:"device"},
       h("div","row skill-top",back(),h("span","grow"),cli(),
-        manage && available(d).length>0 && button("在此设备创建智能体","plus",()=>studio(ctx,{deviceId:d.id}),"primary")),
+        manage && !d.botOnly && available(d).length>0 && button("在此设备创建智能体","plus",()=>studio(ctx,{deviceId:d.id}),"primary")),
       h("div","skill-split",h("article","skill-body",
         h("h1","",d.name),h("div","row",status(d),executionLocation(d),badge(d.workspace)),
         !d.revoked && (inventory(d) || h("div","device-native",h("h3","","执行端"),hint(d.harness))),
@@ -47,7 +47,8 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
         row("最近在线",stamp(d.lastSeenAt)||"尚未连接"),row("工作区",d.workspace),
         d.git && [row("仓库",d.git.repository),row("基准提交",d.git.base),row("本机测试",d.git.check||"未登记")],
         row("设备 ID",d.id),!d.online && !d.revoked && hint("离线时已安排的任务会等待重连。可在执行机运行 ./dubhive status。"),
-        manage && !d.revoked && button("撤销设备授权",null,()=>revoke(d),"quiet","revoke-device"))))]
+        d.shared && hint(d.botOnly?"由团队授权，仅供指定智能体使用。":"团队授权的运行时，使用独立项目工作区。"),
+        manage && !d.shared && !d.revoked && button("撤销设备授权",null,()=>revoke(d),"quiet","revoke-device"))))]
   }
   const state = ctx.filters.deviceDirectory ??= { term:"",filter:"active" }
   const search = h("input",{type:"search",name:"deviceQuery","aria-label":"查找设备或执行端",placeholder:"查找设备或执行端",value:state.term})

@@ -4,6 +4,7 @@ import { check, distinct, field, list } from './data.js'
 // to the creator. Legacy bots are project-wide until explicitly restricted.
 const project = { mode: 'project', memberIds: [] }
 export function canInvoke(bot, userId) {
+  if (bot.revoked || bot.missingBinding) return false
   const policy = bot.access ?? project
   return policy.mode === 'project' || !!userId && (userId === bot.ownerId ||
     policy.mode === 'members' && policy.memberIds.includes(userId))

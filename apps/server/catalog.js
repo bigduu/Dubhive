@@ -100,10 +100,16 @@ export function createCatalog(db, store, access) {
 
   function refresh({ project, device }, data) {
     const update = inventory(data, device)
-    if (!update) return false
+    const sharing = data.sharedProjects === true && !device.git
+    const changed = sharing !== !!device.sharedProjects
+    if (changed) device.sharedProjects = sharing
+    if (!update) {
+      if (changed) store.put(project,'device',device)
+      return changed
+    }
     const capable = data.supportsRefresh === true
     const completed = capable && device.refreshId && data.refreshed === device.refreshId
-    if (!completed && capable === !!device.supportsRefresh &&
+    if (!changed && !completed && capable === !!device.supportsRefresh &&
         JSON.stringify(update.harnesses) === JSON.stringify(device.harnesses)) return false
     Object.assign(device, update, { supportsRefresh: capable })
     if (completed) {
@@ -118,15 +124,31 @@ export function createCatalog(db, store, access) {
     const dispatch = access.allowed(userId, project, 'dispatch')
     const seen = new Map(db.query('SELECT device,seen FROM devices WHERE project=?').all(project)
       .map(r => [r.device, r.seen]))
+    const links = db.query(`SELECT DISTINCT binding,seen FROM resource_grants g JOIN devices d ON g.device=d.device
+      WHERE target=? AND revokedAt IS NULL`).all(project)
+    for (const row of links) seen.set(row.binding,row.seen)
+    const imported = new Map(db.query(`SELECT json_extract(pin.value,'$.id') id, g.kind FROM resource_grants g, json_each(g.refs) pin
+      WHERE g.target=? AND g.revokedAt IS NULL`).all(project).map(s=>[s.id,s.kind]))
+    const bots = store.all(project,'bot').filter(bot=>!bot.revoked).map(bot=>visibleBot(bot,manage,userId,dispatch))
+    // A private grant is callable only by its owner. Other target members see
+    // the identity for work history, never the private recipe or dependencies.
+    const hiddenDevices = new Set(), hiddenSkills = new Set()
+    for (const bot of bots) {
+      if (!bot.shared || bot.access.mode!=='private' || bot.ownerId===userId) continue
+      hiddenDevices.add(bot.deviceId)
+      for (const ref of bot.projectSkills) hiddenSkills.add(ref.id)
+      Object.assign(bot,{instructions:'',projectSkills:[],skills:[],mcp:[]})
+    }
     return {
       devices: store.all(project, 'device').map(d => {
         const stamp = seen.get(d.id)
         if (!manage) delete d.pairingId
+        if (hiddenDevices.has(d.id)) Object.assign(d,{skills:[],mcp:[]})
         return { ...d, lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
           online: Boolean(!d.revoked && stamp && stamp > Date.now() - 20000) }
       }),
-      bots: store.all(project, 'bot').map(bot => visibleBot(bot, manage, userId, dispatch)),
-      projectSkills: sharedSkills.snapshot(project),
+      bots,
+      projectSkills: sharedSkills.snapshot(project).filter(s=>!hiddenSkills.has(s.id)).map(s=>imported.has(s.id) ? {...s,shared:true,botOnly:imported.get(s.id)==='bot'} : s),
       knowledge: store.all(project, 'knowledge'),
       knowledgeFolders: store.all(project, 'knowledge-folder'),
       knowledgeActivity: knowledge.activity(project),
@@ -137,7 +159,12 @@ export function createCatalog(db, store, access) {
     if (path === 'knowledge' || path.startsWith('knowledge/')) return knowledge.command(board,path,data)
     requireRole(board.permissions, 'manage')
     const p = board.projectId
-    if (path === 'skills') return sharedSkills.save(p, board.user, data)
+    const sharedPin = key => typeof key === 'string' && db.query(`SELECT g.kind FROM resource_grants g, json_each(g.refs) pin
+      WHERE target=? AND g.revokedAt IS NULL AND json_extract(pin.value,'$.id')=?`).get(p,key)
+    if (path === 'skills') {
+      check(!sharedPin(data.id),'共享 Skill 为固定版本，请在来源项目维护。',403)
+      return sharedSkills.save(p, board.user, data)
+    }
     if (path === 'pair') {
       const code = randomBytes(18).toString('base64url')
       const pairingId = id()
@@ -165,15 +192,18 @@ export function createCatalog(db, store, access) {
     const revoke = /^devices\/([^/]+)\/revoke$/.exec(path)
     if (revoke) {
       const d = store.get(p, 'device', revoke[1])
+      check(!d.shared,'请在团队资源中撤销项目授权。',403)
       if (!d.revoked) store.put(p, 'device', { ...d, revoked: true, revokedAt: now() })
       return { ok: true }
     }
     check(path === 'bots', '此操作不存在。', 404)
     const kind = 'bot'
     const prior = data.id == null ? null : store.get(p, kind, data.id)
+    check(!prior?.shared,'共享智能体只能在来源项目编辑。',403)
     if (prior) current(prior.revision, data.revision)
     const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, updatedAt: now() }
     const device = data.deviceId == null ? null : store.get(p, 'device', data.deviceId)
+    check(!device?.botOnly,'此运行时只供已授权智能体使用。',403)
     check(!device?.revoked, '该设备已停用。', 409)
     const harnessId = data.harnessId ?? (device && prior?.deviceId === device.id ? prior.harnessId : undefined)
     const selected = selectHarness(device, { harnessId, mcp: data.mcp })
@@ -183,6 +213,7 @@ export function createCatalog(db, store, access) {
     const modelId = field(data.modelId === undefined ? prior?.modelId : data.modelId, 'ACP 模型 ID', 120, true)
     check(!/\s/.test(modelId), '模型 ID 请勿包含空白字符。')
     const projectSkills = resolveProjectSkills(db, p, pins).map(({ id, revision }) => ({ id, revision }))
+    check(projectSkills.every(pin=>sharedPin(pin.id)?.kind!=='bot'),'该 Skill 仅供已授权智能体使用。',403)
     return store.put(p, kind, { ...entry, deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
       ...invocationPolicy(access, board, prior, data.access),
       description: field(description, '智能体简介', 500, true), projectSkills,

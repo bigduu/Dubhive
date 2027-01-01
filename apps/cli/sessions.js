@@ -3,6 +3,7 @@ import { mkdir, realpath, rm } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { privateDirectory } from '../../packages/acp/session-home.js';
 import { check, label } from './local.js';
+import { localKey } from './shared.js';
 
 const mismatch = '未能核对原会话、最近一轮交付或当前执行权限，已停止续接。';
 
@@ -21,16 +22,17 @@ export function threadBinding(journal, profile, job, { harness, mcpServers }) {
     harness.id, harness.command, harness.args, harness.cli?.real, job.skills, job.mcp, mcpServers,
     profile.git?.repository, profile.git?.base, job.git?.mode, profile.git?.files,
   ])).digest('hex');
-  const last = journal.previous(id);
+  const key = localKey(job.bindingId, id);
+  const last = journal.previous(key);
   if (previousId === null) check(id === job.id && !last, mismatch);
-  else check(label(previousId) && last?.id === previousId && last.generation < job.generation &&
+  else check(label(previousId) && last?.id === localKey(job.bindingId, previousId) && last.generation < job.generation &&
     last.scope === scope && last.sessionId && last.status === 'completed' && last.acknowledged, mismatch);
   if (last) check(job.nativeSessions === true && last.nativeId === last.sessionId && last.slot,
     '原会话没有本机持久化记录。请保留历史，另行派工。');
   // A discovery refresh can authorize a new executable at the same path.
   // Its new process may restore the thread, but cannot adopt an old peer.
   const launcher = JSON.stringify([harness.executable.identity, harness.cli?.identity, harness.searchPath]);
-  return { id, scope, launcher, last, instruction: job.instruction };
+  return { id: key, scope, launcher, last, instruction: job.instruction };
 }
 
 // Only local SQLite chooses a slot. Neither an ACP id nor a server-provided

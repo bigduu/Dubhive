@@ -6,6 +6,8 @@ import { clientEndpoint, pairingCommands } from './client-endpoint.js'
 import { teamEndpoint, teamSignInGuard } from './team-endpoint.js'
 import { createAccess } from './access.js'
 import { records, check } from './data.js'
+import { createLibrary } from './library.js'
+import { runtimePool } from './runtime-pool.js'
 import { createCatalog } from './catalog.js'
 import { createColumns } from './columns.js'
 import { createOrder } from './order.js'
@@ -64,6 +66,7 @@ export function createServer({
   // change. A quick removal and re-grant between polls must not revive work.
   const access = createAccess(db, () => {
     catalog.invalidatePairings()
+    library.invalidate()
     views.unshareDeparted()
     work.recheck()
     chats.recheck()
@@ -88,7 +91,13 @@ export function createServer({
 
   const repos = repositories(store,access,rules)
   const links = createConnections(db, store, access, work, layout, rules, automations, repos)
-  const board = db.transaction((req, selected) => {
+  const library = createLibrary(db,store,access,p=>{
+    work.recheck(p)
+    chats.recheck(p)
+    automations.recheck(p)
+  })
+  const pool = runtimePool(db,store,policy,chats)
+  const board = db.transaction((req, selected, directory) => {
     const state = access.snapshot(req, selected)
     if (!state.user) return state
     if (state.projectId) automations.tick(state.projectId)
@@ -96,7 +105,7 @@ export function createServer({
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return notifications.project({ ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage'), state.user.id),
+    return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage'), state.user.id),
       ...chats.snapshot(state),
       ...automations.snapshot(state), ...links.snapshot(state),
       repositories: state.projectId ? store.all(state.projectId,'repository') : [],
@@ -115,11 +124,12 @@ export function createServer({
       const auth = catalog.authenticate(req.headers.get('authorization'), client[1])
       if (client[1] === 'poll') automations.tick(auth.project)
       if (client[1] !== 'poll' || catalog.refresh(auth, b)) {
+        if (client[1] === 'poll') pool.sync(auth.device)
         Object.assign(event, { project: auth.project, action: client[1] })
       }
       if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
       if (client[1] === 'publication') return repos.acknowledge(auth,b)
-      const result = policy.client(chats.client, client[1], auth, b, event)
+      const result = pool.route(client[1], auth, b, event)
       if (client[1] === 'poll' && b.canPublish === true && !b.executing && !result.job) {
         const publication = repos.offer(auth)
         if(publication) return {...result,publication}
@@ -129,6 +139,8 @@ export function createServer({
       }
       return result
     }
+    const resource = /^\/api\/library\/(grant|revoke)$/.exec(path)
+    if (resource) return library.command(access.current(req),resource[1],b,event)
     if (path === '/api/tickets/undo') return tableUndo(req, b, access, work, store, event)
     if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)
     if (path === '/api/notifications') return notifications.command(access.current(req), b)
@@ -181,6 +193,7 @@ export function createServer({
       pairingCommands(result, origin, remote)
     }
     if (route === 'bots' || route.endsWith('/revoke')) {
+      event.projects = library.invalidate(p)
       work.recheck(p)
       chats.recheck(p)
       automations.recheck(p)
@@ -220,7 +233,7 @@ export function createServer({
         return response
       }
       if (path === '/api/board') {
-        const snapshot = board.immediate(req, url.searchParams.get('project'))
+        const snapshot = board.immediate(req, url.searchParams.get('project'), url.searchParams.get('library')==='1')
         if (teamRequest && snapshot.setup) return Response.json({ setup: false, localSetupRequired: true, user: null })
         return Response.json(snapshot)
       }

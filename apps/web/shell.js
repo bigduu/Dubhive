@@ -4,7 +4,12 @@ import { avatar, button, empty, h, hint, icon, stamp, tool } from "./ui.js"
 import { phases } from "./work.js"
 import { saveView, sidebarViews } from "./saved-views.js"
 
+export const libraryTabs = {
+  agents:["全部智能体","bot"], myAgents:["我的智能体","person"],
+  runtimes:["运行时","device"], librarySkills:["Skills","skill"], mcp:["MCP","workflow"],
+}
 export const workspace = {
+  ...libraryTabs,
   notifications:["通知","bell"],
   views: ["全部视图", "stack"],
   created:["我创建的","new"], subscribed:["已订阅","bell"],
@@ -109,13 +114,14 @@ function dock(ctx) {
     if (selected) el.setAttribute("aria-current", "page")
     return el
   }
+  const team = Object.hasOwn(libraryTabs,tab) || tab==="teams"
   const resource = (label, glyph, key) => shortcut(label, glyph, key, () => ctx.scope(key))
   return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间  ⌘ K", "search", () => findWork(ctx), "search-all"),
     h("div", "dock-gap"),
-    shortcut("工作", "tasks", "work", () => ctx.menu(true), !["teams","bots","chat","devices","knowledge","scheduled","skills","cli"].includes(tab)),
+    shortcut("工作", "tasks", "work", () => team ? navigate("projects") : ctx.menu(true), !team && !["bots","chat","devices","knowledge","scheduled","skills","cli"].includes(tab)),
+    shortcut("团队 · 智能体", "bot", "bots", () => navigate("agents"), team && tab!=="teams"),
     b.projects.some(p=>b.projectActions[p.id]?.dispatch) && resource("个人对话", "chat", "chat"),
-    resource("智能体", "bot", "bots"), resource("Skill", "skill", "skills"), resource("知识库", "doc", "knowledge"),
-    resource("执行设备", "device", "devices"), resource("Client CLI", "terminal", "cli"),
+    resource("知识库", "doc", "knowledge"),
     shortcut("已预约", "clock", "scheduled", () => navigate("scheduled")),
     h("span", "grow"),
     tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme"),
@@ -149,7 +155,15 @@ export function renderShell(ctx, project) {
   const pending = b.workIndex.filter(row => row.needsCheck).length
   if (pending) checks.append(h("span", "counter", pending))
   if (b.reviews.length) inbox.append(h("span", "counter", b.reviews.length))
-  rail.replaceChildren(
+  const isTeam = Object.hasOwn(libraryTabs,tab) || tab === "teams"
+  if (isTeam) rail.replaceChildren(
+    h("div","rail-head",h("strong","","团队"),tool("收起导航","panel",()=>menu(false))),
+    h("div","rail-label","智能体",b.library.managers.length && tool("新建智能体","plus",()=>ctx.libraryCreate("bot")) || null),
+    nav("agents"),nav("myAgents"),
+    b.user.admin ? h("div","rail-label","成员") : h("span",{hidden:true}),
+    ...(b.user.admin ? [nav("teams")] : []),
+    h("div","rail-label","资源"),nav("librarySkills"),nav("runtimes"),nav("mcp"))
+  else rail.replaceChildren(
     h("div", "rail-head", h("strong", "", "工作"), tool("收起导航", "panel", () => menu(false))),
     h("div", "rail-label", h("span", "", "收件箱"), tool("刷新", "refresh", ctx.refresh, "refresh")),
     notices, triage, inbox,
@@ -161,7 +175,8 @@ export function renderShell(ctx, project) {
     h("div", "rail-label", "项目", tool("新建项目", "plus", newProject, "new-project")),
     h("nav", { id: "projects", "aria-label": "切换项目" }, tree(ctx, project),
       button("新建项目", "plus", newProject, "nav-link add-project")))
-  rail.scrollTop = scroll
+  rail.scrollTop = rail.dataset.team === String(isTeam) ? scroll : 0
+  rail.dataset.team = String(isTeam)
   document.querySelector("#dock").replaceChildren(...dock(ctx).filter(Boolean))
   const active = b.devices.filter(d => !d.revoked && d.online).length
   document.querySelector("#statusline").replaceChildren(...[

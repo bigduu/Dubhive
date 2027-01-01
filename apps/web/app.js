@@ -3,7 +3,9 @@ import { button, h, hint, icon, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
 import { activity, directory, inbox, overview, properties } from "./projects.js"
 import { projectForm } from "./onboarding.js"
-import { navigation, workspace, workList, renderShell, findWork } from "./shell.js"
+import { libraryPage } from "./library.js"
+import { libraryCreate, libraryOpen } from "./library-actions.js"
+import { libraryTabs, navigation, workspace, workList, renderShell, findWork } from "./shell.js"
 import { notificationPage } from "./notifications.js"
 import { chatPage } from "./chat.js"
 import { connectionsPage, usagePage } from "./connections.js"
@@ -49,6 +51,7 @@ function toggleTheme() {
 const requested = new URL(location.href).searchParams.get("view")
 let libraryProject = requested === "workflows" ? projectId : null
 let tab = Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
+const needsLibrary = key => Object.hasOwn(libraryTabs,key) || key==="teams"
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
 if (projectId && ticketId) tab = "ticket"
@@ -371,6 +374,7 @@ function navigate(name) {
   closeModal()
   tab = name
   chooseProject(projectId)
+  if (needsLibrary(tab) && !board.library) return refresh(true)
   display()
   page.scrollTo(0, 0)
 }
@@ -419,6 +423,8 @@ function context() {
   return { board, tab, api, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openReview, openTicket, openResource, redraw: display, toast,
     newProject, newTicket, scope, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
+    libraryCreate: kind => libraryCreate(context(),kind,context),
+    libraryOpen: item => libraryOpen(context(),item,context),
     newAgent: (after, proposal) => configureAgent(context(), typeof after === "function" ? after : null, proposal),
     createTicketForAgent: botId => editTicket(context(),null,{ botId }),
     openChat: botId => { filters.chatBotId = botId; navigate("chat") },
@@ -481,7 +487,7 @@ function projectAside(ctx) {
 }
 
 function display() {
-  if (!board?.user) return
+  if (!board?.user || (needsLibrary(tab) && !board.library)) return
   const { projects, permissions } = board
   const manage = permissions.includes("manage")
   if (tab === "teams" && !board.user.admin) tab = "projects"
@@ -552,12 +558,12 @@ function display() {
     const choices = Object.entries(workspace).filter(([key]) => key !== "teams" || board.user.admin)
       .map(([key, [label, glyph]]) => navigation(label, glyph, () => navigate(key), key === tab))
     topbar.append(popup(titleButton, h("div", "view-choices", choices)))
-    if (!ctx.view && tab !== "views") {
+    if (!ctx.view && tab !== "views" && !Object.hasOwn(libraryTabs,tab)) {
       topbar.append(tool("搜索工作空间", "search", () => findWork(ctx)), h("span", "grow"))
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
   }
-  const content = ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
+  const content = Object.hasOwn(libraryTabs, tab) ? [libraryPage(ctx,topbar)] : ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "notifications" ? notificationPage(ctx)
     : tab === "chat" ? [chatPage(ctx)]
     : tab === "automations" ? [automationPage(ctx)]
@@ -633,7 +639,10 @@ function refresh(force = false) {
 async function readBoard(request, force) {
   if (!board) session.replaceChildren(h("div", "loader", icon("logo"), "正在打开工作空间…"))
   try {
-    const next = await api("/board" + (projectId ? "?project=" + encodeURIComponent(projectId) : ""))
+    const params = new URLSearchParams()
+    if (projectId) params.set("project",projectId)
+    if (needsLibrary(tab)) params.set("library","1")
+    const next = await api("/board" + (params.size ? "?"+params : ""))
     if (activeRead !== request) return activeRead?.done
     const link = readAccountLink()
     if (!next.user || link) {

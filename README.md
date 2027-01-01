@@ -23,6 +23,14 @@ The interface uses Simplified Chinese. Choose **新建项目** to create a priva
 
 Expand a project in the sidebar to see its tickets. **全部工单** lists tickets across your projects. Search by project, ticket title, number, or agent. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
 
+## Workspace resources
+
+Open **团队 · 智能体** to browse agents, runtimes, Skills and MCP across accessible projects. Choose a machine and runtime to create an agent. The runtime's home project maintains the configuration. Project boards do not include other projects' resource inventories.
+
+A manager of both projects can authorize a resource for a destination project. The recipient needs its own dispatch permission. Private agents remain owner-only. Member lists are never transferred. A shared agent includes its pinned dependencies for that agent alone. A runtime grant alone gives no tools. Local Skills and MCP tool groups require explicit grants and include the corresponding runtime. Project Skills are read-only version pins. Either project's manager can revoke a grant. Editing a source agent or losing the grantor's authority invalidates the affected grants.
+
+Upgrade non-Git Clients in place with their existing client home. Older Clients and Git workspaces remain project-local. Shared conversations use separate local directories and native session bindings. Local processes and MCP servers still run with their operating-system identities. Use separate users or VMs for untrusted workloads.
+
 ## Coordinate human work and agent execution
 
 - Type a description and click **创建工单** or press ⌘ / Ctrl + Enter. An explicit title takes precedence and a title alone is also enough. For description-only tickets, the server keeps the description and derives a title locally. It takes a short single line as supplied, otherwise the first sentence of the first line or a 60-code-point prefix. Edits never regenerate titles.

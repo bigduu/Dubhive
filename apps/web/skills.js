@@ -19,7 +19,7 @@ function address(item, revision) {
   return url
 }
 
-function editor(ctx, current, source = current, importing = false) {
+export function editor(ctx, current, source = current, importing = false) {
   const label = field("名称", "name", { maxLength: 120, placeholder: "例如，发布前检查", value: source?.name ?? "" })
   const description = field("适用场景", "description", { optional: true, maxLength: 500,
     placeholder: "告诉成员何时使用这份指引", value: source?.description ?? "" })
@@ -89,7 +89,7 @@ function editor(ctx, current, source = current, importing = false) {
 function records(b) {
   const project = (b.projectSkills ?? []).map(skill => ({ ...skill, key:skill.id,
     users:b.bots.filter(bot=>bot.projectSkills?.some(ref=>ref.id===skill.id)) }))
-  const local = b.devices.filter(d=>!d.revoked).flatMap(device=>device.skills.map(skill => ({
+  const local = b.devices.filter(d=>!d.revoked && !d.botOnly).flatMap(device=>device.skills.map(skill => ({
     ...skill, device, key:device.id+"/"+skill.id, users:b.bots.filter(bot=>bot.deviceId===device.id &&
       bot.skills.some(s=>s.id===skill.id && s.version===skill.version)) })))
   return [...project,...local]
@@ -124,9 +124,9 @@ function detail(ctx, item, studio, back) {
     h("div","row skill-top",button("全部 Skill","back",back,"quiet","skill-back"),h("span","grow"),
       version && button("下载版本包","download",()=>downloadPack(version),"quiet","download-skill-package"),
       version && tool("下载此版本的 SKILL.md","download",download),
-      manageable && version && !old && button("从文件更新","refresh",()=>editor(ctx,item,version,true),"quiet","refresh-skill"),
-      manageable && version && button(old?"以此为基础编辑":"编辑","edit",()=>editor(ctx,item,version),"light","edit-skill"),
-      manageable && button("用于智能体","bot",assign,"primary","use-skill")),
+      manageable && !item.shared && version && !old && button("从文件更新","refresh",()=>editor(ctx,item,version,true),"quiet","refresh-skill"),
+      manageable && !item.shared && version && button(old?"以此为基础编辑":"编辑","edit",()=>editor(ctx,item,version),"light","edit-skill"),
+      manageable && !item.botOnly && button("用于智能体","bot",assign,"primary","use-skill")),
     h("div","skill-split",h("article","skill-body",
       h("h1","",title),h("div","row",badge(device?"设备本地":"项目共享"),
         badge(device?item.version:"v"+version.revision),version && hint(stamp(version.createdAt)),old && button("查看最新版",null,()=>switchVersion(null),"quiet")),
@@ -206,7 +206,7 @@ export function skills(ctx, studio) {
 }
 
 export function projectGrants(ctx, pins) {
-  const list = ctx.board.projectSkills ?? []
+  const list = (ctx.board.projectSkills ?? []).filter(s=>!s.botOnly)
   const count = h("small")
   const area = h("div","grant-list")
   const manage = h("a", {className:"quiet",target:"_blank",rel:"noopener",
