@@ -3,6 +3,7 @@ import { authHint, harnessFor, harnessPicker, harnessState } from "./harnesses.j
 
 const active = board => board.devices.filter(d => !d.revoked && !d.botOnly)
 const environment = d => [d.machine, d.workspace, d.git?.repository].filter(Boolean).join(" / ")
+const hintRuntime = text => h("p", "hint runtime-help", text)
 const online = device => device.online ? badge("在线", "green") : badge("离线排队", "amber")
 
 export function studioSteps(current) {
@@ -15,7 +16,8 @@ export function studioSteps(current) {
 // Selection is always an explicit device + harness pair, even across a live refresh.
 export function chooseRuntime(ctx, options) {
   const { title, project, state, configure, connect, restore, editing, resume } = options
-  const devices = active(ctx.board).sort((a, b) => Number(b.online) - Number(a.online))
+  const rank = device => device.id === options.pairedId ? 2 : Number(device.online)
+  const devices = active(ctx.board).sort((a, b) => rank(b) - rank(a))
   const list = h("div", "runtime-groups")
   const search = h("input", { id: "runtime-search", type: "search", placeholder: "搜索机器、设备、执行端或仓库",
     "aria-label": "搜索运行环境", value: state.search ?? "" })
@@ -26,9 +28,23 @@ export function chooseRuntime(ctx, options) {
   let selection
   const drafts = resume ? ctx.board.bots.filter(bot=>!bot.deviceId && !bot.shared && bot.canEdit!==false)
     .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)) : []
-  const connectButton = button(ctx.workspace ? "添加运行时" : "连接设备", "plus", () => connect(ctx), devices.length ? "light" : "primary", "agent-connect")
+  function returnToRuntime(fresh, deviceId) {
+    if (fresh.board.user.id !== ctx.board.user.id || fresh.board.projectId !== ctx.board.projectId ||
+        fresh.workspace !== ctx.workspace || !fresh.can("manage")) {
+      fresh.closeModal()
+      return fresh.toast("使用范围或权限已变更，请重新打开智能体。")
+    }
+    if (deviceId) {
+      // Show the newly paired device first, without choosing its default CLI.
+      Object.assign(state, { search: "", deviceId: null, harnessId: null })
+    }
+    chooseRuntime(fresh, deviceId ? { ...options, pairedId: deviceId } : options)
+  }
+  const connectButton = button(ctx.workspace ? "添加运行时" : "连接设备", "plus", () => connect(ctx, returnToRuntime), devices.length ? "light" : "primary", "agent-connect")
   const groups = devices.map(device => {
     const items = device.harnesses ?? [harnessFor(device)]
+    const owner = device.borrowed && ctx.board.library?.items.find(r => r.kind === "runtime" && r.id === device.id)?.ownerName
+    const count = h("small")
     const rows = items.map(item => {
       const usable = item.status === "ready"
       const [label, help] = harnessState(item)
@@ -53,37 +69,63 @@ export function chooseRuntime(ctx, options) {
             ? [device.git ? "仅 Git 工作流" : "常规工单", item.supportsMcp && "支持 MCP"].filter(Boolean).join(" · ")
             : help)),
         !usable && h("span", "runtime-status", label), input)
-      return { row, keywords: [device.name, environment(device), item.id, item.name].join(" ").toLowerCase() }
+      return { row, usable, keywords: [device.name, environment(device), owner || "", item.id, item.name].join(" ").toLowerCase() }
     })
-    const group = h("details", {className:"runtime-group", open:!ctx.workspace || devices.length===1 || state.deviceId===device.id},
-      h("summary","row", icon("device"),h("div", "grow", h("strong", "", device.name), hint(environment(device))),
-        h("small","",items.filter(item=>item.status==="ready").length+" 个可用"),online(device),icon("chevron")),
+    const isNew = options.pairedId === device.id
+    const group = h("details", { className: "runtime-group",
+      open: isNew || !ctx.workspace || devices.length === 1 || state.deviceId === device.id },
+      h("summary", "row", icon("device"), h("div", "grow", h("strong", "", device.name), hint(environment(device))),
+        isNew && badge("刚连接", "green"), count, online(device), icon("chevron")),
+      device.borrowed && hintRuntime("任务在" + (owner || "其他成员") + "的设备上运行。使用此运行时的智能体仅限自己调用。"),
       rows.map(r => r.row))
+    const help = hintRuntime(!device.online ? "任务将在设备上线后执行。请确认 Client 正在运行，且设备网络正常。" :
+      device.borrowed ? "请联系运行时所有者处理登录或安装问题。" :
+      ["完成安装或登录后，在设备上运行 ", h("code", "", "dubhive harnesses --refresh"), "。检测结果会自动更新。"])
+    group.append(help)
     list.append(group)
-    return { group, rows }
+    return { group, rows, count, help, online: device.online }
   })
+  const clearSearch = button("清空搜索", null, () => {
+    search.value = ""
+    search.oninput()
+    search.focus()
+  }, "light", "runtime-clear")
   const empty = h("div", "runtime-empty", icon(devices.length ? "search" : "device"),
     h("strong", "", devices.length ? "没有匹配的运行环境" : ctx.workspace ? "还没有可用的运行时" : "当前项目还没有可用的运行时"),
     hint(devices.length ? "试试设备名或执行端名称。" : ctx.workspace ?
       "在执行机器上运行 Client 连接命令，即可选择本机的执行端。也可以先保存草稿。" :
       "可以授权工作空间已有的运行时，或连接一台新设备。"),
-    !devices.length && h("div","row", !ctx.workspace && button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"light"),connectButton))
+    devices.length ? clearSearch : h("div","row", !ctx.workspace && button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"light"),connectButton))
   search.oninput = () => {
     state.search = search.value
-    const term = search.value.trim().toLowerCase()
-    for (const { group, rows } of groups) {
-      for (const { row, keywords } of rows) row.hidden = !keywords.includes(term)
-      group.hidden = rows.every(item => item.row.hidden)
-      if (term && !group.hidden) group.open = true
+    const terms = search.value.toLowerCase().match(/\S+/g) ?? []
+    for (const entry of groups) {
+      const { group, rows, count, help, online } = entry
+      const visible = rows.filter(({ row, keywords }) => {
+        row.hidden = !terms.every(term => keywords.includes(term))
+        return !row.hidden
+      })
+      const ready = visible.filter(item => item.usable).length
+      count.textContent = ready + " 个可用"
+      help.hidden = online && ready > 0
+      group.hidden = terms.length > 0 && !visible.length
+      if (terms.length) {
+        entry.wasOpen ??= group.open
+        group.open = !group.hidden
+      } else if (entry.wasOpen != null) {
+        group.open = entry.wasOpen || !!group.querySelector("input:checked")
+        delete entry.wasOpen
+      }
     }
     const unavailable = list.querySelector(".runtime-row[hidden] input:checked")
-    if (unavailable) {
-      unavailable.checked = false
-      state.deviceId = selection = null
+    if (unavailable || !selection && state.deviceId) {
+      if (unavailable) unavailable.checked = false
+      state.deviceId = state.harnessId = selection = null
       status.textContent = ""
       next.disabled = true
     }
-    empty.hidden = groups.some(({ group }) => !group.hidden)
+    list.hidden = !groups.some(({ group }) => !group.hidden)
+    empty.hidden = !list.hidden
   }
   search.oninput()
   search.onkeydown = event => {

@@ -131,13 +131,17 @@ function step(number, title, ...contents) {
     h("div", "grow", h("h3", "", title), ...contents))
 }
 
-function pairRequest(ctx, botId) {
-  return { path: "pair", data: {}, after: result => guide(ctx, result.pairingId, result, botId) }
+function pairRequest(ctx, botId, back) {
+  return { path: "pair", data: {}, after: result => guide(ctx, result.pairingId, result, botId, back) }
 }
 
-function heading(ctx, title) {
+function heading(ctx, title, back, deviceId) {
   const { board } = ctx
-  return { title, className: "connect-dialog", eyebrow: ctx.workspace ? "工作空间 · 运行时" : board.projects.find(p => p.id === board.projectId).name }
+  const dialog = { title, className: "connect-dialog", eyebrow: ctx.workspace ? "工作空间 · 运行时" : board.projects.find(p => p.id === board.projectId).name }
+  if (!back) return dialog
+  let current = ctx
+  return { ...dialog, cancelLabel: "返回选择", onCancel: () => back(current, deviceId),
+    watch: () => null, sync: fresh => { current = fresh } }
 }
 const downloadStep = board => step(1, "下载到执行设备",
   h("div", "connect-download", download(board), board.cliAvailable && hint("已下载可跳过")))
@@ -145,19 +149,19 @@ const state = (text, online = false) => h("span", {
   className: "connect-state" + (online ? " online" : ""), role: "status",
 }, text)
 
-export function registerDevice(ctx, botId) {
+export function registerDevice(ctx, botId, back) {
   ctx.dialog({
-    ...heading(ctx, "连接执行设备"),
+    ...heading(ctx, "连接执行设备", back),
     fields: [h("div", "connect-flow", downloadStep(ctx.board),
       step(2, "运行一条连接命令",
         hint("自动创建独立工作区，尝试设置后台自启。客户端断线后会自动重连。"))),
     hint(ctx.workspace ? "连接命令 10 分钟内有效，仅用于登记工作空间运行时。配对后按需授权给项目。" : "命令仅限本项目使用，10 分钟内有效。请只在可信设备上运行。")],
     actions: [submit("生成连接命令", "arrow")],
-    onSubmit: () => pairRequest(ctx, botId),
+    onSubmit: () => pairRequest(ctx, botId, back),
   })
 }
 
-function connectionGuide(ctx, pending, watch, live) {
+function connectionGuide(ctx, pending, watch, live, back) {
   const { board } = ctx
   const legacy = !pending.connectCommand
   const remote = !!(pending.clientUrl && pending.localConnectCommand)
@@ -191,8 +195,9 @@ function connectionGuide(ctx, pending, watch, live) {
   }
   if (mode) mode.onchange = render
   render()
+  const dialog = heading(ctx, "连接执行设备", back)
   ctx.dialog({
-    ...heading(ctx, "连接执行设备"),
+    ...dialog,
     fields: [h("div", "connect-flow", downloadStep(board),
       step(2, remote ? "在下载目录打开终端" : "在服务器本机的下载目录打开终端",
         mode,
@@ -211,7 +216,7 @@ function connectionGuide(ctx, pending, watch, live) {
             h("dt", "", "--config"), h("dd", "", "本机 ACP、Git、Skill 和 MCP 配置文件的绝对路径")),
           !remote && !legacy && hint("当前仅支持服务器本机。要接入其他机器，请管理员配置可访问的 HTTPS 地址，例如 DUBHIVE_CLIENT_URL=https://name.local:43923。"),
           h("p", "pair-code", "手动配对码", h("code", "", pending.code)))))],
-    actions: [state("等待设备注册"), status, copy],
+    actions: [state("等待设备注册"), status, back && button(dialog.cancelLabel, null, dialog.onCancel), copy],
     watch, live,
     init(form) {
       const tick = () => {
@@ -229,7 +234,7 @@ function connectionGuide(ctx, pending, watch, live) {
 
 // Only follow the public pairing ID after registration. A different device's
 // heartbeat can never satisfy this dialog or select an agent's execution target.
-function guide(ctx, pairingId, pending, botId) {
+function guide(ctx, pairingId, pending, botId, back) {
   const { board, closeModal, dialog, navigate } = ctx
   const match = b => pairingId && b.devices.find(item => item.pairingId === pairingId)
   const device = match(board)
@@ -237,12 +242,12 @@ function guide(ctx, pairingId, pending, botId) {
     const item = match(b)
     return item && [item.id, item.online, item.revoked, !!item.lastSeenAt, item.defaultHarnessId, item.harnesses]
   }
-  const live = next => guide(next, pairingId, null, botId)
-  if (!device && pending && Date.parse(pending.expiresAt) > Date.now()) return connectionGuide(ctx, pending, watch, live)
+  const live = next => guide(next, pairingId, null, botId, back)
+  if (!device && pending && Date.parse(pending.expiresAt) > Date.now()) return connectionGuide(ctx, pending, watch, live, back)
   if (!device) return dialog({
-    ...heading(ctx, "连接命令已过期"),
+    ...heading(ctx, "连接命令已过期", back),
     fields: [hint("这次配对还未收到注册回执。请重新生成命令，在目标设备上运行。")],
-    watch, live, actions: [submit("重新生成", "refresh")], onSubmit: () => pairRequest(ctx, botId),
+    watch, live, actions: [submit("重新生成", "refresh")], onSubmit: () => pairRequest(ctx, botId, back),
   })
 
   const active = device.online && !device.revoked
@@ -252,8 +257,9 @@ function guide(ctx, pairingId, pending, botId) {
     if (!ctx.workspace) navigate("bots")
     agentForm(ctx, { fromLibrary:ctx.workspace, bot: board.bots.find(b => b.id === botId), deviceId: device.id })
   }
+  const receipt = heading(ctx, title, back, device.revoked ? null : device.id)
   dialog({
-    ...heading(ctx, title),
+    ...receipt,
     fields: [
       h("div", "connect-receipt", h("div", "glyph", icon(active ? "check" : "device")),
         h("div", "grow", h("h3", "connect-name", device.name),
@@ -268,9 +274,10 @@ function guide(ctx, pairingId, pending, botId) {
     ],
     actions: [
       !device.revoked && state(active ? "已收到心跳" : device.lastSeenAt ? "等待重连" : "等待上线", active),
-      ctx.workspace && !device.revoked ? button("查看授权","folder",()=>ctx.showResource("runtime",device.id),"light","paired-runtime") :
+      back ? button("返回选择运行时", "arrow", receipt.onCancel, "primary", "paired-return")
+        : ctx.workspace && !device.revoked ? button("查看授权","folder",()=>ctx.showResource("runtime",device.id),"light","paired-runtime") :
       button(ctx.tab === "devices" ? "返回设备列表" : ctx.tab === "cli" ? "返回 CLI" : "返回智能体", null, closeModal),
-      canBind && button(botId ? "绑定智能体" : "新建智能体", botId ? "arrow" : "plus", configure, "primary", "paired-bot"),
+      !back && canBind && button(botId ? "绑定智能体" : "新建智能体", botId ? "arrow" : "plus", configure, "primary", "paired-bot"),
     ],
     watch, live,
   })

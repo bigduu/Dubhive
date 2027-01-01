@@ -110,16 +110,19 @@ function closeModal() {
   modal.replaceChildren()
   edit = null
 }
-modal.oncancel = event => { event.preventDefault(); closeModal() }
+function cancelDialog() {
+  if (!saving) (edit?.onCancel ?? closeModal)()
+}
+modal.oncancel = event => { event.preventDefault(); cancelDialog() }
 
 function dialog(config) {
   if (saving || guardEditor()) return
   const { title, eyebrow, fields, actions, drawer, wide, watch, onSubmit, init } = config
   const fail = h("p", { className: "error", role: "alert", hidden: true })
-  const cancel = button("取消", null, closeModal)
+  const cancel = button(config.cancelLabel ?? "取消", null, cancelDialog)
   const fieldset = h("fieldset", "",
     h("header", "dialog-head", h("div", "", eyebrow && h("div", "eyebrow", eyebrow),
-      h("h2", { id: "modal-title" }, title)), config.expand, tool("关闭", "cross", closeModal)),
+      h("h2", { id: "modal-title" }, title)), config.expand, tool("关闭", "cross", cancelDialog)),
     h("div", "dialog-body", ...fields),
     h("footer", { className: "dialog-foot", hidden: !actions?.length }, fail,
       h("div", "actions", !drawer && onSubmit && cancel, actions)))
