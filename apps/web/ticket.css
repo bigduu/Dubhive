@@ -120,3 +120,22 @@ main:has(> .issue-side) .issue-fields > .ticket-attributes { display: none; }
   #ticket-comment .row:last-child > .hint { display: none; }
   #post-comment { margin-left: auto; }
 }
+
+
+.dispatch-target { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:12px; }
+.dispatch-target .field { min-width:0; }
+.dispatch-target + .stack:empty { display:none; }
+.dispatch-extras { gap:11px; }
+.ticket-option summary { font-size:13px; color:var(--copy); font-weight:500; }
+.ticket-option .field { margin-top:10px; }
+
+
+.ticket-option { border-top:1px solid var(--line); padding-top:12px; }
+.ticket-option summary { display:flex; align-items:center; gap:8px; color:var(--ink); }
+.ticket-option summary span { margin-left:auto; color:var(--muted); font-size:12px; font-weight:400; }
+.ticket-option summary::-webkit-details-marker { display:none; }
+.ticket-option[open] summary .icon:last-child { transform:rotate(180deg); }
+@media(min-width:630px) {
+  .ticket-compose .dialog-body > .ticket-edit-grid { grid-template-columns:minmax(0,1.55fr) minmax(0,.85fr) 150px; }
+  .ticket-compose .dialog-body > .ticket-edit-grid > :last-child { grid-column:auto; }
+}

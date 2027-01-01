@@ -28,7 +28,7 @@
   color: var(--muted); display: grid; place-items: center; font-size: 11px; font-variant-numeric: tabular-nums;
 }
 .run-marker svg { width: 12px; height: 12px; stroke-width: 2.5; }
-.run-stage.done .run-marker { background: var(--blue); color: white; border-color: transparent; }
+.run-stage.done .run-marker { background: var(--control); color: var(--on-control); border-color: transparent; }
 .run-stage[aria-current] .run-marker { color: var(--accent); border-color: currentColor; }
 .run-stage[aria-current] .run-line strong { color: var(--accent); }
 .run-stage .run-line { min-height: 21px; }

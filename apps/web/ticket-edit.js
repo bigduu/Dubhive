@@ -107,7 +107,30 @@ export function editTicket(ctx, ticket, options = {}) {
   const acceptance = field("验收标准", "acceptance", { value: ticket?.acceptance, rows: 2, maxLength: 2000,
     optional: true, placeholder: "派工或提交交付前必填，说明如何验收" })
   const prior = dependencies(board, ticket)
+  const byId = new Map(board.tickets.map(t=>[t.id,t]))
+  const candidates = board.tickets.filter(t=>{
+    if (!ticket) return true
+    for (let p=t; p; p=byId.get(p.parentId)) if (p.id===ticket.id) return false
+    return true
+  })
+  const parent = select("父工单","parentId",[["","无父工单"],...candidates.map(t=>[t.id,code(t)+" · "+t.title])],
+    ticket?.parentId || options.parentId || "",false)
+  const dueDate = field("截止日期","dueDate",{type:"date",value:ticket?.dueDate,optional:true})
+  const planning = h("div","ticket-edit-grid",
+    field("开始日期","startDate",{type:"date",value:ticket?.startDate,optional:true}), ticket && dueDate,
+    field("标签","labels",{value:ticket?.labels?.join("，"),optional:true,placeholder:"用逗号分隔",maxLength:328}),
+    select("所属目标","goalId",[["","未归类"],...board.goals.map(g=>[g.id,g.title])],goalId ?? "",false),
+    !ticket && manual.length>0 && select("放入列","columnId",manual.map(c=>[c.id,c.name]),options.columnId ?? "backlog"),
+    candidates.length>0 && parent)
+  const more = ticket ? planning : h("details",{className:"ticket-option",open:!!(options.parentId || options.columnId || goalId)},
+    h("summary","",icon("calendar"),"更多属性",h("span","","开始日期、标签、目标与关联"),icon("chevron")),planning)
   const dispatch = !ticket && createDispatch(board, owner, acceptance, save, prior)
+  if (options.botId) {
+    if (!dispatch || !Array.from(owner.lastChild.options).some(o => o.value === "bot:" + options.botId))
+      return ctx.toast("当前智能体暂时无法接单，请检查执行设备和项目接单设置。")
+    owner.lastChild.value = "bot:" + options.botId
+    owner.lastChild.dispatchEvent(new Event("change",{bubbles:true}))
+  }
   ctx.dialog({
     title: ticket ? "编辑工单" : "新建工单", eyebrow: ticket && code(ticket), wide: true,
     className: ticket ? "" : "ticket-compose",
@@ -115,30 +138,33 @@ export function editTicket(ctx, ticket, options = {}) {
       ticket ? [title, description] : [description, title],
       acceptance,
       message,
-      h("div", "ticket-edit-grid", owner, select("优先级", "priority", Object.entries(priorities), ticket?.priority || options.priority || "none")),
-      dispatch?.panel,
-      h("div", "ticket-edit-grid",
-        field("截止日期", "dueDate", { type: "date", value: ticket?.dueDate, optional: true }),
-        select("所属目标", "goalId", [["", "未归类"], ...board.goals.map(g => [g.id, g.title])], goalId ?? "", false),
-        !ticket && manual.length > 0 && select("放入列", "columnId", manual.map(c => [c.id, c.name]), options.columnId ?? "backlog")),
-      prior,
+      h("div", "ticket-edit-grid", owner, select("优先级", "priority", Object.entries(priorities), ticket?.priority || options.priority || "none"),
+        !ticket && dueDate),
+      dispatch?.panel, more, prior,
     ],
     actions: [save],
     init: form => {
       if (!ticket) compose(form, save)
+      const { startDate, dueDate } = form.elements
+      if (!ticket) startDate.oninvalid = () => { more.open = true }
+      startDate.onchange = () => { dueDate.min = startDate.value }
+      dueDate.onchange = () => { startDate.max = dueDate.value }
+      startDate.onchange()
+      dueDate.onchange()
       if (options.focus) queueMicrotask(() => form.elements.namedItem(options.focus)?.focus())
     },
     watch: next => ticket ? next.tickets.find(t => t.id === ticket.id)?.version :
       [next.triageSettings?.revision, dispatch?.changed(next)],
     onSubmit: data => {
       const values = Object.fromEntries(data)
-      for (const key of ["goalId", "assigneeId", "dueDate"]) values[key] ||= null
+      for (const key of ["goalId", "assigneeId", "dueDate", "startDate", "parentId"]) values[key] ||= null
+      values.labels = [...new Set(values.labels.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
       values.dependencyIds = data.getAll("dependencyIds")
       if (ticket) {
         const changes = {}
         for (const [key, value] of Object.entries(values)) {
-          const unchanged = key === "dependencyIds"
-            ? value.length === (ticket.dependencyIds?.length ?? 0) && value.every(id => ticket.dependencyIds.includes(id))
+          const unchanged = key === "dependencyIds" || key === "labels"
+            ? value.length === (ticket[key]?.length ?? 0) && value.every((id,index) => ticket[key][index] === id)
             : value === (ticket[key] ?? null)
           if (!unchanged) changes[key] = value
         }
@@ -150,10 +176,7 @@ export function editTicket(ctx, ticket, options = {}) {
       values.routingRevision = board.triageSettings?.revision
       dispatch?.apply(values)
       const success = values.dispatch ? "已创建工单并派工" : values.assigneeId || automatic ? "工单已创建" : "已创建工单，进入待分配收件箱"
-      return { ...command("tickets", values), success, after: item => {
-        if (filters.goalId !== item.goalId) filters.goalId = ""
-        filters.status = filters.query = ""
-      } }
+      return { ...command("tickets", values), success }
     },
   })
 }

@@ -109,5 +109,11 @@ test("group project tickets into aligned swimlanes, filter and move with confirm
   await page.locator("#ticket-detail").waitFor()
   await page.goBack()
   await member.locator(card(task)).waitFor()
+  // A manual placement in a lane must survive a switch to the project list.
+  await page.goto(url + "/?project=" + project.id + "&view=board&layout=list")
+  await page.locator(".index-row" + card(free)).waitFor()
+  const snapshot = await board()
+  const expected = snapshot.boardColumns.flatMap(c => snapshot.ticketOrder[c.id].ids)
+  assert.deepEqual(await page.locator(".index-row").evaluateAll(rows => rows.map(r => r.dataset.ticket)), expected)
   assert.deepEqual(errors, [])
 })

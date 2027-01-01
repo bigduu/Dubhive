@@ -108,6 +108,35 @@ test('agent edits honor the selected capability, old polls cannot take non-defau
   expect(await d.poll({})).toMatchObject({ id: next.id, harnessId: 'bamboo' })
 })
 
+test('agent descriptions survive legacy edits and planning metadata never reaches the device prompt', async () => {
+  await using f = await fixture()
+  const d = await f.register()
+  const bot = await d.bind('codex', { mcp })
+  expect(bot.description).toBe('')
+  for (const description of [null, 2, '字'.repeat(501)]) await d.bind('codex', { ...bot, description }, 400)
+  const description = '仅供人阅读的简介'
+  const edited = await d.bind('codex', { ...bot, description })
+  expect(edited).toMatchObject({ id: bot.id, revision: 2, description, mcp: bot.mcp, deviceId: bot.deviceId })
+  await d.bind('codex', { ...bot, description: '覆盖' }, 409)
+  const current = await d.bind('codex', { id: edited.id, revision: edited.revision, mcp })
+  expect(current).toMatchObject({ revision: 3, description })
+  const flow = await f.plan([current])
+  const startDate = '2028-07-01', labels = ['绝密标签']
+  const parent = await f.post('tickets', { title: '父工单标题', description: '父工单内容' })
+  const ticket = await f.post('tickets', { title: '交付', acceptance: '提供核对列表', startDate, labels, parentId: parent.id,
+    dispatch: { workflowId: flow.id, workflowRevision: flow.revision } })
+  expect(ticket.status).toBe('queued')
+  const board = await f.board()
+  expect(board.bots[0].description).toBe(description)
+  expect(board.workIndex.find(t => t.id === ticket.id)).toMatchObject({ parentId: parent.id, startDate, labels, workflowId: flow.id,
+    workflowName: flow.name, botId: current.id, botName: current.name })
+  const job = await d.poll()
+  expect(job.prompt).toContain(bot.instructions)
+  for (const text of [description, startDate, ...labels, parent.id, parent.title, parent.description]) {
+    expect(JSON.stringify(job)).not.toContain(text)
+  }
+})
+
 test('a workflow pins each harness across a local handoff, restart and a second machine', async () => {
   await using f = await fixture()
   const d = await f.register()

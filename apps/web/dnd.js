@@ -19,6 +19,7 @@ export const cancelDrag = () => drag?.cancel()
 
 function destination(ctx, source, target) {
   const same = source.id === target.id
+  if (same && ctx.view?.value.sort !== "manual") return { error: "请切换到手动顺序再调整列内位置。" }
   if (same || (source.stage === "backlog" && target.stage === "backlog")) {
     if (!ctx.can("dispatch")) return { error: "需要派工权限才能调整顺序。" }
     if (!ctx.board.ticketOrder?.[target.id]) return { error: "尚未取得列顺序，请刷新后重试。" }
@@ -130,7 +131,7 @@ function scrollAtEdge(value, start, end) {
 function track(event, ctx, columns, column, wrap, card, confirm) {
   if (saving || drag || !event.isPrimary || event.button !== 0) return
   const handle = event.target.closest("button")
-  if (!handle || (event.pointerType === "touch" && handle === card)) return
+  if (!handle || handle.classList.contains("issue-peek") || (event.pointerType === "touch" && handle === card)) return
   const source = wrap.closest("[data-lane]")
   const board = source.closest(".lanes")
   const page = board.closest("#page")

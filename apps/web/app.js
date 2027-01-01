@@ -12,6 +12,9 @@ import { isDragging, cancelDrag } from "./dnd.js"
 import { editColumns, workflow } from "./columns.js"
 import { workflowLibrary } from "./workflows.js"
 import { configureAgent, renderSettings } from "./settings.js"
+import { allViews, isCollection, viewState } from "./saved-views.js"
+import { ticketModes, shape } from "./view-model.js"
+import { editTicket } from "./ticket-edit.js"
 
 const $ = selector => document.querySelector(selector)
 const modal = $("#modal")
@@ -20,7 +23,7 @@ const shell = $("#shell")
 const page = $("#page")
 const tabs = {
   overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["智能体", "bot"],
-  knowledge: ["知识库", "book"], devices: ["执行设备", "device"], access: ["项目权限", "lock"],
+  skills: ["Skill", "skill"], knowledge: ["知识库", "book"], devices: ["执行设备", "device"], cli: ["Client CLI", "terminal"], access: ["项目权限", "lock"],
 }
 let board, edit, timer, toastTimer
 let projectId = new URL(location.href).searchParams.get("project")
@@ -43,8 +46,7 @@ let tab = Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) 
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
 if (projectId && ticketId) tab = "ticket"
-const initialLayout = new URL(location.href).searchParams.get("layout")
-let filters = tab === "board" && ["list", "swimlane"].includes(initialLayout) ? { mode: initialLayout } : {}
+let filters = {}
 let serial = 0, saving = false
 
 function message(target, text = "") {
@@ -123,6 +125,17 @@ function watchDialog() {
 function chooseProject(id) {
   projectId = id
   const url = new URL(location.href)
+  const previous = url.searchParams.get("view") || "projects"
+  if (tab !== "bots" || url.searchParams.get("project") !== id) url.searchParams.delete("agent")
+  if (tab !== "devices" || url.searchParams.get("project") !== id) url.searchParams.delete("device")
+  if (tab !== "skills" || url.searchParams.get("project") !== id) {
+    url.searchParams.delete("skill")
+    url.searchParams.delete("revision")
+  }
+  if (!isCollection(tab) || previous !== tab || (tab === "board" && url.searchParams.get("project") !== id)) {
+    url.searchParams.delete("layout")
+    url.searchParams.delete("saved")
+  }
   if (tab !== "ticket" || url.searchParams.get("ticket") !== ticketId ||
       url.searchParams.get("project") !== id) url.searchParams.delete("thread")
   if (tab === "ticket" && ticketId) url.searchParams.set("ticket", ticketId)
@@ -131,11 +144,7 @@ function chooseProject(id) {
   else url.searchParams.delete("project")
   if (tab === "projects") url.searchParams.delete("view")
   else url.searchParams.set("view", tab)
-  if (tab === "board" && ["list", "swimlane"].includes(filters.mode)) url.searchParams.set("layout", filters.mode)
-  else if (tab === "projects" && filters.directory?.mode && filters.directory.mode !== "list")
-    url.searchParams.set("layout", filters.directory.mode)
-  else if (tab !== "projects" || filters.directory) url.searchParams.delete("layout")
-  if (url.href !== location.href) history.replaceState({}, "", url)
+  if (url.href !== location.href) history.replaceState(history.state, "", url)
 }
 function reset() {
   disconnect()
@@ -186,7 +195,6 @@ async function mutate(command, error, fields) {
     if (path === "/login") {
       // Resolve a bookmarked project under the new session's actual permissions.
       tab = destination
-      if (tab === "board" && ["list", "swimlane"].includes(initialLayout)) filters.mode = initialLayout
       chooseProject(projectId)
     } else {
       if (!auth) tab = "overview"
@@ -277,9 +285,9 @@ const newTicket = () => scope("board", true)
 async function activate(id, view = "overview") {
   if (saving || guardEditor()) return
   if (id === projectId) return navigate(view)
-  const { directory, expanded } = filters
+  const { collections, expanded, openSaved } = filters
   reset()
-  filters = { directory, expanded }
+  filters = { collections, expanded, openSaved }
   tab = view
   chooseProject(id)
   await refresh()
@@ -356,6 +364,14 @@ function navigate(name) {
   page.scrollTo(0, 0)
 }
 
+function openResource(view,key,id) {
+  if (saving || guardEditor()) return
+  const url = new URL(location.href)
+  url.search = new URLSearchParams({ project:projectId, view, [key]:id })
+  history.pushState({ fromResource:true }, "", url)
+  navigate(view)
+}
+
 function busyEditing() {
   return !!document.querySelector("[data-project-editing]")
 }
@@ -390,9 +406,10 @@ async function scopedSave(command, target = projectId) {
 
 function context() {
   return { board, tab, can: name => board.permissions.includes(name),
-    dialog, closeModal, navigate, filters, activate, openReview, openTicket, redraw: display, toast,
+    dialog, closeModal, navigate, filters, activate, openReview, openTicket, openResource, redraw: display, toast,
     newProject, newTicket, scope, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
     newAgent: after => configureAgent(context(), typeof after === "function" ? after : null),
+    createTicketForAgent: botId => editTicket(context(),null,{ botId }),
     submitCommand: mutate,
     projectPeople: async id => (await api("/board?project=" + encodeURIComponent(id))).leadCandidates,
     reorder: async (path, data) => {
@@ -409,14 +426,14 @@ function projectTabs(manage, ctx) {
   for (const [key, [label, glyph]] of Object.entries(tabs)) {
     if (key === "access" && !manage) continue
     const pin = primary.includes(key) || tab === key
-    const text = key === "board" ? ({ list: "工单列表", swimlane: "工单泳道" }[filters.mode] ?? "工单看板") : label
+    const text = key === "board" ? "工单" + ticketModes[ctx.view?.value.mode ?? "board"] : label
     const el = navigation(text, pin ? null : glyph, () => navigate(key), tab === key)
     el.dataset.tab = key
     if (key === "board" && tab === "board") {
       el.append(icon("chevron"))
       const modes = h("div", "view-choices")
-      for (const [value, title, shape] of [["board", "工单看板", "board"], ["list", "工单列表", "list"], ["swimlane", "工单泳道", "swimlane"]]) {
-        const action = navigation(title, shape, () => { filters.mode = value; chooseProject(projectId); display() }, (filters.mode ?? "board") === value)
+      for (const [value, title] of Object.entries(ticketModes)) {
+        const action = navigation("工单"+title, shape(value), () => ctx.view.layout(value), ctx.view.value.mode === value)
         action.value = value
         modes.append(action)
       }
@@ -469,6 +486,7 @@ function display() {
   const panelKey = ticket ? "showTicketPanel" : "showPanel"
   const showPanel = !!project && !smallProject.matches && (filters[panelKey] ?? (tab === "overview" || !!ticket))
   const ctx = context()
+  if (isCollection(tab)) viewState(ctx)
   dismiss()
   renderShell(ctx, project)
   const toggle = tool("切换导航", "panel", toggleMenu, "hamburger")
@@ -515,23 +533,24 @@ function display() {
     const choices = Object.entries(workspace).filter(([key]) => key !== "teams" || board.user.admin)
       .map(([key, [label, glyph]]) => navigation(label, glyph, () => navigate(key), key === tab))
     topbar.append(popup(titleButton, h("div", "view-choices", choices)))
-    if (tab !== "projects") {
+    if (!ctx.view && tab !== "views") {
       topbar.append(tool("搜索工作空间", "search", () => findWork(ctx)), h("span", "grow"))
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
   }
-  const content = ticket ? [ticketPage(ctx, ticket)] : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
+  const content = ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
     : tab === "triage" ? triageList(ctx, triageProject)
-    : ["issues", "mine", "checks", "running", "scheduled"].includes(tab) ? workList(ctx)
+    : ["issues", "mine", "checks", "running", "scheduled", "subscribed", "created"].includes(tab) ? workList(ctx,topbar)
     : ["board", "goals"].includes(tab) ? renderWork(ctx) : renderSettings(ctx)
   page.dataset.view = tab
   if (page.firstChild !== content[0] || content.length !== 1) page.replaceChildren(...content)
+  if (ticket?.unread && document.visibilityState==="visible") markRead(ticket)
   $("main > .properties")?.remove()
   if (showPanel) $("main").append(ticket ? ticketProperties(ctx, ticket) : projectAside(ctx))
   const lanes = page.querySelector(".lanes")
   if (lanes && scroll != null) lanes.scrollLeft = scroll
-  else if (lanes && tab === "board") {
+  else if (lanes && ctx.view && tab !== "projects") {
     // Keep a board whose active columns are off screen from looking empty.
     // Only position on entry. Live refreshes preserve intentional scrolling.
     const first = lanes.querySelector("[data-ticket]")?.closest(".lane")
@@ -557,6 +576,21 @@ function display() {
   if (selected && compact.matches) selected.scrollIntoView({ inline: "nearest", block: "nearest" })
 }
 
+const reading = new Set()
+function markRead(ticket) {
+  const key = [board.user.id,projectId,ticket.id,ticket.version].join("/")
+  if (reading.has(key)) return
+  reading.add(key)
+  api("/projects/"+encodeURIComponent(projectId)+"/tickets/"+encodeURIComponent(ticket.id)+"/read",{version:ticket.version})
+    .catch(()=>toast("暂时无法更新阅读状态。"))
+    .finally(()=>reading.delete(key))
+}
+document.addEventListener("visibilitychange",()=>{
+  if (document.visibilityState==="visible" && tab==="ticket") {
+    const item=board?.tickets?.find(t=>t.id===ticketId)
+    if (item?.unread) markRead(item)
+  }
+})
 function signature(data) {
   return JSON.stringify(data, (key, value) => key === "progress" ? undefined : key === "lastSeenAt" ? String(value).slice(0, 16) : value)
 }
@@ -589,7 +623,11 @@ async function refresh(force = false) {
     for (const ticket of next.tickets) Object.assign(ticket, next.ticketActions?.[ticket.id])
     const changedRole = board?.user && signature(next.permissions) !== signature(board.permissions)
     if (changedRole) { closeModal(); cancelDrag() }
-    if (!force && !changedRole && (isDragging() || busyEditing() || $(".properties .pop-body:not([hidden]), .project-tile.dragging, .project-pop:popover-open"))) return
+    // A concurrent rename cannot replace an unsaved overview. A membership
+    // or role change, on the other hand, always refreshes the current scope.
+    const sameAccess = board?.user && signature(board.projectActions) === signature(next.projectActions)
+    if (!force && !changedRole && sameAccess &&
+        (busyEditing() || isDragging() || $(".properties .pop-body:not([hidden]), .project-tile.dragging, .project-pop:popover-open, .view-pop .pop-body:not([hidden]), .resizing"))) return
     // Refresh relative due dates after local midnight, even when the server
     // snapshot is unchanged and a background tab has just woken up.
     next.calendarDay = new Date().toDateString()

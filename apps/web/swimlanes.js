@@ -3,18 +3,21 @@ import { priorities, priority } from "./project-profile.js"
 import { editTicket, receipt } from "./ticket-edit.js"
 import { laneControls } from "./columns.js"
 
-const groups = [["assignee", "负责人 / 智能体"], ["bot", "执行智能体"], ["priority", "优先级"], ["goal", "目标"]]
+const groups = [["assignee", "负责人 / 智能体"], ["bot", "执行智能体"], ["priority", "优先级"], ["goal", "目标"], ["parent","父工单"]]
 
-export function swimControl({ board, filters }, draw) {
+export function swimControl(ctx, draw) {
+  const { board, filters } = ctx
   if (filters.swim?.project !== board.projectId) {
     filters.swim = { project: board.projectId, group: "assignee", collapsed: new Set(), top: 0 }
   }
   const state = filters.swim
+  state.group = ctx.view.value.rows
   const control = select("泳道分组", "swimlaneGroup", groups, state.group).lastChild
   control.id = "swimlane-group"
   control.setAttribute("aria-label", "泳道分组")
   control.onchange = () => {
     state.group = control.value
+    ctx.view.value.rows = state.group
     state.top = 0
     draw()
   }
@@ -34,6 +37,10 @@ function groupRows(board, columns, group) {
   const assignments = new Map(board.assignments.map(a => [a.id, a]))
   const members = new Set(board.members?.map(m => m.id))
   function groupFor(ticket) {
+    if (group === "parent") {
+      return ticket.parentId ? row(ticket.parentId,ticket.parentTitle,"stack",1,{parentId:ticket.parentId}) :
+        row("none","无父工单","stack",0,{parentId:null})
+    }
     if (group === "priority") {
       const id = ticket.priority || "none"
       return row(id, priorities[id], null, Object.keys(priorities).indexOf(id), { priority: id })
@@ -87,6 +94,7 @@ export function swimBoard(ctx, columns, heading, cards) {
   laneControls(ctx, header)
   const track = h("div", "swim-track", header)
   for (const row of rows) {
+    if (!row.count && !ctx.view.value.empty) continue
     const key = state.group + ":" + row.id
     const cells = h("div", { className: "swim-grid", hidden: state.collapsed.has(key) })
     const toggle = h("button", { type: "button", className: "swim-toggle", "aria-expanded": !cells.hidden,

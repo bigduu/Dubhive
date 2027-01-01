@@ -13,7 +13,8 @@ export function dispatchable(bots, flow) {
 
 export function resources(data) {
   const lines = [
-    ["Skill 指引", data.skills?.map(s => s.id + " v" + s.version)],
+    ["本地 Skill 指引", data.skills?.map(s => s.id + " v" + s.version)],
+    ["项目 Skill", data.projectSkills?.map(s => (s.name ?? s.id) + " v" + s.revision)],
     ["MCP 连接", data.mcp?.map(m => m.id + "（" + m.tools.join("、") + "）")],
     ["附加知识", data.knowledge?.map(k => k.title + " v" + k.revision)],
     ["项目概述", data.overviewRevision ? ["v" + data.overviewRevision] : []],

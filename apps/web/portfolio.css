@@ -3,13 +3,13 @@
 .portfolio-lanes.lanes {
   --column: min(280px, 88cqi);
   --gap: 12px;
-  --well: #1a1a1c;
-  --tile: #161618;
-  --edge: #2b2b30;
+  --well: #1a1a1a;
+  --tile: #161616;
+  --edge: #2b2b2b;
   display: flex; gap: var(--gap); overflow: auto; padding: 0; height: 100%;
   overscroll-behavior: contain; scroll-snap-type: x proximity;
 }
-[data-theme=light] .portfolio-lanes { --well: #f5f5f7; --tile: #fff; --edge: #e3e3e8; }
+[data-theme=light] .portfolio-lanes { --well: #f5f5f5; --tile: #fff; --edge: #e3e3e3; }
 .portfolio-column {
   background: var(--well); flex: 0 0 var(--column); padding: 0 10px 12px; border-radius: 11px;
   overflow-y: auto; scrollbar-width: thin; min-width: 0; scroll-snap-align: start;

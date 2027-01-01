@@ -30,6 +30,8 @@ export function timeline(items, profiles, activate, mark) {
   const now = new Date()
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
   const { scheduled, unscheduled, from, span, position } = schedule(items, profiles, today)
+  const order = new Map(items.map((item,i)=>[item.id,i]))
+  scheduled.sort((a,b)=>order.get(a.item.id)-order.get(b.item.id))
   const offset = position(today + day / 2)
   const line = () => offset >= 0 && offset < 100 && h("i", { className: "now", style: "left:" + offset + "%" })
   const ticks = Array.from({ length: 7 }, (_, i) => {

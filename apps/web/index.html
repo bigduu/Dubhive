@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#09090b">
+  <meta name="theme-color" content="#090909">
   <title>Dubhive · 枢巢</title>
+  <script type="module" src="/select.js"></script>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/connect.css">
   <link rel="stylesheet" href="/auth.css">
@@ -13,6 +14,7 @@
   <link rel="stylesheet" href="/shell.css">
   <link rel="stylesheet" href="/onboarding.css">
   <link rel="stylesheet" href="/theme.css">
+  <link rel="stylesheet" href="/select.css">
   <link rel="stylesheet" href="/dnd.css">
   <link rel="stylesheet" href="/agents.css">
   <link rel="stylesheet" href="/workspace.css">
@@ -24,39 +26,41 @@
   <link rel="stylesheet" href="/triage.css">
   <link rel="stylesheet" href="/routing.css">
   <link rel="stylesheet" href="/control.css">
+  <link rel="stylesheet" href="/views.css">
+  <link rel="stylesheet" href="/resources.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <svg class="sprites" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <defs>
-      <linearGradient id="violet" x2="1" y2="1">
-        <stop stop-color="#9d9aff"/><stop offset=".5" stop-color="#6865ff"/><stop offset="1" stop-color="#4238cf"/>
+      <linearGradient id="metal" x2="1" y2="1">
+        <stop stop-color="#a2a2a2"/><stop offset=".5" stop-color="#717171"/><stop offset="1" stop-color="#454545"/>
       </linearGradient>
       <linearGradient id="porcelain" x2=".72" y2="1">
-        <stop stop-color="#fafbff"/><stop offset=".58" stop-color="white"/><stop offset="1" stop-color="#e7ebff"/>
+        <stop stop-color="#fbfbfb"/><stop offset=".58" stop-color="white"/><stop offset="1" stop-color="#ececec"/>
       </linearGradient>
       <linearGradient id="edge">
-        <stop stop-color="#d0d7fc"/><stop offset=".47" stop-color="#a9b3f5"/>
-        <stop offset=".51" stop-color="#e3e7ff"/><stop offset="1" stop-color="#b2bbf2"/>
+        <stop stop-color="#d8d8d8"/><stop offset=".47" stop-color="#b6b6b6"/>
+        <stop offset=".51" stop-color="#e8e8e8"/><stop offset="1" stop-color="currentColor" opacity=".9"/>
       </linearGradient>
       <linearGradient id="core">
-        <stop stop-color="#4741da"/><stop offset=".45" stop-color="#3630be"/>
-        <stop offset=".52" stop-color="#6463f6"/><stop offset="1" stop-color="#8389ff"/>
+        <stop stop-color="#4d4d4d"/><stop offset=".45" stop-color="#3c3c3c"/>
+        <stop offset=".52" stop-color="#6e6e6e"/><stop offset="1" stop-color="#909090"/>
       </linearGradient>
       <radialGradient id="aura">
-        <stop stop-color="#6662ec" stop-opacity=".54"/><stop offset="1" stop-color="#6f6eea" stop-opacity="0"/>
+        <stop stop-color="#6d6d6d" stop-opacity=".54"/><stop offset="1" stop-color="#777777" stop-opacity="0"/>
       </radialGradient>
       <path id="fold" d="M1.5-19 17-10V7.4L10 3.3v-9.2l-8.5-4.9Z"/>
       <path id="hub" d="M0-7 6.1-3.5v7L0 7l-6.1-3.5v-7Z"/>
       <symbol id="logo" viewBox="-20 -20 40 40">
-        <use href="#fold" fill="#766fff"/><use href="#fold" transform="rotate(120)" fill="#4338ca"/>
-        <use href="#fold" transform="rotate(240)" fill="#5857ec"/><use href="#hub" fill="url(#violet)"/>
+        <use href="#fold" fill="currentColor"/><use href="#fold" transform="rotate(120)" fill="currentColor" opacity=".57"/>
+        <use href="#fold" transform="rotate(240)" fill="currentColor" opacity=".77"/><use href="#hub" fill="url(#metal)"/>
       </symbol>
       <path id="face" d="m-120-9 102-56q18-10 36 0L120-9q16 9 0 18L18 65q-18 10-36 0L-120 9q-16-9 0-18Z"/>
       <g id="base">
         <path fill="url(#edge)" d="M-128 0v15q0 5 8 9l102 56q18 10 36 0l102-56q8-4 8-9V0Z"/>
         <use href="#face" fill="url(#porcelain)" stroke="#fff" stroke-width="2"/>
-        <use href="#face" transform="scale(.94)" fill="none" stroke="#c9d2ff"/>
+        <use href="#face" transform="scale(.94)" fill="none" stroke="#d3d3d3"/>
       </g>
       <g id="unit">
         <ellipse cy="17" rx="165" ry="100" fill="url(#aura)"/>
@@ -65,44 +69,44 @@
       </g>
       <g id="satellite">
         <use href="#unit" transform="scale(.41)"/>
-        <path d="M-44 14l12 6.5" stroke="#6562ec" stroke-linecap="round" stroke-width="2"/>
+        <path d="M-44 14l12 6.5" stroke="#6d6d6d" stroke-linecap="round" stroke-width="2"/>
       </g>
       <symbol id="hive" viewBox="0 0 640 400">
-        <g fill="none" stroke="#9ea9e8" stroke-width="1.1">
+        <g fill="none" stroke="#ababab" stroke-width="1.1">
           <g opacity=".42" stroke-dasharray="2 5">
             <ellipse cx="320" cy="214" rx="270" ry="143"/>
             <path d="m4 206 330-182 301 168M24 210l289 160 307-169M51 58l520 287M91 335 578 66M155 26l465 257M48 304l447-246"/>
           </g>
           <path d="M12 150h65l92 51h93m-152-72h43l81 45m-215 88h83l57 32h121m298 56-144-80h-66m268-127h-87l-98 54h-83m106 29 85 47h54"/>
-          <path class="pulse" d="m118 146 128 71m-88 89 121-67m135-40 107-58M391 243l120 66" stroke="#8581fa" stroke-width="2"/>
+          <path class="pulse" d="m118 146 128 71m-88 89 121-67m135-40 107-58M391 243l120 66" stroke="#8b8b8b" stroke-width="2"/>
         </g>
-        <g fill="#7775f7" stroke="#fff" stroke-width="2">
+        <g fill="#7f7f7f" stroke="#fff" stroke-width="2">
           <circle cx="77" cy="150" r="4"/><circle cx="102" cy="262" r="4"/><circle cx="549" cy="143" r="4"/>
           <circle cx="569" cy="273" r="4"/><circle cx="578" cy="350" r="4"/><circle cx="378" cy="79" r="4"/>
         </g>
         <use href="#satellite" x="118" y="138"/><use href="#satellite" x="518" y="130"/>
         <use href="#satellite" x="156" y="296"/><use href="#satellite" x="510" y="291"/>
-        <g fill="none" stroke="#6360dd" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+        <g fill="none" stroke="#6a6a6a" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
           <path d="m110 130-13 7 10 6m22-12 10 6-13 7m-4-16-9 18M500 130l11 6 23-12"/>
           <path d="m137 294 19-10 19 10-19 10Zm0 6 19 10 19-10M489 291l21-11 21 11-21 11ZM510 280v22"/>
         </g>
         <g transform="translate(320 222)">
           <ellipse cy="60" rx="197" ry="92" fill="url(#aura)"/>
           <use href="#unit" transform="translate(0 14)"/>
-          <use href="#face" transform="translate(0 3)" fill="url(#violet)"/>
+          <use href="#face" transform="translate(0 3)" fill="url(#metal)"/>
           <use href="#base" y="-7"/>
           <path d="m-107 29 36 20m142 0 36-20" stroke="#fff" stroke-width="3" stroke-dasharray="3 4"/>
           <ellipse cy="-7" rx="105" ry="64" fill="url(#aura)"/>
-          <use href="#face" transform="translate(0 -9) scale(.81)" stroke="#8585f9" fill="none" stroke-dasharray="5 5"/>
+          <use href="#face" transform="translate(0 -9) scale(.81)" stroke="#8d8d8d" fill="none" stroke-dasharray="5 5"/>
           <g transform="translate(0 -92) scale(.66)">
             <path fill="url(#core)" d="M-128 0v90q0 5 8 9l102 56q18 10 36 0l102-56q8-4 8-9V0Z"/>
-            <use href="#face" fill="url(#violet)" stroke="#b4beff" stroke-width="2"/>
-            <use href="#face" fill="none" transform="scale(.93)" stroke="#d9deff" opacity=".65"/>
+            <use href="#face" fill="url(#metal)" stroke="#c1c1c1" stroke-width="2"/>
+            <use href="#face" fill="none" transform="scale(.93)" stroke="#dfdfdf" opacity=".65"/>
             <g transform="scale(2.55 1.48)" fill="#fff">
               <use href="#fold"/><use href="#fold" transform="rotate(120)"/><use href="#fold" transform="rotate(240)"/><use href="#hub"/>
             </g>
-            <path d="m-110 79 70 38m80 0 70-38" stroke="#bccaff" stroke-width="5" stroke-dasharray="3 6"/>
-            <path d="m-110 44 18 10" stroke="#faffff" stroke-width="4" stroke-linecap="round"/>
+            <path d="m-110 79 70 38m80 0 70-38" stroke="#cbcbcb" stroke-width="5" stroke-dasharray="3 6"/>
+            <path d="m-110 44 18 10" stroke="#fefefe" stroke-width="4" stroke-linecap="round"/>
           </g>
         </g>
       </symbol>

@@ -55,7 +55,8 @@ test('project lists expose scoped profiles and only the selected overview', asyn
   expect(Object.keys(board.profiles).sort()).toEqual([a.id, b.id].sort())
   const profile = board.profiles[a.id]
   expect(profile).toEqual({ revision: 1, status: 'in_progress', priority: 'high', leadId: admin.id,
-    leadName: admin.name, startDate: fields.startDate, targetDate: fields.targetDate, updatedAt: expect.any(String) })
+    leadName: admin.name, startDate: fields.startDate, targetDate: fields.targetDate,
+    createdAt: profile.updatedAt, updatedAt: expect.any(String) })
   expect(new Date(profile.updatedAt).toISOString()).toBe(profile.updatedAt)
   expect(board.profiles[b.id]).toMatchObject({ status: 'planned', priority: 'none', startDate: null, targetDate: null })
   expect(board.overview).toBe(fields.overview)
@@ -96,6 +97,7 @@ test('profile writes validate the whole document and share a revision with renam
   const current = await owner.board(project)
   expect(current.projects).toEqual([renamed])
   expect(current.profiles[project.id]).toMatchObject({ revision: 3, leadId: null, leadName: null })
+  expect(current.profiles[project.id].createdAt).toBe(initial.profiles[project.id].createdAt)
   expect(current.overview).toBe(fields.overview)
 })
 
@@ -206,9 +208,38 @@ test('legacy SQLite projects acquire one editable profile that survives restart'
   await owner.request('login', login)
   const board = await owner.board()
   expect(board.profiles.legacy).toMatchObject({ revision: 1, status: 'planned', leadId: 'person' })
+  expect(board.profiles.legacy.createdAt).toBe(board.profiles.legacy.updatedAt)
   expect(board.overview).toBe('')
   await owner.project(board.projects[0], 'profile', { ...fields, revision: 1, leadId: null, status: 'paused' })
   const edited = await owner.board()
   await server.restart()
   expect(await owner.board()).toEqual(edited)
+})
+
+test('existing profiles gain a stable creation time from the first grant without changing their revision', async () => {
+  const login = credentials('原负责人')
+  await using server = workspace(db => {
+    db.exec(`
+      CREATE TABLE access_users(id TEXT PRIMARY KEY, name TEXT UNIQUE, passwordHash TEXT, admin INTEGER);
+      CREATE TABLE access_projects(id TEXT PRIMARY KEY, name TEXT);
+      CREATE TABLE access_grants(projectId TEXT, subjectType TEXT, subjectId TEXT, role TEXT,
+        PRIMARY KEY(projectId,subjectType,subjectId));
+      CREATE TABLE project_profiles(projectId TEXT PRIMARY KEY,overview TEXT,status TEXT,priority TEXT,
+        startDate TEXT,targetDate TEXT,leadId TEXT,revision INTEGER,updatedAt TEXT);
+      CREATE TABLE access_changes(seq INTEGER PRIMARY KEY,at TEXT,actorId TEXT,action TEXT,targetId TEXT,details TEXT);
+      INSERT INTO access_projects VALUES('legacy','旧项目');
+      INSERT INTO access_grants VALUES('legacy','user','person','owner');
+      INSERT INTO project_profiles VALUES('legacy','介绍','paused','high',NULL,NULL,NULL,3,'2026-07-30T00:00:00.000Z');
+      INSERT INTO access_changes VALUES(1,'2026-07-01T00:00:00.000Z','person','project.grant','legacy','{}');
+      INSERT INTO access_changes VALUES(2,'2026-07-11T00:00:00.000Z','person','project.grant','legacy','{}');
+    `)
+    db.run("INSERT INTO access_users VALUES('person',?,?,1)", login.name, Bun.password.hashSync(login.password))
+  })
+  const owner = connection(server)
+  await owner.request('login', login)
+  const board = await owner.board()
+  expect(board.profiles.legacy).toMatchObject({ revision: 3, leadId: null,
+    createdAt: '2026-07-01T00:00:00.000Z', updatedAt: '2026-07-30T00:00:00.000Z' })
+  await server.restart()
+  expect(await owner.board()).toEqual(board)
 })

@@ -121,6 +121,10 @@ test('each stream projects only its running jobs and reconnects at the latest co
     await mine.start()
     expect(await stream.next()).toEqual(change)
     expect(await stream.next()).toEqual(change)
+    // A personal follow or read must not emit a project change ahead of the live progress frame.
+    const [ticket] = (await owner.board(project)).tickets
+    await owner.project(project, 'tickets/' + ticket.id + '/follow', { subscribed: true })
+    await owner.project(project, 'tickets/' + ticket.id + '/read', { version: ticket.version })
     await mine.progress(1, '第一条')
     expect(await stream.next()).toEqual(mine.frame(1, '第一条'))
   }
@@ -134,7 +138,9 @@ test('each stream projects only its running jobs and reconnects at the latest co
   await mine.progress(3, '迟到的进度', 409)
   using terminal = await subscribe(server, project, cookie)
   expect(await terminal.next()).toEqual(empty)
-  const [done] = (await owner.board(project)).assignments
+  const board = await owner.board(project)
+  expect(board.ticketActions[board.tickets[0].id]).toMatchObject({ subscribed: true, unread: true })
+  const [done] = board.assignments
   expect(done.status).toBe('review')
   expect(done.summary).toBe('交付正文')
   expect(done.progress).not.toHaveProperty('preview')

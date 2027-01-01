@@ -1,10 +1,12 @@
 import { createTickets, needsTriage } from './tickets.js'
+import { createSubscriptions, personalFlags } from './subscriptions.js'
 import { evidence } from './git.js'
 import { harnessChanged } from './harnesses.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 import { createDispatch } from './dispatch.js'
 import { bindSession, retainSession, threadFor } from './threads.js'
 import { createColumns, manualColumn } from './columns.js'
+import { laneOf } from './order.js'
 import { progressSnapshot } from './progress.js'
 import { createControls } from './controls.js'
 import { createRouting } from './routing.js'
@@ -19,7 +21,7 @@ const publicAssignment = ({ prompt, claimId, actor, sessions, nativeSessions, se
 
 // Creation can authorize one exact target, never schedules or context attachments.
 const createAndDispatchFields = new Set(['operationId', 'title', 'description', 'acceptance', 'goalId', 'priority',
-  'dueDate', 'dependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
+  'startDate', 'dueDate', 'labels', 'parentId', 'dependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
 
 function initialDispatch(input) {
   if (!Object.hasOwn(input, 'dispatch')) return null
@@ -39,6 +41,7 @@ export function createWork(db, store, access, workflows) {
   const dispatch = createDispatch(db, store, access, workflows)
   const columns = createColumns(store)
   const planning = createTickets(db, store)
+  const subscription = createSubscriptions(db, store, access)
   const controls = createControls(db, store, update)
   const routing = createRouting(db, store, access, workflows, planning, dispatch, controls)
   const openWork = db.query(`SELECT body FROM entities WHERE project=?1 AND kind='assignment'
@@ -106,7 +109,7 @@ export function createWork(db, store, access, workflows) {
 
   function snapshot(p, canDispatch, scope) {
     if (p) reconcile(p)
-    const tickets = store.all(p, 'ticket')
+    const tickets = store.all(p, 'ticket').map(ticket => ({ startDate: null, labels: [], parentId: null, ...ticket }))
     const assignments = store.all(p, 'assignment')
     if (canDispatch) {
       const byId = new Map(assignments.map(a => [a.id, a]))
@@ -136,19 +139,49 @@ export function createWork(db, store, access, workflows) {
   }
 
   const indexed = db.query(`SELECT t.project projectId,t.id, json_extract(t.body,'$.title') title,
+    f.subscribed, f.readVersion,
     json_extract(t.body,'$.number') number, json_extract(t.body,'$.status') status,
     json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
-    json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
+    json_extract(t.body,'$.createdAt') createdAt, json_extract(t.body,'$.columnId') columnId,
+    json_extract(t.body,'$.startDate') startDate, json_extract(t.body,'$.labels') labels,
+    json_extract(t.body,'$.goalId') goalId, json_extract(g.body,'$.title') goalTitle,
+    json_extract(t.body,'$.parentId') parentId,
+    coalesce(json_array_length(t.body,'$.dependencyIds'),0) dependencyCount,
+    json_extract(c.body,'$.actorId') creatorId, json_extract(c.body,'$.actorName') creatorName,
+    json_extract(a.body,'$.botId') botId, json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
+    json_extract(a.body,'$.workflow.id') workflowId, json_extract(a.body,'$.workflow.name') workflowName,
     json_extract(t.body,'$.assigneeId') assigneeId, json_extract(t.body,'$.assigneeName') assigneeName,
     json_extract(t.body,'$.version') version, json_extract(t.body,'$.priority') priority,
     json_extract(t.body,'$.triageDeferred') triageDeferred, length(json_extract(t.body,'$.acceptance')) > 0 hasAcceptance,
     json_extract(t.body,'$.dueDate') dueDate, json_extract(a.body,'$.stopRequest.at') stopRequestedAt,
     json_extract(a.body,'$.deviceId') deviceId, json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
     FROM entities t LEFT JOIN entities a ON t.project=a.project AND a.kind='assignment'
-    AND a.id=json_extract(t.body,'$.assignmentId')
+      AND a.id=json_extract(t.body,'$.assignmentId')
+    LEFT JOIN entities g ON g.project=t.project AND g.kind='goal' AND g.id=json_extract(t.body,'$.goalId')
+    LEFT JOIN entities c ON c.rowid=(SELECT rowid FROM entities WHERE project=t.project AND kind='activity'
+      AND json_extract(body,'$.kind')='created' AND CAST(json_extract(body,'$.ticketId') AS TEXT)=t.id ORDER BY rowid LIMIT 1)
+    LEFT JOIN ticket_subscriptions f ON f.actor=? AND f.project=t.project AND f.ticket=t.id
     WHERE t.project=? AND t.kind='ticket'`)
 
-  function portfolio({ user, projects, projectId }) {
+  // Derive direct-child progress from this project's rows only. A child
+  // changing state must never invalidate an in-flight parent assignment.
+  function attachHierarchy(rows) {
+    const tickets = new Map()
+    for (const row of rows) {
+      row.childCount = 0
+      row.childAccepted = 0
+      tickets.set(row.id, row)
+    }
+    for (const row of rows) {
+      const parent = tickets.get(row.parentId)
+      row.parentTitle = parent?.title ?? null
+      if (!parent) continue
+      parent.childCount++
+      if (row.status === 'accepted') parent.childAccepted++
+    }
+  }
+
+  function portfolio({ user, projects, projectId }, ticketActions) {
     const stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
     let selectedRouting = {}
     for (const { id } of projects) {
@@ -159,23 +192,35 @@ export function createWork(db, store, access, workflows) {
       const canReview = access.allowed(user.id, id, 'review')
       const { routing: routes, mode } = routing.projection(id, projectActions[id].dispatch)
       if (id === projectId) selectedRouting = routes
-      const rows = indexed.all(id)
+      const rows = indexed.all(user.id, id)
+      const { boardColumns } = columns.snapshot(id)
       const online = new Set(db.query('SELECT device FROM devices WHERE project=? AND seen>?')
         .all(id, Date.now() - 20000).map(r => r.device))
       const counts = { total: rows.length, accepted: 0, review: 0, running: 0 }
+      attachHierarchy(rows)
       for (const row of rows) {
         const { generation, completedAt, kind, assigneeId, assigneeName, dueDate, stopRequestedAt, deviceId } = row
         const item = { projectId: id, id: row.id, number: row.number, title: row.title, status: row.status,
           updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
-        if (projectActions[id].dispatch && needsTriage(row)) {
+        const triageNeeded = projectActions[id].dispatch && needsTriage(row)
+        if (triageNeeded) {
           triage.push({ projectId: id, id: row.id, number: row.number, title: row.title, version: row.version,
             ...(mode !== 'off' && { routingMode: mode }), ...(routes[row.id] && { routing: routes[row.id] }),
             updatedAt: row.updatedAt, priority: row.priority ?? 'none', dueDate, hasAcceptance: !!row.hasAcceptance })
         }
         const human = kind === 'human' ? { kind } : {}
         const checking = item.status === 'unknown' || (item.status === 'running' && (stopRequestedAt || !online.has(deviceId)))
-        workIndex.push({ ...item, ...human, ...(checking && { needsCheck: true }), ...(assigneeId && { assigneeId, assigneeName }), ...(dueDate && { dueDate }),
-          ...(stopRequestedAt && item.status === 'running' && { stopRequestedAt }) })
+        const columnId = laneOf(row, boardColumns)
+        const personal = personalFlags(row.version, row)
+        if (id === projectId) Object.assign(ticketActions[row.id], personal)
+        workIndex.push({ ...item, ...human, createdAt: row.createdAt ?? row.updatedAt, priority: row.priority ?? 'none',
+          creatorId: row.creatorId, creatorName: row.creatorName, startDate: row.startDate, labels: row.labels ? JSON.parse(row.labels) : [],
+          goalId: row.goalId, goalTitle: row.goalTitle, botId: row.botId, workflowId: row.workflowId, workflowName: row.workflowName,
+          version: row.version, parentId: row.parentId, parentTitle: row.parentTitle,
+          childCount: row.childCount, childAccepted: row.childAccepted,
+          columnId, columnName: boardColumns.find(c => c.id === columnId)?.name, dependencyCount: row.dependencyCount,
+          needsTriage: triageNeeded, ...(checking && { needsCheck: true }), ...(assigneeId && { assigneeId, assigneeName }), ...(dueDate && { dueDate }),
+          ...(stopRequestedAt && item.status === 'running' && { stopRequestedAt }), ...personal })
         if (item.status === 'accepted') counts.accepted++
         if (item.status === 'running') counts.running++
         if (item.status === 'review') {
@@ -416,5 +461,5 @@ export function createWork(db, store, access, workflows) {
     return { ok: true }
   }
 
-  return { snapshot, command, client, recheck, portfolio, progress }
+  return { snapshot, command, client, recheck, portfolio, progress, subscription }
 }

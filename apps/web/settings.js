@@ -1,8 +1,11 @@
+import { devicesPage } from "./devices.js"
 import { memberDirectory } from "./team.js"
-import { settingsButton } from "./routing-settings.js"
-import { avatar, badge, block, button, choice, empty, executionLocation, field, filterBox, gitTransportName, h, hint, icon,
+import { agentDirectory } from "./agent-directory.js"
+import { badge, block, button, choice, empty, executionLocation, field, filterBox, gitTransportName, h, hint, icon,
   listRow, select, stamp, submit, tool, warning } from "./ui.js"
-import { authHint, harnessFor, harnessPicker, harnessState, inventory } from "./harnesses.js"
+import { inventory } from "./harnesses.js"
+import { agentStudio } from "./agent-studio.js"
+import { cliGuide, skills } from "./skills.js"
 
 const roles = {
   viewer: ["只读成员", "查看项目和交付记录"],
@@ -189,6 +192,7 @@ function connectionGuide(ctx, pending, watch, live) {
           !legacy && h("dl", "",
             h("dt", "", "--name"), h("dd", "", "设备显示名称"),
             h("dt", "", "--workspace"), h("dd", "", "已授权工作区的绝对路径"),
+            h("dt", "", "--skill"), h("dd", "", "本地 SKILL.md 文件路径，与 --config 二选一"),
             h("dt", "", "--config"), h("dd", "", "本机 ACP、Git、Skill 和 MCP 配置文件的绝对路径")),
           !remote && !legacy && hint("当前仅支持服务器本机。要接入其他机器，请管理员配置可访问的 HTTPS 地址，例如 DUBHIVE_CLIENT_URL=https://name.local:43923。"),
           h("p", "pair-code", "手动配对码", h("code", "", pending.code)))))],
@@ -249,7 +253,7 @@ function guide(ctx, pairingId, pending, botId) {
     ],
     actions: [
       !device.revoked && state(active ? "已收到心跳" : device.lastSeenAt ? "等待重连" : "等待上线", active),
-      button(ctx.tab === "devices" ? "返回设备列表" : "返回智能体", null, closeModal),
+      button(ctx.tab === "devices" ? "返回设备列表" : ctx.tab === "cli" ? "返回 CLI" : "返回智能体", null, closeModal),
       canBind && button(botId ? "绑定智能体" : "新建智能体", botId ? "arrow" : "plus", configure, "primary", "paired-bot"),
     ],
     watch, live,
@@ -265,176 +269,19 @@ function devices(ctx) {
     actions: [submit("撤销授权", null, "", "danger")],
     onSubmit: () => ({ path: "devices/" + encodeURIComponent(item.id) + "/revoke", data: {}, success: "已撤销设备授权" }),
   })
-  return [
-    block("执行设备", "在执行设备上运行一次连接命令。客户端会在后台接单，断线后自动重连。",
-      can("manage") && button("注册设备", "plus", () => registerDevice(ctx), "primary", "pair-device")),
-    board.devices.length ? group(board.devices.map(item => h("article", "device",
-      listRow("device", item.name, [[!item.harnesses && item.harness, item.workspace, gitLabel(item)].filter(Boolean).join(" · "), executionLocation(item)],
-        item.revoked ? badge("已撤销") : item.online ? badge("在线", "green") : badge("离线", "amber"),
-        can("manage") && !item.revoked && button("撤销", null, () => revoke(item), "quiet")),
-      !item.revoked && inventory(item),
-      h("details", "", h("summary", "", "能力与连接信息"),
-        item.git && hint("基准提交　" + item.git.base),
-        item.git && hint("本机测试　" + (item.git.check || "未登记")),
-        hint("设备 ID　" + item.id), hint("最近在线　" + (stamp(item.lastSeenAt) || "尚未连接")),
-        hint("Skill　" + (item.skills.map(s => s.name + " v" + s.version).join("、") || "未配置")),
-        hint("MCP　" + (!item.supportsMcp && !item.harnesses?.some(h => h.supportsMcp) ? "此设备不支持附加 MCP" :
-          item.mcp.map(m => m.name + "（" + m.tools.join("、") + "）").join("、") || "未配置"))))))
-      : empty("device", "还没有执行设备", can("manage") ? "点击「注册设备」，下载 CLI 并连接。设备上线后，即可绑定智能体。"
-        : "请联系项目管理员登记执行设备。"),
-    can("manage") && h("div", "install", h("div", "grow", h("h3", "", "Dubhive CLI"),
-      hint("请使用与目标设备系统、架构匹配的版本。各设备独立保管工作区和凭据。")), download(board)),
-  ]
+  return devicesPage(ctx,{pair:registerDevice,download,revoke,studio:agentForm})
 }
 
 export function configureAgent(ctx, after) {
   agentForm(ctx, { after })
 }
 
-function connectionState(device) {
-  if (!device) return badge("草稿")
-  if (device.revoked) return badge("授权已撤销", "amber")
-  return device.online ? badge("设备在线", "green") : badge("设备离线", "amber")
-}
-
-function agentForm({ board, can, dialog }, { bot, deviceId, after }) {
-  if (!can("manage")) return
-  const project = board.projects.find(p => p.id === board.projectId)
-  const devices = board.devices.filter(d => !d.revoked)
-  const location = select("执行设备", "deviceId",
-    [["", "暂不绑定，保存为草稿"], ...devices.map(d => [d.id, destination(d) + (d.online ? "" : " · 离线")])],
-    deviceId ?? bot?.deviceId, false)
-  const current = () => devices.find(d => d.id === location.lastChild.value)
-  const target = h("div", "agent-target", location)
-  const resources = h("section", { className: "agent-capabilities", "aria-live": "polite" })
-  function capabilities() {
-    const device = current()
-    target.querySelector("[name=harnessId]")?.parentNode.remove()
-    if (!device) {
-      const revoked = bot?.deviceId && !devices.some(d => d.id === bot.deviceId)
-      const reason = revoked ? "原设备授权已撤销，请重新选择设备或保存为草稿。"
-        : devices.length ? "草稿不能接单。选择设备后可配置 Skill 和 MCP。"
-        : "可先保存草稿。前往「执行设备」登记本机 ACP 执行端，再绑定设备接单。"
-      resources.replaceChildren(h("div", "agent-note", icon("device"), hint(reason)))
-      return
-    }
-    const prior = device.id === bot?.deviceId ? bot : null
-    const skills = device.skills.map((s, i) => choice("skill", i,
-      !!prior?.skills.some(x => x.id === s.id && x.version === s.version), s.name, s.id + " · " + s.version))
-    const picker = device.harnesses && harnessPicker(device, prior)
-    const scope = h("div", "agent-scope")
-    const connections = new Map()
-    function updateMcp() {
-      const harness = harnessFor(device, picker?.lastChild.value)
-      if (connections.has(harness)) return scope.replaceChildren(connections.get(harness))
-      const same = prior && harnessFor(device, prior.harnessId)?.id === harness?.id
-      const servers = harness?.supportsMcp ? device.mcp.map((m, i) => choice("mcp", i,
-        !!same && prior.mcp.some(entry => entry.id === m.id && JSON.stringify(entry.tools) === JSON.stringify(m.tools)),
-        m.name, m.tools.join("、"))) : []
-      const content = servers.length ? choices("MCP · 每个连接会开放列出的全部工具", servers)
-        : hint(!harness ? "选择执行端后可查看 MCP 连接。" : harness.supportsMcp ? "MCP · 此设备未登记连接。" : "MCP · 此执行端不支持附加连接。")
-      connections.set(harness, content)
-      scope.replaceChildren(content)
-    }
-    if (picker) {
-      target.append(picker)
-      picker.onchange = updateMcp
-    }
-    updateMcp()
-    resources.replaceChildren(
-      h("div", "agent-endpoint", icon("device"), h("div", "grow", h("strong", "", picker ? device.name : "ACP · " + device.harness),
-        executionLocation(device), hint("工作区 · " + device.workspace), device.git && hint(gitLabel(device))), connectionState(device)),
-      ...(picker ? [hint(device.harnesses.some(item => item.status === "ready") ? authHint
-        : "这台设备没有可选执行端。请在「执行设备」查看配置要求，或暂不绑定并保存草稿。")] : []),
-      ...(device.online ? [] : [hint("可提交派工，设备上线后开始接单。超过最晚开始时间的任务将退回待办。")]),
-      skills.length ? choices("Skill · 按所选版本附加本机指引", skills) : hint("Skill · 此设备未登记本机指引。"),
-      scope,
-    )
-  }
-  location.onchange = capabilities
-  capabilities()
-  dialog({
-    title: bot ? "编辑智能体" : "新建智能体", eyebrow: project.name, className: "agent-editor", wide: true,
-    fields: [
-      field("智能体名称", "name", { value: bot?.name, maxLength: 120, placeholder: "用名称说明它负责的工作" }),
-      field("职责与工作指引", "instructions", { rows: 4, value: bot?.instructions, maxLength: 4000,
-        placeholder: "说明工作范围、检查方法和交付要求。每次派工都会附上这份指引。" }),
-      target, resources,
-    ],
-    watch: b => [b.bots.find(item => item.id === bot?.id)?.revision,
-      b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp])],
-    actions: [submit(bot ? "保存新版本" : "新建智能体", bot ? "check" : "plus")],
-    onSubmit: data => {
-      const device = current()
-      const harness = harnessFor(device, data.get("harnessId"))
-      if (device && harness?.status !== "ready") throw new Error("请选择可用的执行端。")
-      const skills = data.getAll("skill")
-      const mcp = data.getAll("mcp")
-      if (mcp.length && !harness?.supportsMcp) throw new Error("此执行端不支持附加 MCP。")
-      if (skills.length > 16 || mcp.length > 16) throw new Error("Skill 和 MCP 连接各最多选择 16 项。")
-      let savedId
-      return {
-        path: "bots", success: device ? "智能体已保存" : "已保存草稿，绑定执行设备后即可派工",
-        data: {
-          ...ref(bot), name: data.get("name"), instructions: data.get("instructions"), deviceId: device?.id ?? null,
-          ...(harness?.id && { harnessId: harness.id }),
-          skills: skills.map(i => ({ id: device.skills[i].id, version: device.skills[i].version })),
-          mcp: mcp.map(i => ({ id: device.mcp[i].id, tools: device.mcp[i].tools })),
-        },
-        after: result => { savedId = result.id },
-        reopen: fresh => after?.(fresh, savedId),
-      }
-    },
-  })
-}
-
-function agentCard(ctx, bot) {
-  const device = ctx.board.devices.find(d => d.id === bot.deviceId)
-  const harness = harnessFor(device, bot.harnessId)
-  const bound = device && !device.revoked
-  const edit = () => agentForm(ctx, { bot })
-  const bind = () => ctx.board.devices.some(d => !d.revoked) ? edit() : registerDevice(ctx, bot.id)
-  const manage = ctx.can("manage")
-  const skills = bot.skills.map(skill => {
-    const local = device?.skills.find(s => s.id === skill.id && s.version === skill.version)
-    return (local?.name ?? skill.id) + " · " + skill.version
-  })
-  const connections = bot.mcp.map(m => device?.mcp.find(item => item.id === m.id)?.name ?? m.id)
-  return h("article", "panel bot-card agent-card",
-    h("header", "row", avatar(bot), h("h3", "grow", bot.name, h("small", "", "v" + bot.revision)),
-      connectionState(device), manage && tool("编辑智能体", "edit", edit)),
-    h("p", "prose", bot.instructions),
-    bound ? h("dl", "agent-facts",
-      h("dt", "", "设备"), h("dd", "", device.name + " · " + device.workspace, executionLocation(device)),
-      h("dt", "", "执行端"), h("dd", "", harness?.name ?? bot.harnessId ?? "缺失",
-        harness?.status !== "ready" && badge(harnessState(harness)[0], "amber")),
-      h("dt", "", "Skill"), h("dd", "", skills.join("、") || "未选择"),
-      h("dt", "", "MCP"), h("dd", "", harness?.supportsMcp ? connections.join("、") || "未选择"
-        : connections.length ? "连接不可用，请重新确认绑定" : "未启用"))
-      : h("div", "agent-setup", icon("device"), h("span", "grow", "绑定设备后可派工"),
-        manage && button("绑定设备", "arrow", bind, "quiet")))
+function agentForm(ctx, options) {
+  agentStudio(ctx, options, registerDevice)
 }
 
 function bots(ctx) {
-  const { board, can } = ctx
-  const manage = can("manage")
-  const available = board.devices.some(d => !d.revoked)
-  const create = manage && button("新建智能体", "plus", () => configureAgent(ctx), "primary", "new-bot")
-  const routing = settingsButton(ctx)
-  const register = manage && !available && button("注册设备", "device", () => registerDevice(ctx), "light")
-  if (!board.bots.length) {
-    const next = available ? "为智能体写下工作指引，选择设备和执行端后即可派工。"
-      : "先写下工作指引，保存为草稿。登记本机 ACP 执行端后，就可以绑定设备接单。"
-    return [h("section", "agent-empty",
-      h("div", "agent-symbol", icon("bot")),
-      h("h2", "", manage ? "为项目添加智能体" : "项目还没有智能体"),
-      hint(manage ? next : "项目管理员可以创建智能体并绑定执行设备。"),
-      manage && h("div", "actions", create, register, routing))]
-  }
-  return [
-    block("项目智能体", "派工时选择智能体，任务将交给它绑定的 ACP 执行端。", routing, register, create),
-    h("div", "agent-grid", board.bots.map(bot => agentCard(ctx, bot))),
-  ]
+  return agentDirectory(ctx, options => agentForm(ctx, options), id => registerDevice(ctx, id))
 }
 
 function knowledge({ board, can, dialog }) {
@@ -461,5 +308,7 @@ function knowledge({ board, can, dialog }) {
 }
 
 export function renderSettings(ctx) {
+  if (ctx.tab === "skills") return skills(ctx, agentForm)
+  if (ctx.tab === "cli") return cliGuide(ctx, download, current => current.save(pairRequest(current)))
   return ({ teams, access, devices, bots, knowledge })[ctx.tab](ctx)
 }

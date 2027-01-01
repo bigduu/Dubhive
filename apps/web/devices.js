@@ -1,0 +1,76 @@
+import { badge, block, button, empty, executionLocation, h, hint, icon, stamp } from "./ui.js"
+import { inventory } from "./harnesses.js"
+
+const available = d=>d.revoked ? [] : d.harnesses?.filter(x=>x.status==="ready").map(x=>x.name) ?? [d.harness]
+const status = d=>h("span","device-signal "+(d.revoked?"revoked":d.online?"connected":"offline"),
+  d.revoked?"已撤销":d.online?"在线":"离线")
+const title = d=>[d.name,d.machine,d.workspace,d.git?.repository].filter(Boolean).join(" · ")
+
+export function devicesPage(ctx, { pair, download, revoke, studio }) {
+  const { board } = ctx
+  const manage = ctx.can("manage")
+  const id = new URL(location.href).searchParams.get("device")
+  const cli = () => button("CLI 接入指南","terminal",()=>ctx.navigate("cli"),"light")
+  const back = () => button("全部设备","back",()=>history.state?.fromResource?history.back():(()=>{
+    const url=new URL(location.href)
+    url.searchParams.delete("device")
+    history.replaceState(history.state,"",url)
+    ctx.redraw()
+  })(),"quiet")
+  const users = d => board.bots.filter(b=>b.deviceId===d.id)
+  const active = board.devices.filter(d=>!d.revoked)
+  if (id) {
+    const d = board.devices.find(d=>d.id===id)
+    if(!d) return [empty("device","本项目中没有该设备",null,back())]
+    const bots = users(d)
+    const row = (text,value)=>h("div","device-property",hint(text),h("span","",value))
+    const links = (items,render)=>items.length ? items.map(render) : hint("暂无")
+    return [h("section",{id:"device-detail",className:"device"},
+      h("div","row skill-top",back(),h("span","grow"),cli(),
+        manage && available(d).length>0 && button("在此设备创建智能体","plus",()=>studio(ctx,{deviceId:d.id}),"primary")),
+      h("div","skill-split",h("article","skill-body",
+        h("h1","",d.name),h("div","row",status(d),executionLocation(d),badge(d.workspace)),
+        !d.revoked && (inventory(d) || h("div","device-native",h("h3","","执行端"),hint(d.harness))),
+        h("h3","","本地 Skill"),links(d.skills,skill=>button([skill.name,badge(skill.version)],"skill",
+          ()=>ctx.openResource("skills","skill",d.id+"/"+skill.id),"skill-history")),
+        h("h3","","MCP 连接"),links(d.mcp,m=>row(m.name,m.tools.join("、"))),
+        h("h3","","已绑定智能体 · "+bots.length),links(bots,b=>button([b.name,badge("v"+b.revision)],"bot",
+          ()=>ctx.openResource("bots","agent",b.id),"skill-history"))),
+      h("aside","skill-aside",h("h3","","连接信息"),
+        row("最近在线",stamp(d.lastSeenAt)||"尚未连接"),row("工作区",d.workspace),
+        d.git && [row("仓库",d.git.repository),row("基准提交",d.git.base),row("本机测试",d.git.check||"未登记")],
+        row("设备 ID",d.id),!d.online && !d.revoked && hint("离线时已安排的任务会等待重连。可在执行机运行 ./dubhive status。"),
+        manage && !d.revoked && button("撤销设备授权",null,()=>revoke(d),"quiet","revoke-device"))))]
+  }
+  const state = ctx.filters.deviceDirectory ??= { term:"",filter:"active" }
+  const search = h("input",{type:"search",name:"deviceQuery","aria-label":"查找设备或执行端",placeholder:"查找设备或执行端",value:state.term})
+  const tabs = h("div","skill-tabs")
+  const directory = h("div","device-directory")
+  function show() {
+    const rows = board.devices.filter(d=>(state.filter==="revoked"?d.revoked:!d.revoked && (state.filter==="active" || d.online)) &&
+      (title(d)+" "+[d.harness,...(d.harnesses??[]).map(x=>x.name)].join(" ")).toLowerCase().includes(state.term.toLowerCase().trim()))
+    for (const tab of tabs.children) tab.setAttribute("aria-pressed",tab.value===state.filter)
+    directory.replaceChildren(...(rows.length ? rows.map(d=>{
+      const ready=available(d), label=ready.join("、")
+      return h("article","device",h("button",{type:"button",className:"device-row","data-device":d.id,
+        onclick:()=>ctx.openResource("devices","device",d.id),title:title(d)},
+        icon("device"),h("div","grow",h("strong","truncate",d.name),executionLocation(d) || hint(d.workspace)),
+        h("span","truncate",label || (d.revoked?"已停用":"暂无可用执行端")),
+        h("span","hint",users(d).length+" 个智能体"),status(d),icon("right")),
+        !d.revoked && d.harnesses && h("details","device-list-probe",h("summary","","执行端检测 · "+ready.length+" / "+d.harnesses.length+" 可用"),inventory(d)))
+    }) : [empty("device",board.devices.length?"没有匹配的设备":"还没有执行设备",
+      board.devices.length?"调整搜索内容或切换设备状态。":manage?"点击「注册设备」生成命令，连接后在此选择运行环境。":"请联系项目管理员登记。")]))
+  }
+  for(const [value,label] of [["active","已登记 "+active.length],["online","在线 "+active.filter(d=>d.online).length],
+    ["revoked","已撤销 "+(board.devices.length-active.length)]]) {
+    const tab=button(label,null,()=>{state.filter=value;show()},"quiet")
+    tab.value=value
+    tabs.append(tab)
+  }
+  search.oninput=()=>{state.term=search.value;show()}
+  show()
+  return [block("执行设备","点击设备查看运行环境、项目绑定和最近在线时间。",cli(),
+    manage && button("注册设备","plus",()=>pair(ctx),"primary","pair-device")),
+    h("div","row skill-filters",tabs,h("span","grow"),h("label","view-search",icon("search"),search)),directory,
+    manage && !active.length && download(board)]
+}

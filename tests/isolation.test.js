@@ -105,6 +105,87 @@ test('the same Team has independent roles and receipts across projects and brows
   expect(await member.board()).toEqual({ setup: false, user: null })
 })
 
+test('shared Skill history stays in one project, with owner-only append and stable agent pins', async () => {
+  const f = await fixture()
+  const { owner, member, team, a, b } = f
+  const create = { name: '排版', description: '排版约定', text: '    Markdown 代码块\n', operationId: 'publish' }
+  await member.project(a, 'skills', create, 403)
+  const first = await owner.project(a, 'skills', create)
+  const pin = { id: first.id, revision: 1 }
+  expect(first).toEqual({ ...pin, name: create.name, description: create.description, text: create.text,
+    versions: [{ revision: 1, name: create.name, description: create.description, text: create.text, createdAt: expect.any(String) }] })
+  const update = { ...pin, name: '新版排版', description: '', text: '新版正文' }
+  await owner.project(b, 'skills', update, 404)
+  const second = await owner.project(a, 'skills', update)
+  expect(second.versions).toEqual([...first.versions,
+    { name: update.name, text: update.text, description: '', revision: 2, createdAt: expect.any(String) }])
+  await owner.project(a, 'skills', update, 409)
+  expect(await owner.project(a, 'skills', create)).toEqual(first)
+  await owner.project(a, 'skills', { ...create, text: '不同内容' }, 409)
+  await grant(owner, a, team, 'viewer')
+  expect((await member.board(a)).projectSkills).toEqual([second])
+  await member.project(a, 'skills', { ...update, revision: 2 }, 403)
+  const hidden = await member.board(b)
+  expect(hidden.projectSkills).toEqual([])
+  expect(JSON.stringify(hidden)).not.toContain(create.description)
+
+  const input = { name: '撰稿', instructions: '完成撰写', projectSkills: [pin] }
+  await owner.project(b, 'bots', input, 404)
+  await owner.project(a, 'bots', { ...input, projectSkills: [{ ...pin, revision: 3 }] }, 409)
+  for (const projectSkills of [null, [null], [pin, { ...pin, revision: 2 }], [{ ...pin, text: '伪造' }],
+    [{ id: pin.id }], [{ ...pin, revision: '1' }], [{ ...pin, revision: 0 }]]) {
+    await owner.project(a, 'bots', { ...input, projectSkills }, 400)
+  }
+  const draft = await owner.project(a, 'bots', input)
+  const legacy = await owner.project(a, 'bots', { ...draft, name: '文案', projectSkills: undefined })
+  expect(legacy.projectSkills).toEqual([pin])
+  expect((await owner.project(a, 'bots', { ...legacy, projectSkills: [] })).projectSkills).toEqual([])
+  await grant(owner, a, team, null)
+  await member.board(a, 404)
+  expect(JSON.stringify(await member.board())).not.toContain(create.description)
+})
+
+test('project Skills only store bounded Markdown and reject file, command and history fields', async () => {
+  const { owner, a } = await fixture()
+  const draft = { name: '格式', description: '', text: '模板' }
+  for (const patch of [{ name: ' ' }, { name: 'a'.repeat(121) }, { description: '字'.repeat(501) },
+    { text: ' ' }, { text: null }, { text: '字'.repeat(12001) }, { text: 'a\0b' }, { command: '不执行' },
+    { url: 'https://example.invalid/SKILL.md' }, { versions: [] }, { revision: 1 }]) {
+    await owner.project(a, 'skills', { ...draft, ...patch }, 400)
+  }
+  expect((await owner.board(a)).projectSkills).toEqual([])
+  const pins = []
+  for (let i = 0; i < 3; i++) {
+    const { id, revision } = await owner.project(a, 'skills', { ...draft, name: '格式' + i, text: '字'.repeat(12000) })
+    pins.push({ id, revision })
+  }
+  await owner.project(a, 'bots', { name: '助手', instructions: '核对', projectSkills: pins }, 400)
+})
+
+test('a standalone dispatch keeps the selected project revision without changing legacy client resources', async () => {
+  const f = await fixture()
+  const { owner, member, a, b } = f
+  const cli = await device(f, a)
+  const original = await owner.project(a, 'skills', { name: '格式校验', description: '内部说明', text: '校对引号。' })
+  const pin = { id: original.id, revision: original.revision }
+  const bot = await owner.project(a, 'bots', { ...botFor(cli), projectSkills: [pin] })
+  const created = await member.project(a, 'tickets', ticket)
+  const assignment = await member.project(a, 'tickets/' + created.id + '/dispatch', {
+    version: 1, operationId: 'dispatch', botId: bot.id, botRevision: bot.revision,
+  })
+  expect(assignment.projectSkills).toEqual([{ ...pin, name: original.name }])
+  const updated = await owner.project(a, 'skills', { ...pin, name: '内容校验', description: '', text: '检查事实。' })
+  const board = await member.board(a)
+  expect(board.bots[0].projectSkills).toEqual([pin])
+  expect(board.assignments[0].projectSkills).toEqual(assignment.projectSkills)
+  expect(JSON.stringify(await member.board(b))).not.toContain(original.name)
+  const { job } = await cli.client('poll')
+  expect(job).toMatchObject({ skills: bot.skills, mcp: bot.mcp })
+  expect(job).not.toHaveProperty('projectSkills')
+  expect(job.prompt).toContain(original.text)
+  for (const hidden of [updated.name, updated.text, original.description]) expect(job.prompt).not.toContain(hidden)
+})
+
 test('only the selected project resources, versions and approved device capabilities reach a job', async () => {
   const f = await fixture()
   const { owner, member, a, b } = f

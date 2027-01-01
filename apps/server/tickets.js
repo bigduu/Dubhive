@@ -1,9 +1,10 @@
 import { check, distinct, field, id, list, now } from './data.js'
 import { date, priorities } from './projects.js'
 
-const labels = { title: '标题', description: '说明', acceptance: '验收标准', goalId: '目标',
-  assigneeId: '负责人', priority: '优先级', dueDate: '截止日期', dependencyIds: '前置工单' }
-const defaults = { assigneeId: null, assigneeName: null, dueDate: null, dependencyIds: [], priority: 'none' }
+const labels = { title: '标题', description: '说明', acceptance: '验收标准', goalId: '目标', parentId: '父工单',
+  assigneeId: '负责人', priority: '优先级', startDate: '开始日期', dueDate: '截止日期', labels: '标签', dependencyIds: '前置工单' }
+const defaults = { assigneeId: null, assigneeName: null, parentId: null, startDate: null, dueDate: null,
+  labels: [], dependencyIds: [], priority: 'none' }
 const titleLimit = 160
 
 function titleFromDescription(description) {
@@ -37,6 +38,24 @@ export function dispatchMembers(db, project) {
 }
 
 export function createTickets(db, store) {
+  // Follow the proposed parent chain in the write transaction. UNION terminates
+  // even on an existing cycle. CROSS JOIN keeps the next lookup keyed by
+  // (project, kind, id) instead of scanning the entire project at each step.
+  const ancestry = db.query(`WITH RECURSIVE chain(id,parentId) AS (
+    SELECT id,json_extract(body,'$.parentId') FROM entities WHERE project=?1 AND kind='ticket' AND id=?2
+    UNION
+    SELECT t.id,json_extract(t.body,'$.parentId') FROM chain c CROSS JOIN entities t
+      WHERE t.project=?1 AND t.kind='ticket' AND t.id=c.parentId
+  ) SELECT MAX(id=?3) AS includesSelf,MAX(parentId IS NULL) AS rooted FROM chain`)
+
+  function validateParent(project, ticketId, parentId) {
+    if (parentId === null) return
+    check(field(parentId, '父工单', 160) === parentId, '请选择有效的父工单。')
+    const { includesSelf, rooted } = ancestry.get(project, parentId, ticketId)
+    check(includesSelf !== null, '当前项目中找不到该父工单。', 404)
+    check(!includesSelf && rooted, '父子工单不能形成循环，请重新选择。', 409)
+  }
+
   function snapshot(scope, tickets) {
     const { projectId: p, user, permissions } = scope
     const done = new Set(tickets.filter(t => t.status === 'accepted').map(t => t.id))
@@ -103,16 +122,20 @@ export function createTickets(db, store) {
     const base = { ...defaults, ...previous }
     const data = { ...base, ...input }
     const ticketId = previous?.id ?? id()
+    validateParent(p, ticketId, data.parentId)
     const assignee = data.assigneeId === null ? null : dispatchMembers(db, p).find(m => m.id === data.assigneeId)
     check(assignee !== undefined, '请选择当前项目中有派工权限的成员。', 409)
     check(priorities.includes(data.priority), '请选择有效的优先级。')
+    const startDate = date(data.startDate), dueDate = date(data.dueDate)
+    check(!startDate || !dueDate || startDate <= dueDate, '截止日期不能早于开始日期。')
+    const tags = distinct(list(data.labels, '标签', 12).map(value => field(value, '标签', 24)), '标签')
     const goal = data.goalId == null ? null : store.get(p, 'goal', data.goalId)
     const description = field(data.description, '任务描述', 4000, true)
     const canInferTitle = !previous && !!description
     const title = field(data.title, '工单标题', titleLimit, canInferTitle) || titleFromDescription(description)
     const values = { title, description, acceptance: field(data.acceptance, '验收标准', 2000, true),
-      priority: data.priority, dueDate: date(data.dueDate), goalId: goal?.id ?? null, assigneeId: data.assigneeId,
-      assigneeName: assignee?.name ?? null, dependencyIds: dependencies(p, ticketId, data.dependencyIds) }
+      priority: data.priority, startDate, dueDate, labels: tags, goalId: goal?.id ?? null, assigneeId: data.assigneeId,
+      assigneeName: assignee?.name ?? null, parentId: data.parentId, dependencyIds: dependencies(p, ticketId, data.dependencyIds) }
     let ticket
     if (!previous) {
       const { number } = db.query("SELECT COUNT(*)+1 AS number FROM entities WHERE project=? AND kind='ticket'").get(p)

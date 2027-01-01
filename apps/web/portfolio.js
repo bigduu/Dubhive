@@ -48,7 +48,7 @@ function edit(ctx, id, field, value) {
       success: "已更新项目" + fields[field] }, id)
 }
 
-function cardField(ctx, id, key, label, child) {
+export function cardField(ctx, id, key, label, child) {
   const profile = ctx.board.profiles[id]
   const title = fields[key] + " · " + label
   const props = { className: "tile-field tile-" + key, title, "aria-label": title }
@@ -75,6 +75,7 @@ function cardField(ctx, id, key, label, child) {
 }
 
 function tile(ctx, item, mark, drag) {
+  const show = key => ctx.view.value.props.includes(key)
   const { board: b } = ctx
   const { id, name } = item
   const p = b.profiles[id], { total, accepted } = b.stats[id]
@@ -82,7 +83,7 @@ function tile(ctx, item, mark, drag) {
   const priorityMark = priority(p.priority)
   priorityMark.lastChild.remove()
   const owner = p.leadId ? avatar({ id: p.leadId, name: p.leadName }) : icon("person")
-  const progress = total > 0 && h("progress", { value: accepted, max: total, className: "tile-progress",
+  const progress = show("progress") && total > 0 && h("progress", { value: accepted, max: total, className: "tile-progress",
     "aria-label": "工单验收进度", title: "已验收 " + accepted + " / " + total + " · " + complete + "%" })
   const open = button([mark(item), h("strong", "", name)], null, () => ctx.activate(id), "tile-open")
   open.title = name
@@ -91,11 +92,11 @@ function tile(ctx, item, mark, drag) {
   const tile = h("article", { className: "project-tile", "data-project-card": id, "aria-label": name },
     h("div", "tile-heading", open, issues), progress,
     h("div", "tile-meta",
-      cardField(ctx, id, "status", states[p.status], phase(p.status)),
-      cardField(ctx, id, "priority", priorities[p.priority], priorityMark),
-      cardField(ctx, id, "leadId", p.leadName || "未指定", owner),
-      total > 0 && h("span", { className: "tile-count", title: "已验收 / 总工单" }, accepted + "/" + total),
-      cardField(ctx, id, "targetDate", p.targetDate || "设置日期",
+      show("status") && cardField(ctx, id, "status", states[p.status], phase(p.status)),
+      show("priority") && cardField(ctx, id, "priority", priorities[p.priority], priorityMark),
+      show("leadId") && cardField(ctx, id, "leadId", p.leadName || "未指定", owner),
+      show("total") && total > 0 && h("span", { className: "tile-count", title: "已验收 / 总工单" }, accepted + "/" + total),
+      show("targetDate") && cardField(ctx, id, "targetDate", p.targetDate || "设置日期",
         [icon("calendar"), p.targetDate && h("time", { dateTime: p.targetDate }, shortDate(p.targetDate))])))
   if (b.projectActions[id].manage) drag(tile, id)
   return tile
@@ -107,10 +108,14 @@ export function projectBoard(ctx, items, query, mark) {
   const key = lanes ? "status" : query.group ?? "status"
   const cross = lanes ? query.rows ?? "leadId" : null
   const visible = field => groups(b, field).filter(({ id }) => {
-    const filter = query[field === "leadId" ? "lead" : field]
-    return !filter || id === filter
+    if (field === "status" && query.hidden.includes(id)) return false
+    if (!query.empty) return items.some(item => item[field] === id)
+    if (query.tree.op === "or") return true
+    return query.tree.nodes.filter(node => node.key === field)
+      .every(node => node.not !== node.values.includes(id || "without"))
   })
   const columns = visible(key)
+  if (!columns.length) return h("div","empty","显示的列为空。请在显示设置中选择状态列。")
   const container = h("div", { className: "portfolio-lanes lanes" + (lanes ? " portfolio-matrix" : ""),
     "data-group": key, "data-rows": cross })
   let active, target

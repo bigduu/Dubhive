@@ -2,14 +2,13 @@ import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.
 import { workflow } from "./columns.js"
 import { createGoal } from "./work.js"
 import { projectForm, welcome } from "./onboarding.js"
-import { dismiss, popup } from "./popup.js"
+import { collectionPage } from "./view-toolbar.js"
+import { tableView } from "./view-table.js"
 import { timeline } from "./timeline.js"
 import { projectBoard } from "./portfolio.js"
 import { states, priorities, phase, priority, lead, projectText, projectField } from "./project-profile.js"
 
-const date = value => value ? value.replace(/-/g, ".") : "未设置"
 const code = row => "D-" + String(row.number).padStart(3, "0")
-const layouts = { list: "项目列表", board: "项目看板", swimlane: "项目泳道", timeline: "项目时间线" }
 const progress = ({ accepted, total }) => h("div", "completion",
   h("progress", { value: accepted, max: total || 1, "aria-label": "工单验收进度" }),
   h("span", "", accepted + " / " + total))
@@ -19,107 +18,18 @@ export function mark(item) {
   return el
 }
 
-function filtersFor(b, query, redraw) {
-  const choices = (key, label, rows) => {
-    const box = select(label, key, [["", label], ...rows], query[key], false).lastChild
-    box.setAttribute("aria-label", label)
-    box.onchange = () => { query[key] = box.value; redraw() }
-    return box
-  }
-  const leads = new Map(Object.values(b.profiles).filter(p => p.leadId).map(p => [p.leadId, p.leadName]))
-  const search = h("input", { name: "projectSearch", type: "search", placeholder: "搜索项目",
-    "aria-label": "搜索项目", value: query.term ?? "", oninput: e => { query.term = e.target.value; redraw() } })
-  const menu = h("div", "project-filters", choices("status", "全部状态", Object.entries(states)),
-    choices("priority", "优先级", Object.entries(priorities)), choices("lead", "负责人", [...leads]))
-  return { search, menu }
-}
-
-export function directory(ctx, topbar) {
-  const { board: b, activate, filters, newProject } = ctx
-  const params = new URL(location.href).searchParams
-  const query = filters.directory ??= { mode: ["board", "swimlane", "timeline"].includes(params.get("layout")) ? params.get("layout") : "list" }
-  const defaultRows = new Set(Object.values(b.profiles).map(p => p.leadId)).size > 1 ? "leadId" : "priority"
-  const layout = h("div", "layout-choices")
-  const results = h("div", "directory")
-  const filter = tool("筛选项目", "filter", null, "filter-projects")
-  const find = tool("搜索项目", "search", null, "find-projects")
-  const display = tool("显示方式", "display", null, "display")
-  const { search, menu } = filtersFor(b, query, draw)
-  function clear() {
-    filters.directory = { mode: query.mode, group: query.group, rows: query.rows }
-    ctx.redraw()
-  }
-  const reset = button("清除筛选", "cross", clear, "clear-query")
-  topbar.append(popup(filter, menu, "filter-pop"), popup(find, h("div", "project-search", search), "filter-pop"),
-    reset, h("span", "grow"), popup(display, layout, "end"), tool("新建项目", "plus", newProject, "add-project"))
-  function row(item) {
-    const p = b.profiles[item.id]
-    const { total, accepted } = b.stats[item.id]
-    const percent = total ? Math.round(100 * accepted / total) + "%" : "—"
-    return h("button", { type: "button", className: "project-row", onclick: () => activate(item.id) },
-      h("span", "project-name", mark(item), h("strong", "truncate", item.name)),
-      priority(p.priority), phase(p.status),
-      h("span", "completion", h("progress", { value: accepted, max: total || 1, "aria-label": "工单验收进度" }), percent),
-      lead(p), h("span", { className: "issue-total", title: "已验收 / 总工单" }, accepted + " / " + total),
-      h("span", "target-date", p.targetDate && icon("calendar"), date(p.targetDate)))
-  }
-  function draw() {
-    const term = query.term?.trim().toLocaleLowerCase()
-    const items = b.projects.filter(item => {
-      const p = b.profiles[item.id]
-      return (!term || item.name.toLocaleLowerCase().includes(term)) && (!query.status || query.status === p.status) &&
-        (!query.priority || query.priority === p.priority) && (!query.lead || query.lead === p.leadId)
-    })
-    for (const el of layout.querySelectorAll("button")) el.setAttribute("aria-pressed", String(el.value === (query.mode ?? "list")))
-    display.replaceChildren(icon(query.mode || "list"), h("span", "", layouts[query.mode || "list"]), icon("chevron"))
-    const filtered = !!(query.status || query.priority || query.lead)
-    filter.classList.toggle("applied", filtered)
-    find.classList.toggle("applied", !!term)
-    reset.hidden = !term && !filtered
-    group.hidden = query.mode !== "board"
-    rows.hidden = query.mode !== "swimlane"
-    if (!rows.hidden) query.rows ??= defaultRows
-    results.classList.toggle("padded", query.mode === "timeline")
-    results.classList.toggle("board-directory", ["board", "swimlane"].includes(query.mode))
-    if (!b.projects.length && reset.hidden && !results.classList.contains("padded")) {
-      results.replaceChildren(welcome(ctx))
-    } else if (!items.length) {
-      results.replaceChildren(b.projects.length
-        ? empty("search", "没有匹配的项目", null, button("清除筛选", "refresh", clear))
-        : empty("folder", "还没有项目", null, button("新建项目", "plus", newProject, "primary", "first-project")))
-    } else if (query.mode === "timeline") {
-      results.replaceChildren(timeline(items, b.profiles, activate, mark))
-    } else if (query.mode === "board" || query.mode === "swimlane") {
-      results.replaceChildren(projectBoard(ctx, items, query, mark))
-    } else {
-      results.replaceChildren(h("div", "project-table",
-        h("div", "project-columns", ["名称", "优先级", "状态", "进度", "负责人", "工单数", "目标日期"].map(x => h("span", "", x))),
-        items.map(row)))
+export function directory(ctx,topbar) {
+  const { view,board:b,activate } = ctx
+  const v = view.value
+  return collectionPage(ctx,topbar,(items,clear,change)=>{
+    if (!b.projects.length) return welcome(ctx)
+    if (!items.length) return empty("search","没有匹配的项目",null,button("清除筛选","refresh",clear))
+    if (v.mode==="timeline") return timeline(items,b.profiles,activate,mark)
+    if (v.mode==="board" || v.mode==="swimlane") {
+      return projectBoard(ctx,items,{ ...v,group:v.boardGroup,closed:view.collapsed },mark)
     }
-  }
-  for (const [key, label] of Object.entries(layouts)) {
-    const btn = button(label, key, () => {
-      query.mode = key
-      const url = new URL(location.href)
-      if (key === "list") url.searchParams.delete("layout")
-      else url.searchParams.set("layout", key)
-      history.replaceState({}, "", url)
-      dismiss()
-      draw()
-      display.focus()
-    }, "nav-link")
-    btn.value = key
-    layout.append(btn)
-  }
-  const group = select("看板分组", "projectGroup", [["status", "按状态"], ["priority", "按优先级"], ["leadId", "按负责人"]], query.group ?? "status")
-  group.classList.add("portfolio-group")
-  group.lastChild.onchange = () => { query.group = group.lastChild.value; dismiss(); draw(); display.focus() }
-  const rows = select("泳道分组", "projectRows", [["leadId", "按负责人"], ["priority", "按优先级"]], query.rows ?? defaultRows)
-  rows.classList.add("portfolio-group")
-  rows.lastChild.onchange = () => { query.rows = rows.lastChild.value; dismiss(); draw(); display.focus() }
-  layout.append(group, rows)
-  draw()
-  return [results]
+    return tableView(ctx,items,change,mark)
+  })
 }
 
 export function inbox({ board: b, openReview }) {
@@ -167,8 +77,9 @@ function resources(ctx, compact = false) {
   null, () => navigate(tab), "resource")
   return section(ctx, compact ? "panelResources" : "resources", "项目资源",
     h("div", "section-list",
-      step("devices", "device", "执行设备", devices, "连接工作区", online.length + " / " + devices.length + " 在线"),
       step("bots", "bot", "智能体", b.bots, "配置智能体"),
+      step("skills", "skill", "Skill", [...(b.projectSkills ?? []),...devices.flatMap(d=>d.skills)], "添加工作指引"),
+      step("devices", "device", "执行设备", devices, "连接工作区", online.length + " / " + devices.length + " 在线"),
       step("knowledge", "book", "知识库", b.knowledge, "添加知识")),
     manage && tool("新建智能体", "plus", () => ctx.newAgent()))
 }
@@ -200,12 +111,34 @@ function projectName(ctx, compact = false) {
     projectText(ctx, "name", compact ? "h2" : "h1"))
 }
 
+function nextWork(ctx) {
+  const b=ctx.board
+  const reviews=b.reviews.filter(row=>row.projectId===b.projectId)
+  const todo=b.tickets.filter(row=>row.needsTriage && ctx.can("dispatch"))
+  if (reviews.length || todo.length) {
+    const items=reviews.length ? reviews : todo
+    const text=reviews.length ? "待我验收" : "待分配"
+    return section(ctx,"nextWork",text,h("div","section-list",items.slice(0,3).map(item=>button([
+      icon(reviews.length?"accept":"triage"),h("code","hint",code(item)),h("span","grow truncate",item.title),
+      reviews.length && h("span","hint truncate",item.botName),icon("right")],null,
+      e=>ctx.openTicket({id:item.id,projectId:b.projectId},"overview",e),"goal-line"))),
+      button([reviews.length ? "查看待验收" : "前往待分配",icon("right")],null,
+        ()=>reviews.length ? showTickets(ctx,"review") : ctx.navigate("triage"),"section-action"),items.length)
+  }
+  if (b.tickets.length || !ctx.can("dispatch")) return null
+  return h("section","project-first",h("h3","","从第一张工单开始"),
+    hint("写下一段需求就能创建。可以先不指派，之后再让成员或分配助手接手。"),
+    h("div","row",button("新建工单","plus",ctx.newTicket,"light","first-issue"),
+      ctx.can("manage") && !b.bots.length && button("新建智能体","bot",()=>ctx.newAgent(),"quiet"),
+      ctx.can("manage") && !b.devices.some(d=>!d.revoked) && button("连接 CLI","terminal",()=>ctx.navigate("cli"),"quiet")))
+}
+
 export function overview(ctx) {
   const { board: b } = ctx
   return [h("div", "overview", projectName(ctx),
     section(ctx, "description", "项目概述", projectText(ctx, "overview"),
       h("span", "context-hint", icon("bot"), "派工时可附加")),
-    resources(ctx), goals(ctx),
+    nextWork(ctx), goals(ctx), resources(ctx),
     section(ctx, "activity", "最近动态", events(ctx, 3),
       b.assignments.length + b.activity.length > 3 && button(["全部动态", icon("right")], null, () => ctx.navigate("activity"), "section-action")))]
 }

@@ -3,7 +3,10 @@ import { agentPreview, gitRecord, requiresRework, planPreview, resources, runTim
 import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"
 import { swimBoard, swimControl } from "./swimlanes.js"
-import { popup } from "./popup.js"
+import { collectionPage } from "./view-toolbar.js"
+import { sections } from "./view-model.js"
+import { peek, tableView, tags, workRows } from "./view-table.js"
+import { gantt } from "./view-gantt.js"
 import { movable } from "./dnd.js"
 import { bindings } from "./harnesses.js"
 import { sessionLabel, ticketThreads } from "./threads.js"
@@ -16,10 +19,6 @@ export const phases = {
   review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
   stopped: "已停止", resolved: "已核对",
 }
-const lanes = [
-  ["待办", "backlog"], ["待执行", "queued", "scheduled"], ["进行中", "running", "unknown"],
-  ["待验收", "review"], ["已验收", "accepted"],
-]
 const find = (list, id) => list.find(item => item.id === id)
 const label = (b, ticket) => find(b.goals, ticket.goalId)?.title ?? "未归类"
 const latest = (b, ticket) => b.assignments.findLast(a => a.ticketId === ticket.id)
@@ -187,6 +186,12 @@ function prepare(ctx, previous, ticket, move) {
   const scheduled = choice("scheduled", "yes", false, "指定时间派工")
   const date = field("预约时间（本机时区）", "runAt", { type: "datetime-local", step: 1 })
   const info = h("div", "stack")
+  const extras = h("div", "stack dispatch-extras",
+    b.overview && h("div", "note-choice",
+      choice("overview", "yes", false, "附加项目概述"),
+      h("details", "", h("summary", "", "查看"), h("p", "prose", b.overview))),
+    notes, scheduled, date,
+    hint("从派工或预约时间起，1 小时内未开始的工单将退回待办。"))
   const send = submit("确认派工", "send", "dispatch")
   send.id = "dispatch"
   const update = () => {
@@ -194,6 +199,7 @@ function prepare(ctx, previous, ticket, move) {
     const input = target.querySelector("select")
     input.disabled = target.hidden = !!flow
     const bot = bots.get(input.value)
+    extras.hidden = !flow && !bot
     const later = scheduled.querySelector("input").checked
     date.hidden = date.querySelector("input").disabled = !later
     send.disabled = flow ? !picker.valid(flow) : !bot
@@ -215,12 +221,8 @@ function prepare(ctx, previous, ticket, move) {
   scheduled.onchange = target.onchange = picker.selector.onchange = update
   update()
   return {
-    fields: [h("div", "row", h("h3", "grow", "派工设置"), picker.manage, makeAgent), picker.field, target, info,
-      b.overview && h("div", "note-choice",
-        choice("overview", "yes", false, "附加项目概述"),
-        h("details", "", h("summary", "", "查看"), h("p", "prose", b.overview))),
-      notes, scheduled, date,
-      hint("从派工或预约时间起，1 小时内未开始的工单将退回待办。")],
+    fields: [h("div", "row", h("h3", "grow", "派工设置"), picker.manage, makeAgent),
+      h("div","dispatch-target",picker.field,target), info, extras],
     actions: [send],
     payload: values => {
       const flow = picker.selected()
@@ -338,7 +340,8 @@ export function ticketActions(ctx, id, move) {
     init: form => syncRouting(ctx, ticket, form),
     sync: (fresh, form) => syncRouting(fresh, ticket, form),
     threads: agentHistory.length ? (form, previous) => ticketThreads(ctx, ticket, form, previous, agentHistory.toReversed(), phases, delivery) : null,
-    watch: next => [find(next.tickets, id), latest(next, ticket),
+    // A read receipt or a follow toggle must not invalidate an in-progress review.
+    watch: next => [{ ...find(next.tickets, id), unread: undefined, subscribed: undefined }, latest(next, ticket),
       preconditions.map(row => find(next.tickets, row.id)?.version),
       next.assignments.find(a => a.ticketId === id && a.canContinue)?.id,
       prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
@@ -367,103 +370,121 @@ export function ticketActions(ctx, id, move) {
 }
 
 function ticketCard(ctx, item) {
-  const { board: b } = ctx
-  const last = latest(b, item)
-  const goal = find(b.goals, item.goalId)
-  const issue = last && ["rework", "failed", "unknown", "cancelled", "stopped", "resolved"].includes(last.status)
-  return h("button", { className: "ticket", type: "button", "data-ticket": item.id,
-    onclick: event => ctx.openTicket({ id: item.id, projectId: b.projectId }, "board", event) },
-    h("div", "ticket-top", h("code", "", number(item)), badge(ticketState(b, item), item.status)),
-    h("strong", "", item.title),
-    attributes(item),
-    last?.workflow && h("div", "tag run-tag", icon("workflow"), h("span", "truncate", last.workflow.name + " · " + stepLabel(last.workflow))),
-    goal && h("div", "tag", icon("flag"), h("span", "truncate", goal.title)),
-    issue && h("div", "alert-text", [phases[last.status], last.notice || last.note].filter(Boolean).join(" · ")),
-    item.status === "scheduled" && h("div", "attachment", icon("clock"), stamp(item.runAt)),
-    last?.status === "running" && liveCard(last),
-    h("div", "ticket-meta", icon(last?.kind === "human" ? "person" : last ? "bot" : "clock"),
-      h("span", "truncate", last?.kind === "human" && last.submitterId === item.assigneeId ? "人工交付" :
-        last ? [last.botName, last.harnessId && last.harness].filter(Boolean).join(" · ") : stamp(item.createdAt)),
-      last && !last.workflow && h("span", "", "第 " + last.generation + " 轮")))
+  const { board:b, view:{ model:m,value:v } }=ctx
+  const show=key=>v.props.includes(key)
+  const last=m.local?latest(b,item):null
+  const issue=last && ["rework","failed","unknown","cancelled","stopped","resolved"].includes(last.status)
+  const metadata = { ...item, priority:show("priority")?item.priority:"none",
+    dueDate:show("dueDate")?item.dueDate:null, assigneeName:show("assignee")?item.assigneeName:null }
+  const agent=last?.kind==="human" && last.submitterId===item.assigneeId?"人工交付":
+    last?[last.botName,last.harnessId && last.harness].filter(Boolean).join(" · "):item.botName
+  const tag=(glyph,name,extra="")=>h("div","tag "+extra,icon(glyph),h("span","truncate",name))
+  return h("button",{className:"ticket",type:"button","data-ticket":item.id,
+    onclick:e=>ctx.openTicket(item,ctx.tab,e)},
+    h("div","ticket-top",h("code","",item.code), (v.mode==="board" && v.boardGroup!=="status")
+      ? h("span","hint",item.status==="backlog"?item.columnName:phases[item.status]) : badge(ticketState(b,item),item.status)),
+    h("strong","",item.title),
+    show("description") && item.description && h("p","card-description",item.description),
+    attributes(metadata),
+    show("startDate") && item.startDate && tag("calendar",item.startDate+" 开始"),
+    show("labels") && tags(item),
+    show("childCount") && item.childCount>0 && tag("stack","子工单 "+item.childAccepted+" / "+item.childCount),
+    show("project") && tag("folder",item.project,"project-tag"),
+    show("workflow") && (last?.workflow || item.workflowName) &&
+      tag("workflow",last?.workflow ? last.workflow.name+" · "+stepLabel(last.workflow) : item.workflowName,"run-tag"),
+    show("goal") && item.goalTitle && tag("flag",item.goalTitle),
+    issue && h("div","alert-text",[phases[last.status],last.notice || last.note].filter(Boolean).join(" · ")),
+    item.status==="scheduled" && h("div","attachment",icon("clock"),stamp(item.runAt)),
+    last?.status==="running" && liveCard(last),
+    show("bot") && agent && h("div","ticket-meta",icon(last?.kind==="human"?"person":"bot"),
+      h("span","truncate",agent),last && !last.workflow && h("span","","第 "+last.generation+" 轮")),
+    show("createdAt") && tag("clock",stamp(item.createdAt)))
 }
 
-function boardView(ctx) {
-  const { board: b, filters, can } = ctx
-  const dispatch = can("dispatch")
-  const goal = select("筛选目标", "goal", [["", "全部目标"], ["none", "未归类"], ...b.goals.map(g => [g.id, g.title])],
-    filters.goalId, false).lastChild
-  const phase = select("筛选状态", "status", [["", "所有状态"],
-    ...b.boardColumns.map(c => ["column:" + c.id, "列 · " + c.name + (c.hidden ? "（已隐藏）" : "")]),
-    ...lanes.flatMap(([, ...states]) => states.map(key => [key, key === "backlog" ? "全部未派工" : phases[key]]))],
-    filters.status, false).lastChild
-  goal.setAttribute("aria-label", "筛选目标")
-  phase.setAttribute("aria-label", "筛选状态")
-  const input = h("input", { name: "ticketSearch", type: "search", placeholder: "搜索工单", "aria-label": "搜索工单", value: filters.query })
-  const wrap = h("div", "ticket-board")
-  const filter = tool("按目标或状态筛选", "filter", null, "filter-issues")
-  const clear = () => { input.value = goal.value = phase.value = ""; draw() }
-  const reset = tool("清除筛选", "cross", clear)
-  const options = popup(filter, h("div", "project-filters", input, goal, phase), "filter-pop")
-  if (filters.mode === "swimlane") ctx.boardControls.append(swimControl(ctx, draw))
-  ctx.boardControls.append(options, reset)
-  const intake = intakeControls(ctx)
-  if (intake) ctx.boardControls.append(intake)
-
-  function draw() {
-    const term = input.value.toLocaleLowerCase().trim()
-    Object.assign(filters, { query: input.value, goalId: goal.value, status: phase.value })
-    filter.classList.toggle("applied", !!(term || goal.value || phase.value))
-    reset.hidden = !goal.value && !phase.value && !term
-    const selected = b.boardColumns.find(c => phase.value === "column:" + c.id)
-    const matchingIds = selected && new Set(b.ticketOrder[selected.id].ids)
-    const items = [...b.tickets].reverse().filter(t =>
-      (!goal.value || (t.goalId || "none") === goal.value) && (!phase.value || phase.value === t.status || matchingIds?.has(t.id)) &&
-      (!term || [number(t), t.title, t.description, t.assigneeName].join(" ").toLocaleLowerCase().includes(term)))
-    if (!items.length && (b.tickets.length || filters.mode === "list" || !reset.hidden)) {
-      wrap.replaceChildren(empty("search", "没有匹配的工单", null, button("清除筛选", "refresh", clear)))
-      return
-    }
-    if (filters.mode === "list") {
-      wrap.replaceChildren(h("div", "ticket-list panel", items.map(item => ticketCard(ctx, item))))
-      return
-    }
-    const columns = b.boardColumns
-    const filtered = new Map(items.map(t => [t.id, t]))
-    const visible = columns.filter(c => !c.hidden && (!phase.value ||
-      (selected ? c.id === selected.id : c.stage === lanes.find(group => group.includes(phase.value))?.[1]))).map(column => {
-      const ids = b.ticketOrder?.[column.id]?.ids
-      const cards = ids ? ids.map(id => filtered.get(id)).filter(Boolean)
-        : items.filter(t => lanes.find(group => group.includes(t.status))?.[1] === column.stage &&
-          (t.status !== "backlog" || (t.columnId ?? "backlog") === column.id))
-      return { ...column, cards }
-    })
-    if (!visible.length) {
-      wrap.replaceChildren(empty("board", "对应的看板列已隐藏", null, button("切换到列表", "list", () => {
-        filters.mode = "list"
-        ctx.redraw()
-      })))
-      return
-    }
-    const heading = ({ id, name, cards, stage }) =>
-      h("div", "lane-head", h("span", "dot"), h("h3", "", name), h("span", "count", String(cards.length)),
-        dispatch && stage === "backlog" && tool("添加工单", "plus", () => createTicket(ctx, undefined, id)))
-    const cards = (row, column) => column.cards.map((item, index) =>
-      movable(ctx, ticketCard(ctx, item), row, column, index, move => detail(ctx, item.id, move)))
-    if (filters.mode === "swimlane") {
-      wrap.replaceChildren(swimBoard(ctx, visible, heading, cards))
-      return
-    }
-    const grid = h("div", visible.length === 1 ? "lanes single" : "lanes", visible.map(column =>
-      h("section", { className: "lane " + column.stage, "data-lane": column.id }, heading(column),
-        column.cards.length ? cards(visible, column) : h("p", "lane-empty", "暂无工单"))))
-    laneControls(ctx, grid)
-    wrap.replaceChildren(grid)
+function statusColumns(ctx,items) {
+  const {board:b,view:{model:m,value:v}}=ctx
+  if (!m.local) return sections(m,items,"status",v.empty).filter(s=>!v.hidden.includes(s.id))
+    .map(s=>({id:s.id,name:s.label,cards:s.items,stage:s.id}))
+  const ids=new Map(items.map(t=>[t.id,t]))
+  const byColumn=new Map()
+  for (const t of items) {
+    if (!byColumn.has(t.columnId)) byColumn.set(t.columnId,[])
+    byColumn.get(t.columnId).push(t)
   }
-  goal.onchange = phase.onchange = input.oninput = draw
-  draw()
-  return [wrap]
+  const relevant=v.tree.op==="and"?v.tree.nodes.filter(n=>n.key==="column" || n.key==="status"):[]
+  const includes=(node,id)=>node.not !== node.values.includes(id)
+  return b.boardColumns.filter(c=>!c.hidden && !v.hidden.includes(c.id) && relevant.every(node=>{
+    if (node.key==="column") return includes(node,c.id)
+    const states=c.stage==="queued"?["queued","scheduled"]:c.stage==="running"?["running","unknown"]:[c.stage]
+    return states.some(s=>includes(node,s))
+  })).map(c=>({ ...c, cards:v.sort==="manual" ? b.ticketOrder[c.id].ids.map(id=>ids.get(id)).filter(Boolean) :
+    byColumn.get(c.id) || [] })).filter(c=>v.empty || c.cards.length)
 }
 
-export function renderWork(ctx) {
-  return ctx.tab === "goals" ? goals(ctx) : boardView(ctx)
+function ticketBoard(ctx,items) {
+  const { model:m,value:v,collapsed }=ctx.view
+  const swim=v.mode==="swimlane"
+  const status=swim || v.boardGroup==="status"
+  const controlled=m.local && status
+  const columns=status?statusColumns(ctx,items):sections(m,items,v.boardGroup,false).map(s=>({id:s.id,name:s.label,cards:s.items,stage:"group"}))
+  if (!columns.length || (items.length && !columns.some(c=>c.cards.length))) {
+    return empty("board","对应的看板列已隐藏",null,button("切换到列表","list",()=>ctx.view.layout("list")))
+  }
+  const heading=({id,name,cards,stage})=>h("div","lane-head",h("span","dot"),h("h3",{title:name},name),
+    h("span","count",cards.length),controlled && ctx.can("dispatch") && stage==="backlog" &&
+      tool("添加工单","plus",()=>createTicket(ctx,undefined,id)))
+  const preview=(entry,item)=>{
+    const wrap = entry.matches(".ticket-wrap") ? entry : h("div","ticket-preview",entry)
+    wrap.append(peek(ctx,item))
+    return wrap
+  }
+  const cards=(row,column)=>column.cards.map((item,index)=>preview(controlled?
+    movable(ctx,ticketCard(ctx,item),row,column,index,move=>detail(ctx,item.id,move)):ticketCard(ctx,item),item))
+  if (swim && m.local) return swimBoard(ctx,columns,heading,cards)
+  if (swim) {
+    const header=h("div","swim-head swim-grid",columns.map(c=>h("div","lane "+c.stage,heading(c))))
+    const rows=sections(m,items,v.rows)
+    const cells=rows.map(r=>{
+      const key=v.rows+"/"+r.id
+      const ids=new Set(r.items.map(t=>t.id))
+      const body=h("div",{className:"swim-grid",hidden:collapsed.has(key)},columns.map(c=>{
+        const subset=c.cards.filter(t=>ids.has(t.id))
+        return h("div",{"data-lane":c.id,className:"lane "+c.stage},subset.map(t=>preview(ticketCard(ctx,t),t)))
+      }))
+      const toggle=button([h("strong","truncate",r.label),h("small","",r.items.length)],"right",()=>{
+        if (body.hidden) collapsed.delete(key)
+        else collapsed.add(key)
+        body.hidden=!body.hidden
+        toggle.setAttribute("aria-expanded",String(!body.hidden))
+      },"swim-toggle")
+      toggle.setAttribute("aria-expanded",String(!body.hidden))
+      return h("section",{"data-swimlane":r.id},toggle,body)
+    })
+    return h("div","lanes swimlanes",h("div","swim-track",header,cells))
+  }
+  const grid=h("div",columns.length===1?"lanes single":"lanes",columns.map(c=>
+    h("section",{className:"lane "+c.stage,"data-lane":c.id},heading(c),
+      c.cards.length?cards(columns,c):h("p","lane-empty","暂无工单"))))
+  if (controlled) laneControls(ctx,grid)
+  return grid
+}
+
+export function renderWork(ctx,topbar) {
+  if (ctx.tab==="goals") return goals(ctx)
+  const {model:m,value:v}=ctx.view
+  if (m.local && v.mode==="swimlane") ctx.boardControls.append(swimControl(ctx,ctx.redraw))
+  return collectionPage(ctx,topbar || ctx.boardControls,(items,clear,change)=>{
+    if (!items.length && (m.all.length || v.term || v.tree.nodes.length)) {
+      if (v.term || v.tree.nodes.length) return empty("search","没有匹配的工单",null,button("清除筛选","refresh",clear))
+    }
+    if (!items.length && (!m.local || !["board","swimlane"].includes(v.mode))) {
+      return empty("tasks",({mine:"没有指派给我的未完成工单",checks:"没有待核对的执行",
+        scheduled:"没有已预约的工单",running:"没有正在执行的工单"})[v.base] || "暂无工单",null,
+        ctx.board.projects.some(p=>ctx.board.projectActions[p.id].dispatch) && button("新建工单","plus",ctx.newTicket))
+    }
+    if (v.mode==="list") return workRows(ctx,items)
+    if (v.mode==="table") return tableView(ctx,items,change)
+    if (v.mode==="gantt") return gantt(ctx,items)
+    return ticketBoard(ctx,items)
+  },m.local && intakeControls(ctx))
 }

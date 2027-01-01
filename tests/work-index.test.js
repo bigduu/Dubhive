@@ -19,6 +19,11 @@ function workspace() {
 }
 
 const credentials = name => ({ name, password: 'work-index-test' })
+const planning = (user, item) => ({ creatorId: user.id, creatorName: user.name, createdAt: item.createdAt,
+  parentId: null, parentTitle: null, childCount: 0, childAccepted: 0, version: item.version,
+  goalId: null, goalTitle: null, priority: 'none', startDate: null, labels: [],
+  subscribed: false, unread: true,
+  dependencyCount: 0, workflowId: null, workflowName: null })
 const ticket = (owner, project, title) => owner.project(project, 'tickets', {
   operationId: title, title, description: '内部说明', acceptance: '私有验收要求',
 })
@@ -27,7 +32,7 @@ test('work and actions follow the union of current user and Team permissions wit
   await using server = workspace()
   const owner = connection(server)
   const member = connection(server)
-  await owner.request('setup', credentials('项目管理员'))
+  const admin = await owner.request('setup', credentials('项目管理员'))
   const user = await owner.request('users', credentials('开发者'))
   await member.request('login', credentials(user.name))
   const team = await owner.request('teams', { name: '开发组', memberIds: [user.id] })
@@ -46,13 +51,14 @@ test('work and actions follow the union of current user and Team permissions wit
     [mine.id]: { dispatch: true, manage: true }, [shared.id]: { dispatch: true, manage: false },
   })
   expect(board.workIndex).toEqual([{ projectId: shared.id, id: item.id, title: item.title, number: 1,
+    ...planning(admin, item), columnId: 'backlog', columnName: '待办', needsTriage: true, botId: null,
     status: 'backlog', botName: null, updatedAt: item.updatedAt, runAt: null }])
   for (const text of ['保密内容', '内部说明', '私有验收要求']) expect(JSON.stringify(board)).not.toContain(text)
 
   await owner.request('teams', { ...team, memberIds: [] })
   const reviewer = await member.board(mine)
   expect(reviewer.projectActions[shared.id]).toEqual({ dispatch: false, manage: false })
-  expect(reviewer.workIndex).toEqual(board.workIndex)
+  expect(reviewer.workIndex).toEqual([{ ...board.workIndex[0], needsTriage: false }])
   await direct(null)
   const revoked = await member.board(mine)
   expect(revoked.projectActions).toEqual({ [mine.id]: { dispatch: true, manage: true } })
@@ -63,7 +69,7 @@ test('work and actions follow the union of current user and Team permissions wit
 test('the latest change orders work across projects and exposes only the current bot and schedule', async () => {
   await using server = workspace()
   const owner = connection(server)
-  await owner.request('setup', credentials('项目管理员'))
+  const admin = await owner.request('setup', credentials('项目管理员'))
   const a = await owner.request('projects', { name: '桌面' })
   const b = await owner.request('projects', { name: '内核' })
   const { code } = await owner.project(a, 'pair', {})
@@ -85,6 +91,31 @@ test('the latest change orders work across projects and exposes only the current
   const board = await owner.board(b)
   expect(board.workIndex.map(row => row.id)).toEqual([first.id, second.id])
   expect(board.workIndex[0]).toEqual({ projectId: a.id, id: first.id, title: first.title, number: 1,
+    ...planning(admin, first), version: 2, columnId: 'queued', columnName: '待执行', needsTriage: false, botId: bot.id,
     status: 'scheduled', botName: bot.name, updatedAt: job.updatedAt, runAt })
   for (const text of ['内部指引', '私有设备', '本地目录']) expect(JSON.stringify(board)).not.toContain(text)
+})
+
+test('cross-project planning metadata follows edits, live column names and the original creator', async () => {
+  await using server = workspace()
+  const owner = connection(server), member = connection(server)
+  const admin = await owner.request('setup', credentials('管理员'))
+  const other = await owner.request('users', credentials('编辑'))
+  await member.request('login', credentials(other.name))
+  const p = await owner.request('projects', { name: '产品' })
+  const q = await member.request('projects', { name: '其它' })
+  await owner.project(p, 'grants', { subjectType: 'user', subjectId: other.id, role: 'dispatcher' })
+  const goal = await owner.project(p, 'goals', { title: '发布正式版' })
+  const dep = await ticket(owner, p, '确认里程碑')
+  const t = await owner.project(p, 'tickets', { operationId: 'new', title: '打包', creatorId: other.id,
+    goalId: goal.id, columnId: 'planning', dependencyIds: [dep.id], priority: 'urgent', labels: [' 发布 '] })
+  const { boardColumns } = await owner.board(p)
+  await owner.project(p, 'columns', { operationId: 'rename', revision: 0,
+    columns: boardColumns.map(c => c.id === 'planning' ? { ...c, name: '准备中' } : c) })
+  const dates = { startDate: '2028-01-01', dueDate: '2028-01-02' }
+  await member.project(p, 'tickets/' + t.id + '/edit', { operationId: 'dates', version: 1, ...dates })
+  const board = await member.board(q)
+  expect(board.workIndex.find(row => row.id === t.id)).toMatchObject({ ...dates, priority: 'urgent', labels: ['发布'],
+    creatorId: admin.id, creatorName: admin.name, createdAt: t.createdAt, dependencyCount: 1,
+    goalId: goal.id, goalTitle: goal.title, columnId: 'planning', columnName: '准备中' })
 })

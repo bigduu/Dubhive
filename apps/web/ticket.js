@@ -18,6 +18,11 @@ export function ticketUrl(row) {
 
 export function ticketHeader(ctx, ticket, toggle, panelButton) {
   const project = ctx.board.projects.find(p => p.id === ctx.board.projectId)
+  const follow = tool(ticket.subscribed?"取消订阅":"订阅工单","bell",()=>ctx.save({
+    path:"tickets/"+encodeURIComponent(ticket.id)+"/follow",data:{subscribed:!ticket.subscribed},
+    success:ticket.subscribed?"已取消订阅":"已加入「已订阅」视图",
+  }),"follow-ticket")
+  follow.setAttribute("aria-pressed",String(!!ticket.subscribed))
   const copy = tool("复制工单链接", "copy", async () => {
     try {
       await navigator.clipboard.writeText(location.href)
@@ -28,7 +33,7 @@ export function ticketHeader(ctx, ticket, toggle, panelButton) {
   }, "copy-ticket")
   return [toggle, tool("返回上一页", "back", ctx.goBack, "return-ticket"),
     button(h("span", "truncate", project.name), "folder", () => ctx.navigate("overview"), "crumb-project"),
-    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), copy, panelButton]
+    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), follow, copy, panelButton]
 }
 
 export function ticketProperties(ctx, ticket) {
@@ -41,7 +46,8 @@ export function ticketProperties(ctx, ticket) {
   const edit = (name, focus, content) => item(name, ticket.canEdit
     ? button(content, null, () => editTicket(ctx, ticket, { focus }), "resource", "change-" + focus)
     : content)
-  const link = (name, glyph, tab) => button(h("span", "truncate", name), glyph, () => ctx.navigate(tab), "resource")
+  const link = (name, glyph, tab, key, id) => button(h("span", "truncate", name), glyph,
+    () => id ? ctx.openResource(tab,key,id) : ctx.navigate(tab), "resource")
   const assign = () => {
     ctx.closeModal()
     const select = document.querySelector("#ticket-detail [name=botId]")
@@ -55,9 +61,11 @@ export function ticketProperties(ctx, ticket) {
     item("状态", h("span", "row", h("i", "point " + ticket.status), ticketState(b, ticket))),
     edit("负责人", "assigneeId", h("span", "truncate", ticket.assigneeName || "未指派")),
     edit("优先级", "priority", priority(ticket.priority || "none")),
+    edit("开始日期", "startDate", ticket.startDate || "未设置"),
     edit("截止日期", "dueDate", due(ticket) ?? "未设置"),
+    edit("标签", "labels", h("span", { className:"truncate", title:ticket.labels?.join("，") }, ticket.labels?.join("，") || (ticket.canEdit?"添加标签":"无"))),
     human ? item("提交人", h("span", "truncate", current.submitterName)) :
-    item("智能体", current ? link(current.botName, "bot", "bots") : canAssign ?
+    item("智能体", current ? link(current.botName, "bot", "bots","agent",current.botId) : canAssign ?
       button("未分配", "bot", assign, "resource unassigned")
       : "未分配"),
     item("项目", link(p.name, "folder", "overview")),
@@ -65,7 +73,7 @@ export function ticketProperties(ctx, ticket) {
       item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
     ticket.canEdit ? edit("目标", "goalId", h("span", "truncate", goal?.title || "未归类"))
       : item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),
-    current?.deviceName && item("执行设备", link(current.deviceName, "device", "devices")),
+    current?.deviceName && item("执行设备", link(current.deviceName, "device", "devices","device",current.deviceId)),
     (current?.machine || current?.git) && item("执行位置", executionLocation(current)),
     current?.harness && item("执行端", current.harness),
     current && item(human ? "提交时间" : "派工时间", stamp(current.createdAt)),
@@ -73,6 +81,19 @@ export function ticketProperties(ctx, ticket) {
     h("div", "rule"), hint("创建于 " + stamp(ticket.createdAt)), hint("更新于 " + stamp(ticket.updatedAt)))
 }
 
+function family(ctx,ticket) {
+  const parent=ctx.board.tickets.find(t=>t.id===ticket.parentId)
+  const children=ctx.board.tickets.filter(t=>t.parentId===ticket.id)
+  const link=t=>button([h("span","point "+t.status),h("code","",code(t)),h("span","truncate",t.title)],null,
+    event=>ctx.openTicket({...t,projectId:ctx.board.projectId},"board",event),"related-ticket")
+  return h("div","ticket-family",
+    (parent || ticket.canEdit) && h("div","row",h("span","hint","父工单"),parent && link(parent),
+      ticket.canEdit && tool("设置父工单","edit",()=>editTicket(ctx,ticket,{focus:"parentId"}))),
+    (children.length>0 || ctx.can("dispatch")) && h("div","row",h("span","hint","子工单"),
+      children.length>0 && h("span","hint",children.filter(t=>t.status==="accepted").length+" / "+children.length),
+      ctx.can("dispatch") && tool("新建子工单","plus",()=>editTicket(ctx,null,{parentId:ticket.id,goalId:ticket.goalId||""}),"add-child-ticket")),
+    children.map(link))
+}
 export function ticketPage(ctx, ticket) {
   const config = ticketActions(ctx, ticket.id)
   const key = JSON.stringify([ctx.board.projectId, ticket.id, ctx.board.permissions, config.watch(ctx.board)],
@@ -82,6 +103,7 @@ export function ticketPage(ctx, ticket) {
     const chip = previous.querySelector(".issue-fields > .ticket-attributes .ticket-due")
     if (chip && previous.day !== ctx.board.calendarDay) chip.replaceWith(due(ticket))
     previous.day = ctx.board.calendarDay
+    previous.querySelector(".ticket-family")?.replaceWith(family(ctx,ticket))
     previous.syncActivity(ctx.board)
     config.sync(ctx, previous)
     return previous
@@ -89,6 +111,7 @@ export function ticketPage(ctx, ticket) {
   const fail = h("p", { className: "error", role: "alert", hidden: true })
   const fields = h("fieldset", "", h("h1", "", ticket.title),
     h("section", "issue-fields", config.fields),
+    family(ctx,ticket),
     h("footer", { className: "issue-actions", hidden: !config.actions.length },
       fail, h("div", "actions", config.actions)))
   const form = h("form", { id: "ticket-detail", key }, fields)

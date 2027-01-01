@@ -9,17 +9,19 @@ import { discoverHarnesses } from './discovery.js';
 import { check, enableDiscovery, label, scan } from './local.js';
 import { daemon, moveDevice, setup } from './service.js';
 import { installService, serviceStatus, uninstallService } from './autostart.js';
+import { readSkill, skills, skillsUsage } from './skills.js';
 
 const usage = [
   'dubhive connect --server URL (--code CODE | --code-stdin) [--pin SHA256] [--foreground | --login-shell]',
-  '  可选 --name 设备名 --workspace /absolute/path --config /absolute/client.json --bamboo /absolute/bamboo',
+  '  可选 --name 设备名 --workspace /absolute/path [--skill ./SKILL.md | --config /absolute/client.json] --bamboo /absolute/bamboo',
   '  默认创建独立工作目录并安装用户登录时自动启动的后台服务。--foreground 仅在当前终端运行。',
   'dubhive service install [--server HTTPS_URL --pin SHA256] [--login-shell]',
   'dubhive service status',
   'dubhive service uninstall',
   'dubhive harnesses --verify ID  为指定执行端试建一次隔离会话，不发送提示词，空闲时更新状态。',
   'dubhive harnesses --enable   为已停止的单一 Bamboo 设备启用本机所有受支持的执行端。',
-  'dubhive setup --server URL (--code CODE | --code-stdin) --workspace /absolute/path [--name Mac] [--bamboo /usr/local/bin/bamboo] [--config /absolute/path.json]',
+  'dubhive setup --server URL (--code CODE | --code-stdin) --workspace /absolute/path [--name Mac] [--bamboo /usr/local/bin/bamboo] [--skill ./SKILL.md | --config /absolute/path.json]',
+  skillsUsage,
   'dubhive status',
   'dubhive harnesses [--refresh]  查看本机执行端，--refresh 通知已登记的后台 Client 在空闲时重新发现。',
   'dubhive daemon start',
@@ -61,6 +63,7 @@ function status(journal, profile) {
 function parse(args, keys, flags = []) {
   const options = Object.fromEntries(keys.map(key => [key, { type: 'string' }]));
   for (const key of flags) options[key] = { type: 'boolean' };
+  if (options.skill) options.skill.multiple = true;
   try {
     // A base64url pairing code may begin with a hyphen.
     const code = args.indexOf('--code');
@@ -70,15 +73,18 @@ function parse(args, keys, flags = []) {
 }
 
 async function register(journal, args, connect) {
-  const keys = ['server', 'code', 'name', 'workspace', 'bamboo', 'config', 'pin'];
+  const keys = ['server', 'code', 'name', 'workspace', 'bamboo', 'config', 'skill', 'pin'];
   const parsed = parse(args, keys, connect ? ['code-stdin', 'foreground', 'login-shell'] : ['code-stdin']);
+  check(parsed.skill === undefined || (parsed.config === undefined && parsed.skill.length === 1),
+    '首次登记只能指定一个 --skill，多个 Skill 请先使用 skills import 生成 --config。');
   check(!(parsed.foreground && parsed['login-shell']), '--foreground 已使用当前终端环境。');
   if (journal.profile()) {
     const message = '本机已注册。用 dubhive service install 启用自启，或用独立的 DUBHIVE_CLIENT_HOME 登记新设备。';
-    check(!connect, message);
+    check(!connect && parsed.skill === undefined, message);
     console.log(message);
     return false;
   }
+  if (parsed.skill) parsed.localSkills = [readSkill(parsed.skill[0])];
   if (parsed['code-stdin']) {
     check(parsed.code === undefined, '请只选择一种配对码输入方式。');
     parsed.code = await pairingCode();
@@ -153,6 +159,7 @@ async function main([command, ...args]) {
   const home = process.env.DUBHIVE_CLIENT_HOME ?? join(homedir(), '.dubhive', 'client');
   check(isAbsolute(home), '请使用绝对路径设置 DUBHIVE_CLIENT_HOME。');
   process.umask(0o077);
+  if (command === 'skills') return skills(home, args);
   if (command === 'harnesses') {
     const { refresh, enable, verify } = parse(args, ['verify'], ['refresh', 'enable']);
     if (enable) {

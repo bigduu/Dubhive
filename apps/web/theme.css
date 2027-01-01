@@ -5,48 +5,48 @@
   --surface: #fff;
   --sidebar: #fafafa;
   --panel: #fff;
-  --hover: #f5f5f6;
-  --active: #ebebee;
-  --line: #e7e7ea;
-  --ink: #19191c;
-  --muted: #6a6a73;
-  --faint: #83838d;
-  --accent: #5756d9;
-  --control: #1a1a1e;
+  --hover: #f5f5f5;
+  --active: #ebebeb;
+  --line: #e7e7e7;
+  --ink: #191919;
+  --muted: #6b6b6b;
+  --faint: #848484;
+  --accent: #1a1a1a;
+  --control: #1a1a1a;
   --on-control: #fff;
-  --layer: #f8f8f9;
+  --layer: #f8f8f8;
   --field: #fff;
-  --border: #dbdbe0;
-  --blue: #345fae;
-  --amber: #925b10;
-  --red: #ac393f;
-  --violet: #7551b1;
-  --shadow: 0 1px 2px #12121508;
-  --overlay: #11111648;
+  --border: #dbdbdb;
+  --blue: var(--ink);
+  --amber: var(--copy);
+  --red: var(--ink);
+  --violet: var(--ink);
+  --shadow: 0 1px 2px #12121208;
+  --overlay: #11111148;
 }
 
 :root[data-theme=dark] {
   color-scheme: dark;
-  --canvas: #0d0d0f;
-  --surface: #0d0d0f;
-  --sidebar: #111113;
-  --panel: #161618;
-  --hover: #1e1e21;
-  --active: #27272b;
-  --line: #242426;
-  --ink: #ededf1;
-  --muted: #92929b;
-  --faint: #80808b;
-  --accent: #a29ffa;
-  --control: #f4f4f5;
-  --on-control: #121214;
-  --layer: #111113;
-  --field: #121214;
-  --border: #333337;
-  --blue: #8ab4fa;
-  --amber: #e8b468;
-  --red: #f5969b;
-  --violet: #c3a6fa;
+  --canvas: #0d0d0d;
+  --surface: #0d0d0d;
+  --sidebar: #111111;
+  --panel: #161616;
+  --hover: #1e1e1e;
+  --active: #272727;
+  --line: #242424;
+  --ink: #ededed;
+  --muted: #939393;
+  --faint: #818181;
+  --accent: #ededed;
+  --control: #f4f4f4;
+  --on-control: #121212;
+  --layer: #111111;
+  --field: #121212;
+  --border: #333333;
+  --blue: var(--ink);
+  --amber: var(--copy);
+  --red: var(--ink);
+  --violet: var(--ink);
   --shadow: none;
   --overlay: #0008;
 }
@@ -75,14 +75,14 @@ input[type=checkbox] { accent-color: var(--control); }
 .primary, #login .primary { color: var(--on-control); background: var(--control); box-shadow: none; }
 .primary:not(:disabled):hover, #login .primary:hover { background: color-mix(in srgb, var(--control) 90%, var(--on-control)); }
 .light { color: var(--ink); background: var(--panel); border-color: var(--border); }
-.danger { background: #b83742; }
-.danger:hover { background: #a22b35; }
+.danger { background: #535353; }
+.danger:hover { background: #454545; }
 .tool:hover, .quiet:hover, .light:hover, .lane-head .tool:hover { background: var(--hover); }
 .segmented { background: var(--layer); box-shadow: inset 0 0 0 1px var(--line); }
 .segmented [aria-pressed=true] { background: var(--active); color: var(--ink); box-shadow: none; }
 #toast { background: var(--control); color: var(--on-control); }
 
-/* Reserve color for a small status mark or label. */
+/* Status is carried by shapes and labels, with neutral foregrounds in both themes. */
 .badge, .count { color: var(--copy); background: var(--active); }
 .badge:is(.green,.accepted,.running), .timeline-dot.accepted { --signal: var(--blue); }
 .badge:is(.scheduled,.queued,.amber), .timeline-dot.rework, .alert-text, .warning { --signal: var(--amber); }
@@ -94,8 +94,13 @@ input[type=checkbox] { accent-color: var(--control); }
 }
 .glyph, .setup-next { color: var(--accent); background: var(--wash); }
 .avatar:not(.project-mark) { background: var(--active); color: var(--copy); }
-.avatar:is(.hue-1,.hue-2,.hue-4):not(.project-mark) { background: var(--wash); color: var(--accent); }
-:root[data-theme=dark] .project-mark { filter: brightness(1.24) saturate(.82); }
+.project-mark { color: var(--copy); }
+.logo { color: var(--ink); }
+:is(.error,.alert-text,.warning,#network):not([hidden]) { border-inline-start: 2px solid var(--ink); }
+.ticket-due.late { text-decoration: underline dotted; text-underline-offset: 3px; }
+.point.review { border-radius: 3px; }
+.point:is(.failed,.unknown) { background: linear-gradient(45deg, transparent 41%, currentColor 42% 58%, transparent 59%); }
+input[type=radio], input[type=range] { accent-color: var(--control); }
 
 /* Cards, rows and project activity */
 .panel, .lane .ticket {
@@ -127,7 +132,7 @@ progress::-moz-progress-bar { background: var(--accent); }
   color: var(--signal); border-left-color: currentColor;
   background: color-mix(in srgb, var(--signal) 14%, var(--surface));
 }
-.time-bar.in_progress { background: #554ec6; border-left-color: #9691ff; color: white; }
+.time-bar.in_progress { background: var(--control); border-left-color: var(--muted); color: var(--on-control); }
 
 /* Editors, device pairing and dispatch evidence */
 dialog, .dialog-head, .dialog-foot { background: var(--panel); color: var(--ink); }
@@ -149,14 +154,14 @@ dialog::backdrop { background: var(--overlay); backdrop-filter: none; }
 .login-cover .brand span, .cover-copy p, #login .hint { color: var(--muted); }
 #login input::placeholder { color: var(--faint); }
 :root[data-theme=dark] .login-cover {
-  background: radial-gradient(ellipse at 50% 48%, #21203b, var(--layer) 68%); border-color: var(--line);
+  background: radial-gradient(ellipse at 50% 48%, #222222, var(--layer) 68%); border-color: var(--line);
 }
-:root[data-theme=dark] .hive { filter: brightness(.86) saturate(.87); }
-:root[data-theme=dark] #porcelain stop { stop-color: #414164; }
-:root[data-theme=dark] #porcelain stop:last-child { stop-color: #23233f; }
-:root[data-theme=dark] #edge stop { stop-color: #303055; }
-:root[data-theme=dark] #edge stop:nth-child(2) { stop-color: #171632; }
-:root[data-theme=dark] #base use { stroke: #7170c3; }
+:root[data-theme=dark] .hive { filter: brightness(.9); }
+:root[data-theme=dark] #porcelain stop { stop-color: #444444; }
+:root[data-theme=dark] #porcelain stop:last-child { stop-color: #252525; }
+:root[data-theme=dark] #edge stop { stop-color: #333333; }
+:root[data-theme=dark] #edge stop:nth-child(2) { stop-color: #181818; }
+:root[data-theme=dark] #base use { stroke: #767676; }
 @media (max-width: 800px) {
-  :root[data-theme=dark] .login-cover { background: linear-gradient(#191927, var(--surface)); }
+  :root[data-theme=dark] .login-cover { background: linear-gradient(#1a1a1a, var(--surface)); }
 }

@@ -27,7 +27,9 @@ export function bindings(board) {
     const device = devices.get(bot.deviceId)
     const harness = harnessFor(device, bot.harnessId)
     if (harness?.status === "ready" && (!bot.mcp?.length || harness.supportsMcp))
-      result.set(bot.id, { ...bot, device, harness })
+      result.set(bot.id, { ...bot, device, harness, projectSkills:bot.projectSkills?.map(ref => ({
+        ...ref, name:board.projectSkills?.find(item=>item.id===ref.id)?.versions.find(v=>v.revision===ref.revision)?.name,
+      })) })
   }
   return result
 }
@@ -55,7 +57,7 @@ export function harnessPicker(device, prior) {
   const preferred = harnessFor(device, prior?.harnessId)
   const ready = preferred?.status === "ready"
   const options = device.harnesses.map(item => [item.id,
-    [item.name, item.id === device.defaultHarnessId && "默认", item.status === "ready" ?
+    [item.name, item.version, item.id === device.defaultHarnessId && "默认", item.status === "ready" ?
       item.supportsMcp && "支持 MCP" : harnessState(item)[0]].filter(Boolean).join(" · ")])
   const picker = select("执行端", "harnessId", [
     ["", ready ? "选择执行端" : prior ? "原执行端不可用，请重新选择" : "请选择可用执行端"], ...options,

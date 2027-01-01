@@ -3,7 +3,7 @@ import { check, current, digest, id, now, requireRole } from './data.js'
 const defaults = ['backlog', 'queued', 'running', 'review', 'accepted'].map(stage => ({ id: stage, stage }))
 const stageOf = status => status === 'scheduled' ? 'queued' : status === 'unknown' ? 'running' : status
 
-function laneOf(ticket, columns) {
+export function laneOf(ticket, columns) {
   const stage = stageOf(ticket.status)
   if (stage === 'backlog' && columns.some(c => c.id === ticket.columnId && c.stage === stage)) return ticket.columnId
   return columns.find(c => c.stage === stage && c.id === stage)?.id ?? columns.find(c => c.stage === stage)?.id

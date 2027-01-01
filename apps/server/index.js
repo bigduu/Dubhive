@@ -12,6 +12,8 @@ import { createOrder } from './order.js'
 import { projectEvents } from './events.js'
 import { createWorkflows } from './workflows.js'
 import { createWork } from './work.js'
+import { createViews } from './views.js'
+import { tableEdit } from './table.js'
 
 const root = resolve(import.meta.dir, '../..')
 const maxJson = 2 * 1024 * 1024
@@ -52,8 +54,10 @@ export function createServer({
   // change. A quick removal and re-grant between polls must not revive work.
   const access = createAccess(db, () => {
     catalog.invalidatePairings()
+    views.unshareDeparted()
     work.recheck()
   })
+  const views = createViews(db, access)
   const store = records(db)
   const catalog = createCatalog(db, store, access)
   const workflows = createWorkflows(store)
@@ -70,8 +74,8 @@ export function createServer({
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return { ...state, ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
-      ...stateWork, ...work.portfolio(state), ...columns, ...workflows.snapshot(state.projectId),
+    return { ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
+      ...stateWork, ...work.portfolio(state, stateWork.ticketActions), ...columns, ...workflows.snapshot(state.projectId),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
       cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch }
   })
@@ -87,9 +91,15 @@ export function createServer({
       if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
       return work.client(client[1], auth, b)
     }
+    if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)
+    const view = /^\/api\/views(?:\/([^/]+)(\/delete)?)?$/.exec(path)
+    if (view) return views.command(access.current(req), view[1], !!view[2], b, event)
     const project = /^\/api\/projects\/([^/]+)\/(.+)$/.exec(path)
     check(project, '操作不存在。', 404)
     const [, p, route] = project
+    // Opening a ticket needs no directory snapshot, project notification or execution update.
+    const personal = /^tickets\/([^/]+)\/(follow|read)$/.exec(route)
+    if (personal) return work.subscription(access.current(req), p, personal[1], personal[2], b)
     const scope = access.snapshot(req, p)
     check(scope.user, '请先登录。', 401)
     Object.assign(event, { project: p, action: route })
@@ -175,6 +185,7 @@ export function createServer({
     const event = {}
     const result = mutate.immediate(req, path, body, teamRequest ? 'http://127.0.0.1:' + localPort : origin, event)
     if (event.project) events.notify(event.project, event.action)
+    for (const project of event.projects ?? []) events.notify(project, 'edit')
     return Response.json(result)
   }
 

@@ -47,15 +47,19 @@ function unique(list, key, message) {
   return list;
 }
 
+export function resourceId(id) {
+  return label(id, 100) && /^[a-zA-Z0-9][\w.:/-]*$/.test(id);
+}
+
 function entries(list = []) {
   check(Array.isArray(list) && list.length <= 64, '每类资源最多注册 64 项。');
   return unique(list, row => row?.id, '资源列表无效或存在同名 ID。').map(row => {
-    check(label(row?.id, 100) && /^[a-zA-Z0-9][\w.:/-]*$/.test(row.id) && label(row.name), '请检查资源 ID 和名称。');
+    check(resourceId(row?.id) && label(row.name), '请检查资源 ID 和名称。');
     return row;
   });
 }
 
-function configFile(path) {
+export function configFile(path) {
   if (path === undefined) return {};
   try {
     const stat = isAbsolute(path) && statSync(path);
@@ -68,6 +72,14 @@ function configFile(path) {
   check(false, '请用 --config 指定有效的本机 JSON 配置文件绝对路径，最大 1 MiB。');
 }
 
+export function skillEntries(list) {
+  return entries(list).map(({ id, name, version, text }) => {
+    check(label(version, 80) && typeof text === 'string' && text.trim() && text.isWellFormed() &&
+      !text.includes('\0') && text.length <= 65536, '请为本机 Skill 指定版本和有效的文本指引。');
+    return { id, name, version, text };
+  });
+}
+
 export async function configure(options) {
   const config = configFile(options.config);
   const workspace = file(options.workspace, true);
@@ -76,11 +88,7 @@ export async function configure(options) {
   check(machine === undefined || (label(machine, 64) && !/[\p{Cc}/\\]/u.test(machine)), '请填写有效的公开机器名称（最多 64 个字符）。');
   check(label(name) && label(basename(workspace.real), 255), '请检查设备名与工作区名称。');
   check(config.harness === undefined || !options.bamboo, '--bamboo 与 config.harness 只能指定一个。');
-  const skills = entries(config.skills).map(({ id, name, version, text }) => {
-    check(label(version, 80) && typeof text === 'string' && text.trim() && text.isWellFormed() &&
-      !text.includes('\0') && text.length <= 65536, '请为本机 Skill 指定版本和有效的文本指引。');
-    return { id, name, version, text };
-  });
+  const skills = skillEntries(options.localSkills ?? config.skills);
   const mcp = entries(config.mcp).map(entry => {
     const { id, name, tools } = entry;
     unique(tools, tool => tool, 'MCP 工具清单无效或存在重复。');

@@ -12,6 +12,17 @@ export function h(tag, props = {}, ...children) {
 }
 
 const paths = {
+  skill: "M12 3l2.6 6.4L21 12l-6.4 2.6L12 21l-2.6-6.4L3 12l6.4-2.6ZM19 2v4m-2-2h4",
+  terminal: "M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM6 9l3 3-3 3m6 0h5",
+  bell: "M4 17h16l-2-3V9a6 6 0 0 0-12 0v5zM10 20q2 3 4 0",
+  tag: "M3 4h10l8 8-9 9-9-9ZM8 8h.1",
+  star: "m12 3 3 6 6 .8-4.4 4.4 1.1 6.3-5.7-3-5.7 3 1.1-6.3L3 9.8 9 9Z",
+  levels: "M5 19v-4m7 4V9m7 10V4",
+  stack: "m3 7 9-5 9 5-9 5ZM3 12l9 5 9-5M3 17l9 5 9-5",
+  up: "M12 20V4m-6 6 6-6 6 6",
+  down: "M12 4v16m-6-6 6 6 6-6",
+  sort: "M8 20V4m-4 4 4-4 4 4m4-4v16m-4-4 4 4 4-4",
+  trash: "M4 6h16M9 6V3h6v3m-9 0 1 15h10l1-15",
   triage: "M3 6h8m-8 6h6m-6 6h8M14 9l3-3 3 3M17 6v12m-3-3 3 3 3-3",
   pause: "M7 5h3v14H7zM14 5h3v14h-3z",
   play: "M6 4l13 8-13 8z",
@@ -129,9 +140,7 @@ export function listRow(glyph, title, description, ...actions) {
     h("div", "grow", h("h3", "", title), description && h("div", "hint", description)), ...actions)
 }
 export function avatar(item, className = "") {
-  let hash = 0
-  for (const char of item.id) hash = (hash * 31 + char.codePointAt(0)) % 6
-  return h("span", { className: "avatar hue-" + hash + " " + className, "aria-hidden": true },
+  return h("span", { className: "avatar " + className, "aria-hidden": true },
     Array.from(item.name.trim())[0]?.toUpperCase())
 }
 export const badge = (text, color = "") => h("span", "badge " + color, text)

@@ -2,6 +2,7 @@ import { assignedTicket, requirements } from './tickets.js'
 import { checkoutPlan, compatible } from './git.js'
 import { harnessChanged, selectHarness } from './harnesses.js'
 import { hasNativeSession, returnStep, threadFor } from './threads.js'
+import { resolveProjectSkills, skillInstructions } from './project-skills.js'
 import { check, current, distinct, field, id, list, now } from './data.js'
 
 // A returning agent has already seen every handoff through its own last
@@ -59,9 +60,13 @@ export function createDispatch(db, store, access, workflows) {
     const step = workflow?.steps[workflow.index]
     const git = step?.mode && step.mode !== 'text'
       ? checkoutPlan(store.get(p, 'device', target.deviceId), workflow, previous) : null
+    // Native follow-ups carry the first turn's provenance without replaying it.
+    const shared = resume ? [] : resolveProjectSkills(db, p, bot.projectSkills)
+    const projectSkills = resume ? resume.projectSkills ?? [] : shared.map(({ id, revision, name }) => ({ id, revision, name }))
     const original = !resume && [
       '这是 Dubhive 委派的一项独立工作。遵守本机权限和工作目录边界，只返回交付内容、核对结果和未验证项。',
       '角色　' + bot.name, '工作指引　' + bot.instructions,
+      skillInstructions(shared),
       step && '工作流　' + workflow.name + ' · 第 ' + (workflow.index + 1) + '/' + workflow.steps.length + ' 步 · ' + step.name,
       step?.instructions && '本步指引　' + step.instructions,
       step && '只执行当前步骤。若发现必须返工的问题，在正文第一行单独写 DUBHIVE_REWORK，随后说明问题和依据。正常交付时不输出此标记。最终验收由人决定。',
@@ -79,7 +84,7 @@ export function createDispatch(db, store, access, workflows) {
     const status = runAt ? 'scheduled' : 'queued'
     const route = { id: id(), ticketId: ticket.id, ...target, ...(workflow && { workflow }) }
     const a = store.put(p, 'assignment', {
-      ...route, ...metadata, requirements: previous?.requirements ?? requirements(ticket),
+      ...route, ...metadata, projectSkills, requirements: previous?.requirements ?? requirements(ticket),
       thread: threadFor(route, resume), ...(resume && { nativeSessions: true }), ...(instruction && { instruction }),
       ...(git && { git }), status, prompt, skills: bot.skills, mcp: bot.mcp, createdAt: timestamp, updatedAt: timestamp,
       runAt, expiresAt: new Date(Date.parse(runAt ?? timestamp) + 3600000).toISOString(),

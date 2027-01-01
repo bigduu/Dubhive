@@ -1,9 +1,12 @@
-import { deadline } from "./deadline.js"
+import { renderWork } from "./work.js"
 import { accountDialog } from "./account.js"
 import { avatar, button, empty, h, hint, icon, stamp, tool } from "./ui.js"
 import { phases } from "./work.js"
+import { saveView, sidebarViews } from "./saved-views.js"
 
 export const workspace = {
+  views: ["全部视图", "stack"],
+  created:["我创建的","new"], subscribed:["已订阅","bell"],
   projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
   mine: ["我的工作", "person"], triage: ["待分配 · Triage", "triage"], checks: ["待核对", "warning"],
   running: ["运行中", "bot"], scheduled: ["已预约", "clock"], teams: ["成员与团队", "group"],
@@ -62,29 +65,8 @@ export function findWork(ctx, initial = "") {
     watch: next => [next.projects, next.workIndex], live: fresh => findWork(fresh, input.value) })
 }
 
-export function workList(ctx) {
-  const { board: b, tab, openTicket } = ctx
-  const names = projectNames(b)
-  const rows = b.workIndex.filter(r => tab === "mine" ? r.assigneeId === b.user.id && r.status !== "accepted" :
-    tab === "checks" ? r.needsCheck : tab === "issues" || r.status === tab)
-  if (tab === "mine") rows.sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"))
-  if (tab === "scheduled") rows.sort((a, b) => a.runAt.localeCompare(b.runAt))
-  if (!rows.length) return [empty(workspace[tab][1], {
-    mine: "没有指派给我的未完成工单", checks: "没有待核对的执行",
-    issues: "暂无工单", scheduled: "没有已预约的工单", running: "没有正在执行的工单",
-  }[tab], null, b.projects.some(p => b.projectActions[p.id].dispatch) &&
-    button("新建工单", "plus", ctx.newTicket, "light"))]
-  function time(row) {
-    const due = deadline(row.dueDate, row.status)
-    if (tab === "mine" && due) return h("time", { className: "work-deadline " + due.tone, title: row.dueDate, dateTime: row.dueDate }, due.label)
-    if (tab === "checks") return h("small", "alert-text", row.stopRequestedAt ? "等待停止" : row.status === "unknown" ? "结果不明" : "设备离线")
-    return h("time", "", stamp(tab === "scheduled" ? row.runAt : row.updatedAt))
-  }
-  return [h("div", "work-index", rows.map(row => h("button", {
-    type: "button", className: "index-row", onclick: event => openTicket(row, tab, event),
-  }, h("code", "", code(row)), h("span", "work-state", point(row), phases[row.status]),
-  h("span", "truncate grow", row.title), h("span", "truncate", names.get(row.projectId)),
-  h("span", "truncate", (row.status === "backlog" ? row.assigneeName : row.botName || row.assigneeName) || "未指派"), time(row))))]
+export function workList(ctx,topbar) {
+  return renderWork(ctx,topbar)
 }
 
 function tree(ctx, project) {
@@ -129,8 +111,9 @@ function dock(ctx) {
   const resource = (label, glyph, key) => shortcut(label, glyph, key, () => ctx.scope(key))
   return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间  ⌘ K", "search", () => findWork(ctx), "search-all"),
     h("div", "dock-gap"),
-    shortcut("工作", "tasks", "work", () => ctx.menu(true), !["teams","bots","devices","knowledge","scheduled"].includes(tab)),
-    resource("知识库", "doc", "knowledge"), resource("智能体", "bot", "bots"), resource("执行设备", "device", "devices"),
+    shortcut("工作", "tasks", "work", () => ctx.menu(true), !["teams","bots","devices","knowledge","scheduled","skills","cli"].includes(tab)),
+    resource("智能体", "bot", "bots"), resource("Skill", "skill", "skills"), resource("知识库", "doc", "knowledge"),
+    resource("执行设备", "device", "devices"), resource("Client CLI", "terminal", "cli"),
     shortcut("已预约", "clock", "scheduled", () => navigate("scheduled")),
     h("span", "grow"),
     tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme"),
@@ -141,7 +124,14 @@ export function renderShell(ctx, project) {
   const { board: b, tab, navigate, newProject, menu } = ctx
   const nav = key => {
     const [name, glyph] = workspace[key]
-    const el = navigation(name, glyph, () => navigate(key), tab === key)
+    const el = navigation(name, glyph, () => {
+      if (ctx.view?.saved) {
+        const url = new URL(location.href)
+        url.searchParams.delete("saved")
+        history.replaceState(history.state,"",url)
+      }
+      navigate(key)
+    }, tab === key && !ctx.view?.saved)
     el.dataset.view = key
     return el
   }
@@ -162,8 +152,8 @@ export function renderShell(ctx, project) {
     ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), h("span", "truncate", row.title)],
       null, event => ctx.openReview(row, event), "nav-link preview-item")),
     checks,
-    h("div", "rail-label", "视图", tool("新建工单", "plus", ctx.newTicket)),
-    h("nav", { "aria-label": "空间视图" }, ...["projects", "issues", "mine", "running", "scheduled"].map(nav)),
+    h("div", "rail-label", "视图", tool("新建视图", "plus", () => saveView(ctx), "create-view")),
+    h("nav", { "aria-label": "空间视图" }, sidebarViews(ctx,nav), nav("views")),
     h("div", "rail-label", "项目", tool("新建项目", "plus", newProject, "new-project")),
     h("nav", { id: "projects", "aria-label": "切换项目" }, tree(ctx, project),
       button("新建项目", "plus", newProject, "nav-link add-project")))

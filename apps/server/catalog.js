@@ -1,5 +1,6 @@
 import { registration } from './git.js'
 import { inventory, selectHarness } from './harnesses.js'
+import { createProjectSkills, resolveProjectSkills } from './project-skills.js'
 import { randomBytes } from 'node:crypto'
 import { check, current, digest, distinct, field, id, list, now, requireRole, secret } from './data.js'
 
@@ -31,6 +32,7 @@ function authorizedResources(device, data) {
 }
 
 export function createCatalog(db, store, access) {
+  const sharedSkills = createProjectSkills(db, store)
   db.exec(`
     CREATE TABLE IF NOT EXISTS pairings (
       fingerprint TEXT PRIMARY KEY, project TEXT NOT NULL, projectName TEXT NOT NULL,
@@ -111,7 +113,8 @@ export function createCatalog(db, store, access) {
         return { ...d, lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
           online: Boolean(!d.revoked && stamp && stamp > Date.now() - 20000) }
       }),
-      bots: store.all(project, 'bot'),
+      bots: store.all(project, 'bot').map(bot => ({ description: '', projectSkills: [], ...bot })),
+      projectSkills: sharedSkills.snapshot(project),
       knowledge: store.all(project, 'knowledge'),
     }
   }
@@ -119,6 +122,7 @@ export function createCatalog(db, store, access) {
   function manage(board, path, data, origin) {
     requireRole(board.permissions, 'manage')
     const p = board.projectId
+    if (path === 'skills') return sharedSkills.save(p, board.user, data)
     if (path === 'pair') {
       const code = randomBytes(18).toString('base64url')
       const pairingId = id()
@@ -148,7 +152,12 @@ export function createCatalog(db, store, access) {
     check(!device?.revoked, '该设备已停用。', 409)
     const harnessId = data.harnessId ?? (device && prior?.deviceId === device.id ? prior.harnessId : undefined)
     const selected = selectHarness(device, { harnessId, mcp: data.mcp })
+    const description = data.description === undefined ? prior?.description ?? '' : data.description
+    check(typeof description === 'string', '请填写智能体简介或留空。')
+    const pins = data.projectSkills === undefined ? prior?.projectSkills : data.projectSkills
+    const projectSkills = resolveProjectSkills(db, p, pins).map(({ id, revision }) => ({ id, revision }))
     return store.put(p, kind, { ...entry, deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
+      description: field(description, '智能体简介', 500, true), projectSkills,
       ...(selected.id && { harnessId: selected.id }),
       instructions: field(data.instructions, 'Bot 指引', 4000), ...authorizedResources(device, data) })
   }

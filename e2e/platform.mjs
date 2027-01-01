@@ -140,7 +140,11 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   await input('skill').check();
   await input('mcp').check();
   await submit();
-  await page.getByText('Check the release notes.', { exact: true }).waitFor();
+  const editor = page.locator('.agent-open').filter({ hasText: 'Editor' });
+  await editor.waitFor();
+  assert.equal(await editor.getByText('Check the release notes.', { exact: true }).count(), 0);
+  await editor.click();
+  await page.locator('#agent-detail').getByText('Check the release notes.', { exact: true }).waitFor();
   await tab('knowledge');
   for (const [title, content] of [['Archived note', 'Excluded draft'], ['Published', 'Approved background']]) {
     await page.locator('#new-note').click();
