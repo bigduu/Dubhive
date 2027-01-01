@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { openJournal } from '../apps/cli/journal.js';
 import { sessionPool } from '../apps/cli/sessions.js';
 import { execute, setup } from '../apps/cli/service.js';
@@ -35,8 +35,9 @@ function seed(root) {
   return { origin, base: git(dev, 'rev-parse', 'HEAD') };
 }
 
-for (const threaded of [false, true]) test(
-  'real QA failure returns to development with ' + (threaded ? 'the same live ACP session' : 'a legacy client'), async () => {
+for (const variant of ['legacy', 'live', 'restarted']) test(
+  'real QA failure returns to development with a ' + variant + ' client', async () => {
+  const threaded = variant !== 'legacy';
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'dubhive delivery-')));
   const server = createServer({ home: join(root, 'server'), port: 0, clientPort: 0 });
   const journals = [], pools = [], retained = new Set();
@@ -57,7 +58,7 @@ for (const threaded of [false, true]) test(
       const workspace = join(root, mode), config = workspace + '.json';
       const trace = workspace + '.trace', answer = workspace + '.reply';
       const harness = { name: 'Scripted ACP', command: process.execPath,
-        args: [join(import.meta.dir, 'client-peer.js'), 'delivery', trace, answer] };
+        args: [join(import.meta.dir, 'client-peer.js'), 'delivery', trace, answer, ...(threaded ? ['resumable'] : [])] };
       const check = mode === 'test' ? { name: 'bun test', command: process.execPath, args: ['test'] } : undefined;
       writeFileSync(config, JSON.stringify({ harness, machine: mode === 'write' ? 'Laptop' : 'Desk', git: {
         repository: 'addition', remote: 'origin', base, files: ['sum.js'], check,
@@ -72,7 +73,7 @@ for (const threaded of [false, true]) test(
       const bot = await post('bots', { name, deviceId: profile.deviceId, instructions: '执行' + name });
       const step = { name, botId: bot.id, botRevision: bot.revision, mode, onFailure: mode === 'write' ? null : 0 };
       async function run(reply, input, sourceId) {
-        const { job } = await connection(endpoint, profile.token).client('poll', threaded ? { sessions: true } : {});
+        const { job } = await connection(endpoint, profile.token).client('poll', threaded ? { sessions: true, nativeSessions: true } : {});
         expect(job).toMatchObject({ started: false, git: { mode, base, input, sourceId } });
         if (threaded) expect(job.retainSession).toBe(mode === 'write');
         writeFileSync(answer, reply);
@@ -87,7 +88,21 @@ for (const threaded of [false, true]) test(
           expect(readdirSync(cwd)).toEqual([]);
           retained.add(cwd);
           // The daemon keeps the cwd, but must discard all stale data before re-checkout.
-          if (!sourceId) writeFileSync(join(cwd, 'stale.txt'), 'do not publish');
+          if (!sourceId) {
+            if (variant === 'restarted') {
+              await sessions.close();
+              // Simulate a crash between committing the receipt and cleanup.
+              mkdirSync(cwd, { mode: 0o700 });
+            }
+            writeFileSync(join(cwd, 'stale.txt'), 'do not publish');
+          } else if (variant === 'restarted') {
+            const recovery = readdirSync(dirname(cwd)).find(name => name.startsWith('recovery-'));
+            expect(readFileSync(join(dirname(cwd), recovery, 'checkout', 'stale.txt'), 'utf8')).toBe('do not publish');
+            const resume = messages.find(row => row.method === 'session/resume');
+            expect(resume.params.cwd).toBe(cwd);
+            expect(resume.params.sessionId).toBe(receipt.sessionId);
+            expect(resume.pid).not.toBe(messages[0].pid);
+          }
           expect(messages.filter(row => row.method === 'session/new')).toHaveLength(1);
           expect(messages.filter(row => row.method === 'session/prompt')).toHaveLength(sourceId ? 2 : 1);
         } else expect(existsSync(cwd)).toBe(false);
@@ -144,7 +159,7 @@ for (const threaded of [false, true]) test(
     if (threaded) {
       const [first, , , repair] = final.assignments;
       expect(first.sessionMode).toBe('new');
-      expect(repair).toMatchObject({ sessionMode: 'resumed', thread: { id: first.id, previousId: first.id } });
+      expect(repair).toMatchObject({ sessionMode: variant === 'restarted' ? 'loaded' : 'resumed', resumable: true, thread: { id: first.id, previousId: first.id } });
       expect(git(origin, 'ls-tree', '-r', '--name-only', input)).not.toContain('stale.txt');
       expect(final.assignments.every(a => !a.sessionId)).toBe(true);
     }

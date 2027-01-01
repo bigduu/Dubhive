@@ -50,7 +50,9 @@ export function openJournal(home, readonly = false) {
       'sessionId TEXT, receipt TEXT, acknowledged INTEGER NOT NULL DEFAULT 0);' +
       'CREATE TABLE IF NOT EXISTS turns (assignmentId TEXT PRIMARY KEY, threadId TEXT NOT NULL, ' +
       'scope TEXT NOT NULL, instruction TEXT, mode TEXT NOT NULL);' +
-      'CREATE INDEX IF NOT EXISTS thread_turns ON turns(threadId);'
+      'CREATE INDEX IF NOT EXISTS thread_turns ON turns(threadId);' +
+      'CREATE TABLE IF NOT EXISTS native_sessions (threadId TEXT PRIMARY KEY, slot TEXT NOT NULL UNIQUE, ' +
+      'identity TEXT NOT NULL, sessionId TEXT NOT NULL, resumable INTEGER NOT NULL);'
     );
     return {
       home, close,
@@ -84,7 +86,7 @@ export function openJournal(home, readonly = false) {
       claim(job) {
         const { id, generation, projectId, prompt, skills, mcp } = job;
         const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : []), ...(job.harnessId !== undefined ? [job.harnessId] : []),
-          ...(job.thread ? [job.thread, job.instruction] : [])])).digest('hex');
+          ...(job.thread ? [job.thread, job.instruction] : []), ...(job.nativeSessions ? [true] : [])])).digest('hex');
         const row = db.query('SELECT * FROM assignments WHERE id=?').get(id);
         if (row) {
           check(row.generation === generation, '派工轮次与本机记录不匹配，已停止本次执行。');
@@ -103,18 +105,18 @@ export function openJournal(home, readonly = false) {
       // The server names a turn, never a provider session or a path on this machine.
       previous(threadId) {
         return db.query(`SELECT a.id,a.generation,a.sessionId,t.scope,a.acknowledged,
-          json_extract(a.receipt, '$.status') status FROM turns t
-          JOIN assignments a ON a.id=t.assignmentId WHERE t.threadId=? ORDER BY t.rowid DESC LIMIT 1`).get(threadId);
-      },
-      history({ id, scope }) {
-        return db.query(`SELECT t.instruction, json_extract(a.receipt,'$.summary') summary FROM turns t
-          JOIN assignments a ON a.id=t.assignmentId WHERE t.threadId=? AND t.scope=? AND a.acknowledged=1
-          AND json_extract(a.receipt,'$.status')='completed' ORDER BY t.rowid DESC LIMIT 8`).all(id, scope);
+          n.slot,n.identity,n.sessionId nativeId,n.resumable,json_extract(a.receipt, '$.status') status FROM turns t
+          JOIN assignments a ON a.id=t.assignmentId LEFT JOIN native_sessions n ON t.threadId=n.threadId
+          WHERE t.threadId=? ORDER BY t.rowid DESC LIMIT 1`).get(threadId);
       },
       bind(id, sessionId, turn) {
         db.transaction(() => {
           const update = db.query('UPDATE assignments SET sessionId=? WHERE id=? AND sessionId IS NULL AND receipt IS NULL');
           check(update.run(sessionId, id).changes === 1, '本机会话记录冲突，已停止执行。');
+          if (turn?.native && !turn.last) {
+            db.query('INSERT INTO native_sessions (threadId,slot,identity,sessionId,resumable) VALUES (?,?,?,?,?)')
+              .run(turn.id, turn.native.slot, turn.native.identity, sessionId, Number(turn.resumable));
+          }
           if (turn) db.query('INSERT INTO turns (assignmentId,threadId,scope,instruction,mode) VALUES (?,?,?,?,?)')
             .run(id, turn.id, turn.scope, turn.instruction ?? null, turn.mode);
         })();

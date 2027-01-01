@@ -1,7 +1,8 @@
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, sep } from 'node:path';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { privateDirectory } from '../../packages/acp/session-home.js';
 import { GitError, git, probe, publish, transfer, validSshAddress } from './git-transport.js';
 
 const alias = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/;
@@ -55,10 +56,24 @@ async function binding(workspace, remote, transport = 'local') {
   return { root, url, origin, identity: info.dev + ':' + info.ino };
 }
 
-async function temporary({ root, origin }) {
-  const temp = await realpath(tmpdir());
+async function temporary({ root, origin }, stable) {
+  const temp = stable ? dirname(stable) : await realpath(tmpdir());
   check([root, origin].every(path => temp !== path && !temp.startsWith(path + sep)));
-  const cwd = await mkdtemp(join(temp, 'dubhive-git-'));
+  // Native load requires the original cwd. Recreate only the locally
+  // allocated checkout, never adopt a dirty repository after a crash.
+  const cwd = stable ?? await mkdtemp(join(temp, 'dubhive-git-'));
+  if (stable) {
+    await mkdir(cwd, { recursive: true, mode: 0o700 });
+    await privateDirectory(cwd);
+    if ((await readdir(cwd)).length) {
+      // A crash after recording a receipt can leave a complete checkout.
+      // Preserve it for inspection, then fetch a clean tree at the old path.
+      const recovery = await mkdtemp(join(temp, 'recovery-'));
+      await rename(cwd, join(recovery, 'checkout'));
+      await mkdir(cwd, { mode: 0o700 });
+      await privateDirectory(cwd);
+    }
+  }
   const info = await lstat(cwd, { bigint: true });
   async function owned() {
     const current = await lstat(cwd, { bigint: true });
@@ -141,7 +156,7 @@ async function recordUnconfirmed(cwd, home, id, input, error) {
   throw new GitError(reason + ' 开发机 Client 数据目录已保留 recovery-' + id + '/delivery.bundle，请人工核对远端分支。');
 }
 
-export async function checkoutGit(profile, workspace, job, home, retained) {
+export async function checkoutGit(profile, workspace, job, home, retained, stable) {
   return safe(async () => {
     const { input, base, source, ref } = plan(profile, job);
     async function revalidate() {
@@ -150,7 +165,8 @@ export async function checkoutGit(profile, workspace, job, home, retained) {
       return current;
     }
     const { root, origin } = await revalidate();
-    const directory = retained ?? await temporary({ root, origin });
+    if (retained && stable) check(retained.cwd === stable, changed);
+    const directory = retained ?? await temporary({ root, origin }, stable);
     const { cwd, close } = directory;
     try {
       if (retained) {

@@ -333,16 +333,22 @@ test('one client pins a distinct harness per assignment and rejects unavailable 
   assert.equal(rescanned.harnesses[1].status, 'ready');
 });
 
-test('only the latest authorized turn reuses the live peer, cold recovery uses confirmed local history', async () => {
+function resumableConfig() {
+  const config = localConfig();
+  config.harness.args[1] = 'resumable';
+  return JSON.stringify(config);
+}
+
+test('only the latest authorized turn reuses a peer, a daemon restart reopens the same native session', async () => {
   const { config, options, job, calls, byAction, reports, reopen } = fixture();
-  writeFileSync(config, JSON.stringify(localConfig()));
+  writeFileSync(config, resumableConfig());
   let journal = reopen();
   await setup(journal, options);
   const profile = journal.profile();
   const sessions = sessionPool();
   cleanup.push(() => sessions.close());
   const thread = { id: job.id, previousId: null, ticketId: 'ticket', botId: 'bot', botRevision: 1, runId: null, step: null };
-  const start = { ...job, thread };
+  const start = { ...job, thread, nativeSessions: true, skills: [{ id: 'text', version: 'v1' }] };
   const next = (id, previousId, generation, instruction) => ({ ...start, id, generation, instruction,
     prompt: instruction, thread: { ...thread, previousId } });
   const send = task => execute(journal, profile, task, undefined, sessions);
@@ -353,7 +359,9 @@ test('only the latest authorized turn reuses the live peer, cold recovery uses c
   await send(follow);
   const running = () => reports().filter(r => r.status === 'running');
   assert.deepEqual(running().map(r => r.sessionMode), ['new', 'resumed']);
-  assert(byAction('start').every(row => row.sessions));
+  assert(byAction('start').every(row => row.sessions && row.nativeSessions));
+  assert(running().every(row => row.resumable));
+  assert.match(calls('session/prompt')[0].params.prompt[0].text, /本机指引/);
   assert.equal(calls('session/new').length, 1);
   assert.equal(calls('session/prompt').length, 2);
   assert.equal(calls('session/prompt')[1].params.prompt[0].text, follow.prompt);
@@ -367,22 +375,22 @@ test('only the latest authorized turn reuses the live peer, cold recovery uses c
     await send({ ...third, id: 'tamper' + i, thread: { ...third.thread, ...change } });
     assert.equal(reports().at(-1).status, 'not_started');
   }
-  await send({ ...third, id: 'resources', skills: [{ id: 'text', version: 'v1' }] });
+  await send({ ...third, id: 'resources', skills: [] });
   assert.equal(reports().at(-1).status, 'not_started');
   assert.equal(calls('session/prompt').length, 2);
   await sessions.close();
   journal = reopen();
   await send(third);
-  assert.equal(calls('session/new').length, 2);
-  assert.equal(running().at(-1).sessionMode, 'restored');
-  assert.notEqual(running().at(-1).sessionId, first.sessionId);
-  const prompt = calls('session/prompt').at(-1).params.prompt[0].text;
-  assert(prompt.includes(follow.instruction) && prompt.includes(reports()[1].summary.split('\n')[1]));
-  assert(!prompt.includes('private thought') && !prompt.includes('本机指引'));
-  assert(prompt.endsWith(third.instruction));
+  assert.equal(calls('session/new').length, 1);
+  assert.equal(calls('session/resume').length, 1);
+  assert.equal(calls('session/resume')[0].params.sessionId, first.sessionId);
+  assert.notEqual(calls('session/new')[0].pid, calls('session/resume')[0].pid);
+  assert.equal(running().at(-1).sessionMode, 'loaded');
+  assert.equal(running().at(-1).sessionId, first.sessionId);
+  assert.equal(calls('session/prompt').at(-1).params.prompt[0].text, third.instruction);
   await send(next('fourth', third.id, 4, '再继续'));
   assert.equal(running().at(-1).sessionMode, 'resumed');
-  assert.equal(calls('session/new').length, 2);
+  assert.equal(calls('session/new').length, 1);
 });
 
 test('an unacknowledged turn cannot be branched or replaced during receipt replay', async () => {
@@ -439,14 +447,14 @@ test('a broken checkout lease and a replaced launcher both retire the idle peer'
 
 test('peer death during preparation restores once before binding, never after binding', async () => {
   const { config, options, job, calls, mode, reports, reopen } = fixture();
-  writeFileSync(config, JSON.stringify(localConfig()));
+  writeFileSync(config, resumableConfig());
   const journal = reopen();
   await setup(journal, options);
   const profile = journal.profile(), pool = sessionPool();
   cleanup.push(() => pool.close());
   const thread = { id: job.id, previousId: null, ticketId: 'ticket', botId: 'bot', botRevision: 1, runId: null, step: null };
   const send = (id, previousId, generation) => execute(journal, profile, {
-    ...job, id, generation, started: false, thread: { ...thread, previousId },
+    ...job, id, generation, started: false, nativeSessions: true, thread: { ...thread, previousId },
   }, undefined, pool);
   await send(job.id, null, 1);
   const acquire = pool.acquire;
@@ -456,12 +464,72 @@ test('peer death during preparation restores once before binding, never after bi
     return entry;
   };
   await send('second', job.id, 2);
-  assert.equal(reports().at(-2).sessionMode, 'restored');
+  assert.equal(reports().at(-2).sessionMode, 'loaded');
   assert.equal(reports().at(-1).status, 'completed');
   mode('lost');
   await send('third', 'second', 3);
-  assert.equal(reports().at(-2).sessionMode, 'restored');
+  assert.equal(reports().at(-2).sessionMode, 'loaded');
   assert.equal(reports().at(-1).status, 'unknown');
-  assert.equal(calls('session/new').length, 3);
+  assert.equal(calls('session/new').length, 1);
+  assert.equal(calls('session/resume').length, 2);
   assert.equal(calls('session/prompt').length, 3);
 });
+
+test('idle timeout retires the process but not the local session, or the next prompt', async () => {
+  const { config, options, job, calls, reports, reopen, home } = fixture();
+  writeFileSync(config, resumableConfig());
+  const journal = reopen();
+  await setup(journal, options);
+  const profile = journal.profile(), pool = sessionPool({ idleMs: 30 });
+  cleanup.push(() => pool.close());
+  const thread = { id: job.id, previousId: null, ticketId: 'ticket', botId: 'bot', botRevision: 1, runId: null, step: null };
+  const first = { ...job, thread, nativeSessions: true };
+  await execute(journal, profile, first, undefined, pool);
+  const saved = journal.previous(thread.id);
+  const root = join(home, 'sessions', saved.slot);
+  assert.equal(statSync(root).mode & 0o077, 0);
+  const pid = calls('session/new')[0].pid;
+  await until(() => {
+    try { process.kill(pid, 0); return false; }
+    catch (error) { return error.code === 'ESRCH'; }
+  });
+  assert.equal(readFileSync(join(root, 'profile', 'native-session'), 'utf8'), saved.sessionId);
+  await execute(journal, profile, { ...first, id: 'repair', generation: 3, prompt: '最新反馈',
+    thread: { ...thread, previousId: first.id } }, undefined, pool);
+  assert.equal(reports().at(-2).sessionMode, 'loaded');
+  assert.equal(reports().at(-1).sessionId, saved.sessionId);
+  assert.equal(calls('session/prompt').at(-1).params.prompt[0].text, '最新反馈');
+  assert.equal(calls('session/new').length, 1);
+  assert.equal(calls('session/resume').length, 1);
+  assert(!JSON.stringify(reports()).includes(saved.slot));
+});
+
+for (const reason of ['missing', 'symlink', 'corrupt', 'unsupported', 'legacy']) {
+  test('cold ' + reason + ' storage cannot silently start another conversation', async () => {
+    const { config, options, job, calls, reports, reopen, home, root } = fixture();
+    writeFileSync(config, reason === 'unsupported' ? JSON.stringify(localConfig()) : resumableConfig());
+    const journal = reopen();
+    await setup(journal, options);
+    const profile = journal.profile();
+    const thread = { id: job.id, previousId: null, ticketId: 'ticket', botId: 'bot', botRevision: 1, runId: null, step: null };
+    const start = { ...job, thread, nativeSessions: reason !== 'legacy' };
+    await execute(journal, profile, start);
+    const saved = journal.previous(job.id);
+    if (reason !== 'legacy') {
+      const storage = join(home, 'sessions', saved.slot, 'profile');
+      if (reason === 'missing') rmSync(storage, { recursive: true });
+      if (reason === 'symlink') {
+        renameSync(storage, join(root, 'other'));
+        symlinkSync(join(root, 'other'), storage);
+      }
+      if (reason === 'corrupt') writeFileSync(join(storage, 'native-session'), 'wrong-sid');
+    }
+    await execute(journal, profile, { ...start, id: 'next', generation: 2, nativeSessions: true,
+      thread: { ...thread, previousId: job.id }, prompt: '不应发送' });
+    assert.equal(reports().at(-1).status, 'not_started');
+    assert.equal(calls('session/new').length, 1);
+    assert.equal(calls('session/prompt').length, 1);
+    assert.equal(calls('session/resume').length, reason === 'corrupt' ? 1 : 0);
+    assert.equal(journal.previous(job.id).id, start.id);
+  });
+}

@@ -126,6 +126,8 @@ function explicit(harness) {
   const id = harness.id ?? identifyLauncher(harness);
   if (id === 'bamboo') {
     check(harness.args?.[0] === 'acp', 'Bamboo 执行端需要使用 acp 子命令。');
+    check(!harness.args.some(arg => /^--session-dir(?:=|$)/.test(arg)),
+      'Bamboo 使用 Client 为每条会话分配的目录，请移除固定的 --session-dir。');
     const args = harness.args.includes('--isolated') ? harness.args : [...harness.args, '--isolated'];
     return { ...harness, id, args };
   }
@@ -220,5 +222,8 @@ export function preflight(profile, job) {
     // ACP passes a whole local server. Tool restrictions belong to that server.
     return { name: entry.id, command: entry.command, args: entry.args, env: [] };
   });
-  return { harness, prompt: [...skills, job.prompt].join('\n\n'), mcpServers };
+  // Verify all grants on every turn. A native continuation already holds
+  // the selected Skill instructions from the original dispatch.
+  const prompt = job.thread?.previousId ? job.prompt : [...skills, job.prompt].join('\n\n');
+  return { harness, prompt, mcpServers };
 }

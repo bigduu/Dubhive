@@ -137,7 +137,7 @@ Open **执行设备** to see the inventory. In the agent editor, select a device
 
 | Harness | Local entry point |
 | --- | --- |
-| Bamboo | `bamboo acp --isolated`. Older builds without this option are unavailable. |
+| Bamboo | Discovery probes `bamboo acp --isolated`. Ticket conversations require a build supporting `--session-dir`. The client supplies the directory. |
 | Codex | `codex-acp` from `@agentclientprotocol/codex-acp` |
 | Claude Code | `claude-agent-acp` from `@agentclientprotocol/claude-agent-acp`, or `claude-code-acp` |
 | Qoder CLI | `qodercli --acp` or `qoder --acp` |
@@ -148,7 +148,9 @@ Discovery checks the local installation directories, eligible `PATH` entries, `~
 
 To expand a single Bamboo registration, wait for all work to finish. Run `./dubhive service uninstall`, then `./dubhive harnesses --enable` and `./dubhive service install` with the new CLI and the original client home. This retains the device, project and receipts. Only enable discovery if you trust this project with the additional local harnesses.
 
-Every probe and task conversation gets a private home and cache. This separates Codex rollouts and indexes, Claude project history and Kimi state. Bamboo uses native temporary session storage with local provider settings. Only conversations eligible for follow-up keep an idle peer. The client cleans up on eviction, normal shutdown, cancellation and failure. A hard kill can leave temporary files. Some adapters reuse local login or settings files via links and may update them during credential refresh. History isolation does not restrict file access, enforce third-party storage behavior or control provider retention.
+Each probe uses a disposable home. A new ticket thread gets a private directory under `<client home>/sessions/<local UUID>/` on its registered device. Codex stores its rollouts and indexes here, Claude Code can persist project history here, and Bamboo writes native checkpoints here using `acp --isolated --session-dir`. Bamboo reads provider settings from its existing installation. Keep the client journal and session directories together. They can contain sensitive task data and survive client shutdown and acceptance. They are never shipped as part of Git synchronization.
+
+Some adapters reuse local login or settings files via links and may update them during credential refresh. The client removes those links and scratch files on normal shutdown. A hard kill can leave temporary files. History isolation does not restrict file access, enforce third-party storage behavior or control provider retention.
 
 ### Local configuration
 
@@ -177,8 +179,9 @@ Open **会话** on a ticket. Select a conversation to see the task, follow-ups, 
 
 - Configure Review and QA to return failures to development. The worker continues the last developer turn for that step in this run, checks out the latest delivery and runs downstream checks again. Automatic returns still count against the original budget.
 - While a delivery awaits acceptance or after a reviewer requests changes, a dispatcher can choose **继续会话**, add a message and select **发送并继续**. The workflow returns to the configured step or the latest writer. Accepted tickets, active attempts and changed bindings are read-only. Use a fresh dispatch to change the agent, resources or workflow.
-- The client sends the next prompt to the same ACP process and session. Each client retains up to four idle peers for 30 minutes. After eviction, peer exit or restart, the client restores context with the original brief and up to eight recent locally confirmed turns, keeping up to 4096 characters per delivery. The UI distinguishes this from a live continuation. Hidden model state cannot be recovered. A mismatched device, revision, harness or predecessor blocks continuation. Legacy deliveries remain readable.
-- The Git directory stays in place for a live process. The client clears its contents after each delivery and verifies a fresh checkout of the assigned commit before continuing. The original working copy and default branch remain untouched.
+- The client keeps up to four idle ACP processes for 30 minutes each. This limit applies to processes only. After eviction, peer exit or a client restart, the original client opens the same isolated profile and uses `session/resume` or `session/load` with the original ID. Only the new instruction, feedback and current work inputs are sent. Dubhive never recreates a missing session by prompting with prior turns.
+- A harness without native restore can only continue while its original process is alive. A missing local record, changed authorization, mismatched identity or failed restore stops continuation. Older history-only threads remain readable. Dispatch a new task if you want to start over.
+- Git uses the same checkout path across processes. A leftover checkout after a crash is preserved under `recovery-*/checkout` in the private session directory. The client clears its contents after each delivery and verifies a fresh checkout of the assigned commit before continuing. The original working copy and default branch remain untouched.
 
 ## Local data and recovery
 
@@ -195,7 +198,7 @@ The browser UI is loopback only. The device-only HTTPS listener is opt-in.
 
 Protect both data directories. Each client directory holds one registration. Use a separate absolute directory for another project or configuration. Set the same directory for `connect`, `service`, `status`, and `daemon start`. Only one daemon per OS user can hold a given workspace at a time.
 
-After a disconnect, the client retries with jitter and up to 30 seconds between attempts. Authorization failures slow retries to 45–60 seconds. The client resends unacknowledged receipts before polling for new work. If you see **待核对**, inspect the ticket receipts, checkout and delivered changes. The temporary session may already be gone. Dubhive does not automatically repeat a bound run. Revoking access can prevent pending work from starting, but cannot guarantee that a running agent stops.
+After a disconnect, the client retries with jitter and up to 30 seconds between attempts. Authorization failures slow retries to 45–60 seconds. The client resends unacknowledged receipts before polling for new work. If you see **待核对**, inspect the ticket receipts, checkout and delivered changes. An interrupted turn may have no valid native checkpoint. Dubhive does not automatically repeat a bound run. Revoking access can prevent pending work from starting, but cannot guarantee that a running agent stops.
 
 ## Run tests
 

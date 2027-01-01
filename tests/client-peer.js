@@ -1,8 +1,10 @@
 // Scripted peer for the CLI tests. Never evaluates a prompt or calls a model.
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
-const sessionId = crypto.randomUUID();
+const durable = process.argv[2] === 'resumable' || process.argv[5] === 'resumable';
+const saved = process.env.HOME + '/native-session';
+const sessionId = durable && existsSync(saved) ? readFileSync(saved, 'utf8') : crypto.randomUUID();
 // Delivery tests keep scripted replies and traces outside the clean checkout.
 const delivery = process.argv[2] === 'delivery';
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -16,10 +18,16 @@ for await (const line of createInterface({ input: process.stdin })) {
   }) + '\n');
   if (method === 'initialize') {
     const name = process.argv[2] === 'acp' ? 'bamboo' : 'fixture';
-    send({ id, result: { protocolVersion: 1, agentInfo: { name, version: '1' } } });
+    send({ id, result: { protocolVersion: 1, agentInfo: { name, version: '1' },
+      ...(durable && { agentCapabilities: { sessionCapabilities: { resume: {} } } }) } });
   } else if (method === 'session/new') {
+    if (durable) writeFileSync(saved, sessionId, { flag: 'wx', mode: 0o600 });
     if (mode === 'login') send({ id, error: { code: -32000, message: 'private diagnostic' } });
     else send({ id, result: { sessionId } });
+  } else if (method === 'session/resume') {
+    if (durable && sessionId === message.params.sessionId && message.params.cwd === process.cwd()) {
+      send({ id, result: {} });
+    } else send({ id, error: { code: -32002, message: 'session not found' } });
   } else if (method === 'session/prompt') {
     if (mode === 'lost') process.exit(0);
     if (mode === 'wait') continue;
