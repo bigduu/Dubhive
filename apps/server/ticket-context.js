@@ -56,7 +56,7 @@ export function ticketContexts(db,store,access,work,layout,rules) {
     const user = access.current(req)
     const source = lookup(user,id)
     const {projectId,version} = input
-    check(Object.keys(input).every(k=>['operationId','projectId','version'].includes(k)) &&
+    check(Object.keys(input).every(k=>['operationId','projectId','version','proposal'].includes(k)) &&
       (projectId===null || (typeof projectId==='string' && projectId && projectId!==WORKSPACE_SCOPE)),
       '请选择目标项目或无项目。')
     const to = projectId ?? WORKSPACE_SCOPE
@@ -74,8 +74,12 @@ export function ticketContexts(db,store,access,work,layout,rules) {
       check(!eligible.moveBlocked,eligible.moveBlocked,409)
       // Never attach the old run, project fields, assignee, or routing decision
       // to a different audience. A move alone cannot authorize a new execution.
+      const proposal = input.proposal
+      if (proposal!==undefined) check(projectId && proposal && from===WORKSPACE_SCOPE &&
+        typeof proposal.triage==='boolean','请核对项目建议。')
+      const classification = proposal && work.confirmProject(from,ticket,user,proposal)
       work.cancelTriage(from,ticket,user)
-      const next = {...ticket,projectId,version:version+1,updatedAt:now(),
+      const next = {...ticket,...classification,projectId,version:version+1,updatedAt:now(),
         columnId:manualColumn(layout.snapshot(to).boardColumns),
         goalId:null,attributes:{},assigneeId:null,assigneeName:null}
       delete next.triageDeferred
@@ -95,6 +99,7 @@ export function ticketContexts(db,store,access,work,layout,rules) {
       store.put(to,'activity',{id:crypto.randomUUID(),ticketId:id,version:next.version,kind:'edited',
         createdAt:next.updatedAt,actorId:user.id,actorName:user.name,
         body:projectId ? '将工单移入本项目，等待重新分配' : '将工单移至工作空间，等待重新分配'})
+      if (proposal?.triage) work.enqueueTriage(to,next,user,true)
       event.projects=[from,to]
       return {id,number:ticket.number,projectId,version:next.version}
     })

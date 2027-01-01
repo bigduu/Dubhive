@@ -570,6 +570,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     return plan?.name ?? target.botName
   }
   return { snapshot, command, client, recheck, portfolio, progress, subscription, previewDispatch, continuation:dispatch.continuation,
+    confirmProject:routing.confirmProject, enqueueTriage:routing.enqueue,
     cancelTriage:(p,t,user)=>routing.override(p,t,user,'工单范围已变更。'),
     holdRouting: (p, ticket, user) => routing.override(p, ticket, user, '已设置等待条件，停止自动分配。') }
 }

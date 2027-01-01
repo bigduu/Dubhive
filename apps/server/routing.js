@@ -82,6 +82,10 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
       }
     }
     const updated = write(p, next)
+    if (run.target?.kind==='project') {
+      audit(p,ticket,by,'Triage · 已更新项目归属建议。')
+      return updated
+    }
     const destination = run.target ? '「' + run.target.name + '」' : ''
     const action = { manual: '转为人工分配', failed: '分配未完成', suggested: '建议分配给', applied: '已分配给' }
     const decision = status === 'suggested' && !destination ? '建议分类，等待人工分配'
@@ -112,7 +116,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     current(harness.name, run.harness)
     current(harness.id, run.harnessId)
     if (run.status !== 'suggested') check(Date.parse(run.expiresAt) > Date.now(), '分析已超时，请手动重试。', 409)
-    return { ticket, settings }
+    return { ticket, settings:{...settings,initiator:run.actor} }
   }
 
   function refresh(p, run, batch) {
@@ -184,7 +188,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   }
 
   function readiness(p, ticket, target) {
-    if (target.kind === 'member') return ''
+    if (target.kind === 'project' || target.kind === 'member') return ''
     if (controls.intake(p).paused) return '项目已暂停接单。'
     try { planning.ready(p, ticket) }
     catch (error) { return expected(error) }
@@ -194,6 +198,8 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   // Public controls receive no model text other than its bounded rationale.
   function view(p, run, actor) {
     const { id, status, botName, reason, target, updatedAt } = run
+    if (target?.kind==='project' && !policy.permitted(p,target,actor))
+      return {id,status,botName,updatedAt,reason:'请有权限的成员确认项目归属。',canApply:false}
     const blocked = status === 'suggested' && target && (policy.permitted(p, target, actor)
       ? readiness(p, store.get(p, 'ticket', run.ticketId), target) : '你没有调用该分配目标中智能体的权限。')
     return { id, status, botName, reason: blocked ? reason + ' ' + blocked : reason, updatedAt,
@@ -220,7 +226,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     }
     check(run.target, '请手动选择分配对象。', 409)
     const target = settings.targets.find(t => t.kind === run.target.kind && t.id === run.target.id)
-    check(target, '该分配目标已失效。', 409)
+    check(target && target.kind!=='project', '该建议需要人工确认移动范围。', 409)
     check(policy.permitted(p, target, user?.id ?? run.actor), '你没有调用该分配目标中智能体的权限。', 403)
     const blocked = readiness(p, ticket, target)
     check(!blocked, blocked, 409)
@@ -239,7 +245,15 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     try {
       const { settings, ticket } = inspect(p, run)
       const result = policy.parse(summary, settings)
-      const { target, reason } = result
+      const { target } = result
+      // A free-text rationale may echo a private candidate project. Never
+      // publish such text to the whole workspace, even for a different choice.
+      const reason = settings.targets.some(t=>t.kind==='project') ? '已按工作空间分流规则分析。' : result.reason
+      if (target?.kind==='project') {
+        check(policy.permitted(p,target,run.actor),'建议项目不可用，请人工分配。',409)
+        return finish(p,{...run,...classify(ticket,result),target:publicTarget(target)},'suggested',
+          '请确认归属项目，移动后仅目标项目成员可见。',botActor(run))
+      }
       const proposal = { ...run, ...classify(ticket, result), ...(target && { target: publicTarget(target) }), reason }
       if (!target) {
         if (!changes(proposal)) return finish(p, run, 'manual', reason, botActor(run))
@@ -295,10 +309,21 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     const { mode, revision, botName, problem } = cfg
     const categorizes = !!(cfg.autoPriority || cfg.labelOptions?.length)
     if (!permissions.includes('manage')) return { triageSettings: { mode, revision, botName, problem, categorizes } }
+    cfg.targets = cfg.targets.filter(t=>t.kind!=='project' || policy.permitted(p,t,user.id))
     return { triageSettings: { ...cfg, categorizes }, triageOptions: policy.options(p, user.id) }
+  }
+
+  function confirmProject(p,ticket,user,{runId,adjustment}) {
+    const run = recent(p,ticket)
+    check(run && run.id===runId && run.status==='suggested' && run.target?.kind==='project',
+      '项目建议已更新，请刷新后重试。',409)
+    inspect(p,run)
+    check(policy.permitted(p,run.target,user.id) && policy.permitted(p,run.target,run.actor),
+      '建议项目授权已变化。',403)
+    return reviewed(run,ticket,adjustment).classification
   }
 
   const client = createRoutingClient(db, store, { inspect, refresh, finish, complete,
     prompt: policy.prompt, intake: controls.intake })
-  return { configure, enqueue, override, recheck, decide, snapshot, projection, ...client }
+  return { configure, confirmProject, enqueue, override, recheck, decide, snapshot, projection, ...client }
 }

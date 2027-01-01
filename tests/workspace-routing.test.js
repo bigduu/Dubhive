@@ -58,6 +58,31 @@ test('workspace triage dispatches a workflow without a project and inherits only
 
     const project = await admin.request('projects',{name:'统计'})
     const base = 'projects/'+project.id+'/'
+    const policy={mode:'auto',botId:router.id,botRevision:1,labelOptions:['缺陷'],autoPriority:true,
+      targets:[{kind:'project',id:project.id,hint:'统计功能归此项目'},{kind:'workflow',id:flow.id,revision:1}]}
+    await post(settings,{...policy,revision:1})
+    const request = await post('workspace/tickets',brief)
+    const suggested = await run(JSON.stringify({choice:'T1',priority:'high',labels:['缺陷'],reason:'应归统计项目'}))
+    expect(suggested.prompt).toContain('统计功能归此项目')
+    const proposal=(await board()).routing[request.id]
+    expect(proposal).toMatchObject({status:'suggested',target:{kind:'project',id:project.id}})
+    expect(await poll()).toBeNull()
+    const memberView=await member.request('board?scope=workspace')
+    expect(memberView.routing[request.id].target).toBeUndefined()
+    expect(JSON.stringify(memberView)).not.toContain(project.id)
+    await post('workspace/tickets/'+request.id+'/routing',{decision:'apply',version:1,runId:proposal.id},409)
+    const move='tickets/'+request.id+'/move'
+    const change={version:1,projectId:project.id,proposal:{runId:proposal.id,triage:false}}
+    await member.request(move,{operationId:uid(),...change},403)
+    await post(move,{...change,proposal:{runId:uid(),triage:false}},409)
+    const moved=await post(move,change)
+    expect(moved.number).toBe(request.number)
+    expect((await admin.board(project)).tickets[0]).toMatchObject({priority:'high',labels:['缺陷'],version:2})
+    expect(await poll()).toBeNull()
+    const excluded=await member.request('workspace/tickets',{operationId:uid(),...brief})
+    const hidden=await run(JSON.stringify({choice:'T1',priority:'high',labels:['缺陷'],reason:'不应采用'}))
+    expect(hidden.prompt).not.toContain('统计功能归此项目')
+    expect((await board()).routing[excluded.id].status).toBe('failed')
     const grant = b => post('library/grant',{resourceId:b.id,revision:1,targetId:project.id})
     const dispatch = {workflowId:flow.id,workflowRevision:1}
     await grant(router)

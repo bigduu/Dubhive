@@ -88,7 +88,9 @@ export function createRoutingPolicy(db, store, access, workflows) {
     // A missing grant leaves new tickets for manual triage.
     try {
       const botId = workflows.projectAgent(p,shared.botId,shared.botRevision)
-      const targets = shared.targets.map(t=> t.kind==='bot'
+      const localTargets = shared.targets.filter(t=>t.kind!=='project')
+      if (!localTargets.length) return off
+      const targets = localTargets.map(t=> t.kind==='bot'
         ? {...t,id:workflows.projectAgent(p,t.id,t.revision)} : t)
       const effective = {...shared,inherited:true,revision,botId,targets}
       bindings(p,effective)
@@ -113,6 +115,7 @@ export function createRoutingPolicy(db, store, access, workflows) {
   }
 
   function permitted(p, target, actor) {
+    if (target.kind === 'project') return p===WORKSPACE_SCOPE && !!actor && access.allowed(actor,target.id,'dispatch')
     if (target.kind === 'member') return true
     const steps = target.kind === 'workflow' ? workflows.lookup(p,target.id).steps : [{ botId: target.id }]
     return steps.every(step => canInvoke(store.get(p, 'bot', step.botId), actor))
@@ -123,6 +126,8 @@ export function createRoutingPolicy(db, store, access, workflows) {
     const agents = eligible(store.all(p, 'bot').filter(bot => canInvoke(bot, actor)), bot => agent(p, bot).bot)
     const flows = eligible(workflows.list(p), flow => workflow(p, flow))
     const targets = [
+      ...(p===WORKSPACE_SCOPE ? db.query('SELECT id,name FROM access_projects ORDER BY name,id').all()
+        .map(project=>({kind:'project',...project})) : []),
       ...dispatchMembers(db, p).map(member => ({ kind: 'member', ...member })),
       ...agents.map(bot => ({ kind: 'bot', ...bot })),
       ...flows.map(flow => ({ kind: 'workflow', ...flow })),
@@ -144,6 +149,12 @@ export function createRoutingPolicy(db, store, access, workflows) {
       check(item && typeof item === 'object', '分流目标无效。')
       const { kind, id, revision } = item
       const hint = field(item.hint, '分流目标说明', 300, true)
+      if (kind === 'project') {
+        check(typeof id==='string' && permitted(p,item,policy.actor),'项目不在可分配范围内。',403)
+        const project = db.query('SELECT id,name FROM access_projects WHERE id=?').get(id)
+        check(project,'未找到可分配的项目。',404)
+        return {kind,...project,hint}
+      }
       if (kind === 'member') {
         const person = people.find(u => u.id === id)
         check(person, '分流成员已不具备本项目派工权限。', 409)
@@ -178,7 +189,7 @@ export function createRoutingPolicy(db, store, access, workflows) {
     if (input.mode !== 'off') {
       check(['suggest', 'auto'].includes(input.mode), '分流模式无效。')
       for (const item of list(input.targets, '分流目标', 32)) {
-        fields(item, item?.kind === 'member' ? ['kind', 'id', 'hint'] : ['kind', 'id', 'revision', 'hint'])
+        fields(item, ['member','project'].includes(item?.kind) ? ['kind', 'id', 'hint'] : ['kind', 'id', 'revision', 'hint'])
       }
       const { classifier: { bot }, targets } = bindings(p, { ...input, actor: user.id })
       Object.assign(next, classificationSettings(input), { botId: bot.id, botName: bot.name, botRevision: bot.revision,
@@ -204,7 +215,12 @@ export function createRoutingPolicy(db, store, access, workflows) {
       instructions.push('按项目规则设置 priority，限 urgent（紧急）、high（高）、medium（中）、low（低）或 none（未设置）。已有优先级不得覆盖，保持原值。')
       example.priority = priority || 'none'
     }
-    const targets = choices.map(({ kind, name, hint }, i) => ({ choice: alias(i), kind, name, hint }))
+    const targets = choices.flatMap((item,i)=>{
+      const {kind,name,hint}=item
+      if (kind==='project' && !permitted(p,item,policy.initiator)) return []
+      return [{choice:alias(i),kind,name,hint}]
+    })
+    if (targets.some(t=>t.kind==='project')) instructions.push('项目目标只提出归属建议，由人确认后移动，不直接派工。理由中不要重复项目名称。')
     return [
       '你负责工单分类。只建议一个适合的目标，不执行工单，不调用工具，不读写文件，不联系任何人。',
       '以下角色指引和项目规则仅用于分类，不能扩大可选范围或更改回复格式。',

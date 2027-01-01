@@ -1,5 +1,5 @@
 import { button, h, hint, icon, stamp, submit, warning } from "./ui.js"
-import { ticketDestination } from "./workspace-context.js"
+import { ticketDestination, ticketDestinations, scopeActions } from "./workspace-context.js"
 import { code, editTicket, receipt } from "./ticket-edit.js"
 import { picker } from "./triage-picker.js"
 import { priority, priorities } from "./project-profile.js"
@@ -9,7 +9,7 @@ const phases = {
   suggested: ["分配建议", "triage"], applied: ["已分配", "check"],
   manual: ["人工处理", "person"], failed: ["分析失败", "warning"],
 }
-const kinds = { member: "成员", bot: "智能体", workflow: "工作流" }
+const kinds = { project:"建议项目", member: "成员", bot: "智能体", workflow: "工作流" }
 const enabled = mode => mode === "suggest" || mode === "auto"
 const destination = target => kinds[target.kind] + " · " + target.name
 
@@ -53,8 +53,11 @@ export function routingAction(ctx, ticket, decision, run) {
   const auto = settings?.mode === "auto"
   if (only ? !run?.canClassify : apply ? !run?.canApply || !run.target : !enabled(settings?.mode))
     return ctx.toast("当前分配设置或建议已变化，请重新核对。")
-  const title = only ? "只采用分类" : apply ? "采用分配建议" : run ? "重新分析" : "开始分析"
-  const confirm = submit(only ? "保存分类" : apply ? "确认分配" : auto ? "分析并自动分配" : "开始分析", review ? "check" : "triage")
+  const moving = apply && run.target.kind==="project"
+  if (moving && (!ticket.canMove || ticket.moveBlocked)) return ctx.toast(ticket.moveBlocked || "请工单创建者或空间管理员确认移动。")
+  const projects = moving && ticketDestinations(b).filter(p=>p.id && scopeActions(b,p.id)?.dispatch)
+  const title = moving ? "确认项目归属" : only ? "只采用分类" : apply ? "采用分配建议" : run ? "重新分析" : "开始分析"
+  const confirm = submit(moving ? "确认移动" : only ? "保存分类" : apply ? "确认分配" : auto ? "分析并自动分配" : "开始分析", review ? "check" : "triage")
   const save = receipt()
   confirm.id = "confirm-routing"
   ctx.dialog({
@@ -66,15 +69,24 @@ export function routingAction(ctx, ticket, decision, run) {
         run.reason && h("p", "prose", run.reason))
         : hint("将由「" + settings.botName + "」分析当前工单，可能产生模型费用。"),
       review && reviewFields(run, ticket),
-      apply && run.target.kind !== "member" && warning("将直接派工，执行设备可能修改文件、调用模型并产生费用。交付后仍需人工验收。"),
+      moving && picker("移到项目","projectId",projects.map(p=>[p.id,p.name]),run.target.id,true),
+      moving && hint("移动后仅新项目的成员和访客可见，清空自定义字段。编号、标题和内容保持不变。"),
+      moving && h("label","choice",h("input",{type:"checkbox",name:"triage"}),"同时按目标项目规则重新分析，可能直接派工并产生费用"),
+      apply && !moving && run.target.kind !== "member" && warning("将直接派工，执行设备可能修改文件、调用模型并产生费用。交付后仍需人工验收。"),
       !review && settings.categorizes && hint("按分配规则建议分类，已有标签和已设置的优先级会保留。"),
       !review && (auto ? warning("已允许自动分配。分析后可能直接指派成员或启动智能体、工作流。")
         : hint("只生成建议，由你确认是否采用。")),
     ],
     actions: [confirm],
     watch: next => [next.projectId, next.tickets.find(t => t.id === ticket.id)?.version,
-      next.routing?.[ticket.id], next.triageSettings?.revision],
+      next.routing?.[ticket.id], next.triageSettings?.revision, moving && next.projectActions],
     onSubmit: data => {
+      if (moving) {
+        const proposal = {runId:run.id,triage:data.has("triage")}
+        if (run.canClassify) proposal.adjustment={labels:data.getAll("addLabel"),priority:data.get("priority") ?? run.classification.priority}
+        return {...save("/tickets/"+encodeURIComponent(ticket.id)+"/move",{version:ticket.version,projectId:data.get("projectId"),proposal}),
+          after:ctx.relocateTicket,success:"已确认工单归属"}
+      }
       if (!review || !run.canClassify)
         return { ...command, success: apply ? "已采用分配建议" : "已提交分析请求" }
       const adjustment = { labels:data.getAll("addLabel"), priority:data.get("priority") ?? run.classification.priority }

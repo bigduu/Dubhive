@@ -5,6 +5,7 @@ import { picker } from "./triage-picker.js"
 
 const modes = { off: "关闭", suggest: "仅建议", auto: "自动执行" }
 const kinds = {
+  project: ["建议项目", "folder", "例如，客户端体验反馈。移动前始终需要人工确认。"],
   member: ["成员", "person", "例如，负责需求确认、价格审批"],
   bot: ["智能体", "bot", "例如，擅长排查客户端崩溃"],
   workflow: ["工作流", "workflow", "例如，需要开发、审查和测试的改动"],
@@ -15,7 +16,7 @@ const kinds = {
 function targetPicker(options, saved, workflows) {
   const count = h("span", { className: "routing-count", "aria-live": "polite" })
   const list = h("div", "routing-targets")
-  const empty = hint("未找到匹配的成员、智能体或工作流。")
+  const empty = hint("未找到匹配的项目、成员、智能体或工作流。")
   const excluded = h("p", { className: "hint", role: "status", hidden: true })
   const rows = options.map(item => {
     const { kind, name, id, revision } = item
@@ -59,6 +60,7 @@ function targetPicker(options, saved, workflows) {
   return {
     panel: h("div", "routing-picker",
       h("div", "row", h("h3", "grow", "可分配对象"), count),
+      rows.some(r=>r.kind==="project") && hint("项目仅供无项目工单选择。勾选后，分配助手可以看到候选项目名称和说明，跨项目始终先由人确认。"),
       missing.length > 0 && warning(missing.map(t => t.name).join("、") + " 已不可用，保存时将移除。"), excluded,
       rows.length > 6 && h("label", "search", icon("search"), search), list, empty),
     exclude(agentId) {
