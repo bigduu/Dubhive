@@ -113,6 +113,15 @@ export function createLibrary(db, store, access, catalog, recheck) {
   function command(user,action,data,event,origin) {
     check(user,'请先登录。',401)
     check(!user.guest,'访客只能查看已获授权的项目。',403)
+    // A personal agent can be shared before either member joins a project.
+    // Resolve only a known workspace name, never a prefix or a project roster.
+    if (action==='member') {
+      const name=typeof data.name==='string' && data.name.trim().normalize('NFC')
+      check(name && [...name].length<=100 && !/[\p{Cc}\p{Cs}]/u.test(name),'请输入完整的成员名称。')
+      const member=db.query('SELECT id,name FROM access_users WHERE name=? AND id<>? AND NOT guest AND NOT disabled')
+        .get(name,user.id)
+      return {member}
+    }
     if (action==='pair') return catalog.pair(user,origin)
     const device=/^devices\/([^/]+)\/(refresh|revoke)$/.exec(action)
     const row=device && own(user,device[1],'runtime')

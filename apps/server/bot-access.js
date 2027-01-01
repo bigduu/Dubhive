@@ -40,7 +40,7 @@ export function invocationPolicy(access, board, prior, input) {
   if (value.mode === 'members') {
     check(memberIds.length, '请至少指定一名创建者之外的成员。')
     check(memberIds.every(id => access.allowed(id, projectId, 'dispatch')),
-      '只能授权当前项目中有派工权限的成员。', 409)
+      projectId ? '只能授权当前项目中有派工权限的成员。' : '只能授权有效的工作空间成员，请重新选择。', 409)
   } else check(ids.length === 0, '请先清空指定成员。')
   return { ownerId, access: { mode: value.mode, memberIds } }
 }

@@ -41,7 +41,7 @@ async function fixture() {
     await client('report',{...receipt,status:'running',sessionMode:'new',resumable:true})
     return receipt
   }
-  return {admin,owner,colleague,deviceId,client,poll,data,save,start,async [Symbol.asyncDispose]() {
+  return {server,admin,owner,colleague,deviceId,client,poll,data,save,start,async [Symbol.asyncDispose]() {
     await server.stop()
     rmSync(home,{recursive:true,force:true})
   }}
@@ -278,4 +278,32 @@ test('member use grants are explicit, pinned, non-transferable and revocable acr
   expect((await library(colleague)).devices).toEqual([])
   await grant('runtime')
   expect((await library(colleague)).devices[0]).toMatchObject({mcp:[],skills:[]})
+})
+
+test('exact workspace member selection is independent of project grants and keeps unrelated accounts private',async()=>{
+  await using f=await fixture()
+  const {admin,owner,colleague,data,save}=f
+  const find=(actor,name,status)=>actor.request('library/member',{name},status)
+  expect((await directory(owner)).members.map(m=>m.id)).toEqual([owner.id])
+  expect(await find(owner,' 协作者 ')).toEqual({member:{id:colleague.id,name:'协作者'}})
+  for (const name of ['本人','协作','%','_','未注册']) expect(await find(owner,name)).toEqual({member:null})
+  await find(owner,'',400)
+  await find(owner,['协作者'],400)
+  expect((await directory(owner)).members.map(m=>m.id)).toEqual([owner.id])
+  const access={mode:'members',memberIds:[colleague.id]}
+  const bot=await save({...data,access,workspaceShared:true})
+  expect((await board(colleague)).bots.map(b=>b.id)).toEqual([bot.id])
+  expect((await board(admin)).bots).toEqual([])
+  const project=await admin.request('projects',{name:'项目'})
+  const visitor={name:'访客',password:uid()}
+  await admin.request('users',{...visitor,guest:true,projectId:project.id})
+  const guest=connection(f.server)
+  await find(guest,'协作者',401)
+  await guest.request('login',visitor)
+  await find(guest,'协作者',403)
+  expect(await find(owner,'访客')).toEqual({member:null})
+  expect((await board(colleague)).projects).toEqual([])
+  await admin.request('users/'+colleague.id+'/disable',{})
+  expect(await find(owner,'协作者')).toEqual({member:null})
+  await save({...data,access},409)
 })

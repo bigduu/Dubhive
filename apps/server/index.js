@@ -206,7 +206,7 @@ export function createServer({
       '访客只能查看已获授权的项目。',403)
     const moving = /^\/api\/tickets\/([^/]+)\/move$/.exec(path)
     if (moving) return tickets.move(req,moving[1],b,event)
-    const resource = /^\/api\/library\/(grant|revoke|use|unuse|pair|skills|bots|devices\/[^/]+\/(?:refresh|revoke))$/.exec(path)
+    const resource = /^\/api\/library\/(grant|revoke|use|unuse|member|pair|skills|bots|devices\/[^/]+\/(?:refresh|revoke))$/.exec(path)
     if (resource) {
       const result=library.command(user,resource[1],b,event,origin)
       if (resource[1]==='pair') {

@@ -1,4 +1,4 @@
-import { avatar, h, hint, icon } from "./ui.js"
+import { avatar, button, h, hint, icon } from "./ui.js"
 
 const titles = { project:"项目派工成员", private:"仅所有者", members:"指定成员" }
 const ownerOf = (board, id) => id === board.user.id ? "我" :
@@ -17,7 +17,7 @@ export function accessSummary(board, bot) {
 
 // Kept only for this editor, even while changing runtime. Copying a bot or
 // restoring a text draft never grants another member the original access.
-export function accessEditor(board, bot) {
+export function accessEditor(board, bot, api) {
   const ownerId = bot?.ownerId ?? board.user.id
   const selected = new Set(bot?.access?.memberIds)
   let mode = bot?.access?.mode ?? "project"
@@ -42,7 +42,7 @@ export function accessEditor(board, bot) {
       h("input", {type:"radio", name:"accessMode", value, checked:mode === value,
         onchange: () => { mode = value; update() } }),
       h("span","",label))))
-  const people = members.map(person => {
+  function option(person) {
     const input = h("input", { type:"checkbox", name:"accessMember", value:person.id, checked:selected.has(person.id) })
     input.onchange = () => {
       if (input.checked) selected.add(person.id)
@@ -50,21 +50,59 @@ export function accessEditor(board, bot) {
       update()
     }
     return { person, input, row:h("label","",avatar(person),h("span","grow truncate",person.name),input) }
-  })
-  const empty = hint(people.length ? "没有匹配的成员。" : board.workspace ? "暂无其他工作空间成员。" : "暂无其他派工成员，请先在项目中授权。")
-  empty.hidden = !!people.length
-  const placeholder = board.workspace ? "搜索工作空间成员" : "搜索派工成员"
-  const search = h("input", { type:"search", "aria-label":placeholder, placeholder,
-    onkeydown: e => { if (e.key === "Enter") e.preventDefault() } })
-  search.oninput = () => {
-    const term = search.value.trim().toLocaleLowerCase()
+  }
+  const people = members.map(option)
+  const message = hint("")
+  message.setAttribute("role","status")
+  const list = h("div","agent-access-list",people.map(p => p.row),message)
+  const placeholder = board.workspace ? "搜索成员，或输入完整用户名查找" : "搜索派工成员"
+  const search = h("input", { type:"search", "aria-label":placeholder, placeholder, autocomplete:"off",
+    onkeydown: e => {
+      if (e.key === "Enter" && !e.isComposing) {
+        e.preventDefault()
+        lookup?.click()
+      }
+    } })
+  const lookup = board.workspace ? button("查找",null,resolveMember,"light","find-agent-member") : null
+  function filter() {
+    const term = search.value.trim().normalize("NFC").toLocaleLowerCase()
     for (const {row,person} of people) row.hidden = !person.name.toLocaleLowerCase().includes(term)
-    empty.hidden = people.some(({row}) => !row.hidden)
+    message.hidden = people.some(({row}) => !row.hidden)
+    message.textContent = board.workspace ? "可用完整用户名查找其他工作空间成员。" :
+      people.length ? "没有匹配的成员。" : "暂无其他派工成员，请先在项目中授权。"
+    if (lookup) lookup.disabled = !term
+  }
+  search.oninput = filter
+  filter()
+  async function resolveMember() {
+    const name = search.value.trim()
+    const current = () => search.isConnected && search.value.trim() === name
+    lookup.disabled = true
+    try {
+      const {member} = await api("/library/member",{name})
+      if (!current()) return
+      if (!member) throw Error("未找到可添加的成员，请核对完整用户名。")
+      let entry = people.find(p => p.person.id === member.id)
+      if (!entry) {
+        entry = option(member)
+        people.unshift(entry)
+        list.prepend(entry.row)
+      }
+      filter()
+      entry.input.focus()
+    } catch (e) {
+      if (current()) {
+        message.textContent = e.message
+        message.hidden = false
+      }
+    } finally {
+      if (current()) lookup.disabled = false
+    }
   }
   const error = h("p",{ role:"alert", className:"error", hidden:true },board.workspace ? "请至少选择一名工作空间成员，或更改调用范围。" : "请至少选择一名派工成员，或更改调用范围。")
   const panel = h("div","agent-access-picker",
-    people.length > 6 && h("label","search",icon("search"),search),
-    h("div","agent-access-list",people.map(p => p.row),empty),
+    (lookup || people.length > 6) && h("div","row",h("label","search grow",icon("search"),search),lookup),
+    list,
     unavailable.length > 0 && hint(unavailable.length + (board.workspace ? " 名成员已停用，保存时从名单移除。" : " 名成员已失去派工权限，保存时从名单移除。")),error)
   const ids = () => people.filter(p => selected.has(p.person.id)).map(p => p.person.id)
   function update() {
