@@ -31,7 +31,7 @@ export function bindSession(store, project, a, { sessionId, sessionMode, resumab
   else if (!a.thread.previousId) current(sessionMode, 'new')
   else {
     check(a.nativeSessions, '旧版客户端不能续接原生会话。', 409)
-    const previous = store.get(project, 'assignment', a.thread.previousId)
+    const previous = store.get(project, kind, a.thread.previousId)
     current(threadFor(a, previous).id, a.thread.id)
     check(sessionMode === 'resumed' || (sessionMode === 'loaded' && previous.resumable),
       '本轮必须续接原生会话，不能新建或重放历史。', 409)

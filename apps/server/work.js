@@ -11,6 +11,7 @@ import { progressSnapshot } from './progress.js'
 import { createControls } from './controls.js'
 import { createRouting } from './routing.js'
 import { isRouting } from './routing-client.js'
+import { canInvoke } from './bot-access.js'
 
 const pending = ['scheduled', 'queued']
 const active = ['running', 'unknown']
@@ -79,7 +80,7 @@ export function createWork(db, store, access, workflows) {
           continue
         }
         if (a.status === 'scheduled' && Date.parse(a.runAt) <= Date.now()) update(p, a, 'queued')
-      } else if (!allowed && !a.authorityLost) {
+      } else if (!a.authorityLost && (!allowed || !canInvoke(store.get(p, 'bot', a.botId), a.actor))) {
         a.authorityLost = true
         a.notice = '派工人或设备授权已变化，原任务可能仍在执行，请核对原执行端。'
         update(p, a, 'unknown')
@@ -135,7 +136,7 @@ export function createWork(db, store, access, workflows) {
       }
       for (const ticket of tickets) {
         const selected = dispatch.continuation(p, ticket, byId.get(ticket.assignmentId),
-          (run, index) => steps.get(run + ':' + index))
+          (run, index) => steps.get(run + ':' + index), scope.user.id)
         if (selected) selected.source.canContinue = true
       }
     }
@@ -207,7 +208,7 @@ export function createWork(db, store, access, workflows) {
         manage: access.allowed(user.id, id, 'manage'),
       }
       const canReview = access.allowed(user.id, id, 'review')
-      const { routing: routes, mode } = routing.projection(id, projectActions[id].dispatch)
+      const { routing: routes, mode } = routing.projection(id, projectActions[id].dispatch, user.id)
       if (id === projectId) selectedRouting = routes
       const rows = indexed.all(user.id, id)
       const { boardColumns } = columns.snapshot(id)

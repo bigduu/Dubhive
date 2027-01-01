@@ -16,6 +16,7 @@ import { createViews } from './views.js'
 import { tableEdit } from './table.js'
 import { createArtifacts } from './artifacts.js'
 import { createNotifications } from './notifications.js'
+import { createChats } from './chats.js'
 
 const root = resolve(import.meta.dir, '../..')
 const maxJson = 2 * 1024 * 1024
@@ -58,6 +59,7 @@ export function createServer({
     catalog.invalidatePairings()
     views.unshareDeparted()
     work.recheck()
+    chats.recheck()
   })
   const views = createViews(db, access)
   const store = records(db)
@@ -68,6 +70,7 @@ export function createServer({
   const artifacts = createArtifacts(db, store, access)
 
   const layout = createColumns(store, access)
+  const chats = createChats(db, store, access, work, layout)
   const order = createOrder(store, work)
   const events = projectEvents(access, work)
 
@@ -78,7 +81,8 @@ export function createServer({
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return notifications.project({ ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
+    return notifications.project({ ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage'), state.user.id),
+      ...chats.snapshot(state),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
       ...stateWork, ...work.portfolio(state, stateWork.ticketActions), ...columns, ...workflows.snapshot(state.projectId),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
@@ -94,7 +98,7 @@ export function createServer({
         Object.assign(event, { project: auth.project, action: client[1] })
       }
       if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
-      return work.client(client[1], auth, b)
+      return chats.client(client[1], auth, b, event)
     }
     if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)
     if (path === '/api/notifications') return notifications.command(access.current(req), b)
@@ -108,6 +112,10 @@ export function createServer({
     if (personal) return work.subscription(access.current(req), p, personal[1], personal[2], b)
     const scope = access.snapshot(req, p)
     check(scope.user, '请先登录。', 401)
+    if (route.startsWith('chats/')) {
+      if (route === 'chats/ticket') Object.assign(event, { project:p, action:'tickets' })
+      return chats.command(scope, route, b)
+    }
     Object.assign(event, { project: p, action: route })
     const upload = /^tickets\/([^/]+)\/artifacts$/.exec(route)
     if (upload) return artifacts.upload(scope, upload[1], b)
@@ -127,7 +135,10 @@ export function createServer({
       if (devices) result.clientPort = devices.port
       pairingCommands(result, origin, remote)
     }
-    if (route === 'bots' || route.endsWith('/revoke')) work.recheck(p)
+    if (route === 'bots' || route.endsWith('/revoke')) {
+      work.recheck(p)
+      chats.recheck(p)
+    }
     return result
   })
 

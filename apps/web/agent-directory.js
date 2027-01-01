@@ -4,6 +4,7 @@ import { settingsButton } from "./routing-settings.js"
 import { versionOf } from "./skills.js"
 import { phases } from "./work.js"
 import { code } from "./ticket-edit.js"
+import { accessSummary } from "./agent-access.js"
 
 const address = (board, params) => "?" + new URLSearchParams({ project: board.projectId, ...params })
 const href = (b, id) => address(b, { view:"bots", ...(id && { agent:id }) })
@@ -25,7 +26,7 @@ function open(ctx, id) {
 
 function records(board) {
   const devices = new Map(board.devices.map(d => [d.id, d]))
-  const bound = bindings(board)
+  const bound = bindings(board, { includeRestricted:true })
   const histories = new Map()
   for (const a of board.assignments) {
     if (!a.botId) continue
@@ -54,7 +55,9 @@ function card(ctx, r, studio, manage) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     e.preventDefault()
     open(ctx, bot.id)
-  } }, avatar(bot), h("span", "agent-who", h("strong", "truncate", bot.name),
+  } }, avatar(bot), h("span", "agent-who", h("strong", "truncate", bot.name,
+    bot.access && bot.access.mode !== "project" && h("span",{ className:"agent-lock",
+      title:bot.canInvoke === false ? "无调用权限" : accessSummary(ctx.board,bot) }, icon("lock"))),
     bot.description && h("span", "truncate", bot.description)),
     h("span", "agent-host", h("span", "truncate", harness?.name ?? bot.harnessId ?? "尚未绑定"),
       device && h("span", "truncate", device.name)), signal(r),
@@ -126,7 +129,7 @@ function detail(ctx, r, studio, connect, back) {
   const { bot, device, harness, usable } = r
   const manage = can("manage")
   const bind = () => b.devices.some(d=>!d.revoked) ? studio({ bot }) : connect(bot.id)
-  const dispatch = usable && !device.git && can("dispatch") && !b.intake?.paused
+  const dispatch = usable && bot.canInvoke !== false && !device.git && can("dispatch") && !b.intake?.paused
   const note = !usable ? !bot.deviceId ? "草稿需绑定设备和执行端后才能派工。"
     : device?.revoked ? "原设备已撤销，请重新绑定。" : harnessState(harness)[1] || "请重新核对执行端和 MCP 授权。"
     : device.git ? "此设备只接收 Git 工作流中的任务。" : b.intake?.paused ? "项目已暂停接单。"
@@ -137,16 +140,18 @@ function detail(ctx, r, studio, connect, back) {
       manage && tool("复制智能体","copy",()=>studio({ source:bot, after:(fresh,id)=>open(fresh,id) })),
       manage && tool("编辑智能体","edit",()=>studio({ bot })),
       !usable && manage && button("绑定设备","device",bind,"primary","agent-bind"),
+      dispatch && ctx.openChat && button("发起对话","chat",()=>ctx.openChat(bot.id),"light","agent-chat"),
       dispatch && button("新建工单","plus",()=>ctx.createTicketForAgent(bot.id),"primary","agent-ticket")),
     h("header","agent-identity",avatar(bot),h("div","grow",
       h("div","row",h("h1","",bot.name),h("small","","v"+bot.revision)),bot.description && h("p","",bot.description))),
     h("div","agent-split",
       h("div","agent-main",recent(ctx,r),h("section","agent-part",h("h3","","工作指令"),h("p","prose",bot.instructions))),
       h("aside","agent-meta",h("section","agent-part",h("h3","","执行环境"),
-        h("dl","",fact("状态",signal(r)),fact("设备",device && h("a",{
+        h("dl","",fact("状态",signal(r)),fact("调用范围",accessSummary(b,bot)),fact("设备",device && h("a",{
           className:"agent-resource",href:address(b,{ view:"devices",device:device.id })
         },device.name,icon("right"))),fact("执行端",harness?.name || bot.harnessId),
           fact("工作区",device?.workspace),fact("执行位置",executionLocation(device)),fact("最近在线",stamp(device?.lastSeenAt))),
+        bot.canInvoke === false && hint("你没有该智能体的调用权限。"),
         note && hint(note),!manage && hint("配置只读，修改请联系项目管理员。")),
         resources(b,r))))
 }

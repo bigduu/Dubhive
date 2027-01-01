@@ -1,6 +1,6 @@
 import { badge, button, executionLocation, h, hint, icon, select, stamp, warning } from "./ui.js"
 import { workflowLibrary } from "./workflows.js"
-import { bindings } from "./harnesses.js"
+import { bindings, mayInvoke } from "./harnesses.js"
 
 const bound = (bots, step) => {
   const bot = bots.get(step.botId)
@@ -37,7 +37,7 @@ export function agentPreview(bot, previous) {
 
 export function workflowPicker(ctx, bots) {
   const { board: b } = ctx
-  const flows = b.workflows.filter(flow => !flow.disabled)
+  const flows = b.workflows.filter(flow => !flow.disabled && mayInvoke(b,flow))
   const selector = select("派工方式", "workflowId", [["", "单个智能体"], ...flows.map(flow =>
     [flow.id, flow.name + " · " + flow.steps.length + " 步" + (flow.id === b.workflowSettings.defaultId ? " · 项目默认" : "")])],
   b.workflowSettings.defaultId ?? "", false)
@@ -168,7 +168,7 @@ export function runTimeline(last, earlier, evidence, phases) {
 export function projectPlan(b, ticketId) {
   const current = b.tickets.find(t => t.id === ticketId)
   if (current && current.status !== "backlog") return b.assignments.find(a => a.id === current.assignmentId)?.workflow
-  return b.workflows.find(flow => flow.id === b.workflowSettings.defaultId)
+  return b.workflows.find(flow => flow.id === b.workflowSettings.defaultId && mayInvoke(b,flow))
 }
 
 export function planSummary(ctx, ticketId) {

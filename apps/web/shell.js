@@ -112,7 +112,8 @@ function dock(ctx) {
   const resource = (label, glyph, key) => shortcut(label, glyph, key, () => ctx.scope(key))
   return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间  ⌘ K", "search", () => findWork(ctx), "search-all"),
     h("div", "dock-gap"),
-    shortcut("工作", "tasks", "work", () => ctx.menu(true), !["teams","bots","devices","knowledge","scheduled","skills","cli"].includes(tab)),
+    shortcut("工作", "tasks", "work", () => ctx.menu(true), !["teams","bots","chat","devices","knowledge","scheduled","skills","cli"].includes(tab)),
+    b.projects.some(p=>b.projectActions[p.id]?.dispatch) && resource("个人对话", "chat", "chat"),
     resource("智能体", "bot", "bots"), resource("Skill", "skill", "skills"), resource("知识库", "doc", "knowledge"),
     resource("执行设备", "device", "devices"), resource("Client CLI", "terminal", "cli"),
     shortcut("已预约", "clock", "scheduled", () => navigate("scheduled")),

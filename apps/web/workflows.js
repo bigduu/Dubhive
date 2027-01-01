@@ -1,6 +1,6 @@
 import { badge, button, executionLocation, field, gitTransportName, h, hint, icon, select, submit, tool } from "./ui.js"
 import { dismiss } from "./popup.js"
-import { bindings } from "./harnesses.js"
+import { bindings, mayInvoke } from "./harnesses.js"
 
 const projectName = b => b.projects.find(p => p.id === b.projectId)?.name
 const canPublish = ctx => ctx.can("manage") && ctx.board.user.admin
@@ -67,7 +67,7 @@ export function workflowLibrary(ctx) {
   const { board: b } = ctx
   const manage = ctx.can("manage")
   const admin = canPublish(ctx)
-  const bots = bindings(b)
+  const bots = bindings(b, { includeRestricted:true })
   const settings = b.workflowSettings
   const current = b.workflows.find(f => f.id === settings.defaultId)
   const write = writer()
@@ -84,13 +84,15 @@ export function workflowLibrary(ctx) {
   const rows = b.workflows.map(flow => {
     const inactive = flow.disabled
     const first = bots.get(flow.steps[0].botId)?.device.git
+    const allowed = mayInvoke(b,flow)
     const stale = flow.steps.some(step => invalid(bots, step) || capability(step.mode, bots.get(step.botId), first))
     return h("article", { className: "wf-item", "data-workflow": flow.id },
       preview(flow, bots),
       h("div", "wf-tools",
         h("span", "wf-state grow", "v" + flow.revision, current === flow && badge("项目默认", "running"),
-          inactive && badge("已停用"), stale && badge("需更新智能体", "amber")),
-        manage && !inactive && !stale && current !== flow && command("设为默认", "default", () => setDefault(flow.id)),
+          inactive && badge("已停用"), stale && badge("需更新智能体", "amber"),
+          !allowed && ctx.can("dispatch") && badge("调用受限")),
+        manage && allowed && !inactive && !stale && current !== flow && command("设为默认", "default", () => setDefault(flow.id)),
         manage && action(button(inactive ? "编辑并恢复" : "编辑", null, () => editWorkflow(ctx, flow), "light"), "edit"),
         manage && !inactive && command("停用", "disable", () =>
           write("workflows", { id: flow.id, revision: flow.revision, disabled: true },
@@ -290,7 +292,7 @@ function editor(ctx, existing, source, shared) {
       if (stale) {
         const latest = bots.get(step.botId)
         const text = latest ? latest.name + " 已从 v" + step.botRevision + " 更新至 v" + latest.revision + "，请重新确认版本。"
-          : "原智能体的设备或执行端不可用，请重新选择。"
+          : !mayInvoke(b,step) ? "你没有原智能体的调用权限，请重新选择。" : "原智能体的设备或执行端不可用，请重新选择。"
         const status = h("p", "wf-alert", text)
         agent.lastChild.onchange = () => { status.hidden = !!agent.lastChild.value }
         row.append(status)

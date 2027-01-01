@@ -2,6 +2,7 @@ import { check, current, id, now, requireRole } from './data.js'
 import { needsTriage } from './tickets.js'
 import { createRoutingPolicy } from './routing-policy.js'
 import { createRoutingClient } from './routing-client.js'
+import { requireInvocation } from './bot-access.js'
 
 const live = new Set(['queued', 'running', 'suggested'])
 const system = { id: null, name: 'DubHive' }
@@ -53,7 +54,8 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     check(access.allowed(run.actor, p, 'dispatch'), '发起人已失去派工权限。', 403)
     // A portfolio read may contain many tickets sharing the exact same
     // workflow bindings. This cache belongs to one project in one transaction.
-    const { device, harness } = batch.binding ??= validate(p, settings)
+    const { bot, device, harness } = batch.binding ??= validate(p, settings)
+    requireInvocation(bot, run.actor)
     current(device.id, run.deviceId)
     current(harness.name, run.harness)
     current(harness.id, run.harnessId)
@@ -110,7 +112,8 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
       actor: user.id, settingsRevision: settings.revision, createdAt: at, updatedAt: at,
       expiresAt: new Date(Date.parse(at) + duration).toISOString(), status: 'queued', reason: '等待 Triage Agent 接单。' }
     try {
-      const { device, harness } = validate(p, settings)
+      const { bot, device, harness } = validate(p, settings)
+      requireInvocation(bot, user.id)
       Object.assign(run, { deviceId: device.id, harness: harness.name, harnessId: harness.id })
     } catch (error) {
       if (!automatic) throw error
@@ -134,9 +137,10 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   }
 
   // Public controls receive no model text other than its bounded rationale.
-  function view(p, run) {
+  function view(p, run, actor) {
     const { id, status, botName, reason, target, updatedAt } = run
-    const blocked = status === 'suggested' && readiness(p, store.get(p, 'ticket', run.ticketId), target)
+    const blocked = status === 'suggested' && (policy.permitted(p, target, actor)
+      ? readiness(p, store.get(p, 'ticket', run.ticketId), target) : '你没有调用该分配目标中智能体的权限。')
     return { id, status, botName, reason: blocked ? reason + ' ' + blocked : reason, updatedAt,
       ...(target && { target: publicTarget(target) }), canApply: status === 'suggested' && !blocked }
   }
@@ -148,6 +152,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     const { ticket, settings } = inspect(p, run)
     const target = settings.targets.find(t => t.kind === run.target.kind && t.id === run.target.id)
     check(target, '该分配目标已失效。', 409)
+    check(policy.permitted(p, target, user?.id ?? run.actor), '你没有调用该分配目标中智能体的权限。', 403)
     const blocked = readiness(p, ticket, target)
     check(!blocked, blocked, 409)
     const who = user ?? botActor(run)
@@ -166,7 +171,9 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
       const { target, reason } = policy.parse(summary, settings)
       if (!target) return finish(p, run, 'manual', reason, botActor(run))
       const proposal = { ...run, target: publicTarget(target), reason }
-      if (settings.mode === 'auto' && !readiness(p, ticket, target)) return apply(p, proposal)
+      if (settings.mode === 'auto' && policy.permitted(p, target, run.actor) && !readiness(p, ticket, target)) {
+        return apply(p, proposal)
+      }
       return finish(p, proposal, 'suggested', reason, botActor(run))
     } catch (error) {
       return finish(p, run, 'failed', expected(error))
@@ -192,27 +199,27 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     return view(p, apply(p, run, user))
   }
 
-  function projection(p, canDispatch) {
+  function projection(p, canDispatch, actor) {
     if (!canDispatch || !p) return { routing: {}, mode: 'off' }
     const routing = {}
     const batch = { settings: policy.settings(p) }
     for (const { body } of history.all(p)) {
       const run = refresh(p, JSON.parse(body), batch)
-      routing[run.ticketId] = view(p, run)
+      routing[run.ticketId] = view(p, run, actor)
     }
     return { routing, mode: batch.settings.mode }
   }
 
-  function snapshot({ projectId: p, permissions }) {
+  function snapshot({ projectId: p, permissions, user }) {
     if (!p || !permissions.includes('dispatch')) return {}
     const { actor, id, ...cfg } = policy.settings(p)
     if (cfg.mode !== 'off' && !cfg.problem) {
-      try { validate(p, { ...cfg, id, actor }) }
+      try { requireInvocation(validate(p, { ...cfg, id, actor }).bot, user.id) }
       catch (error) { cfg.problem = expected(error) }
     }
     const { mode, revision, botName, problem } = cfg
     if (!permissions.includes('manage')) return { triageSettings: { mode, revision, botName, problem } }
-    return { triageSettings: cfg, triageOptions: policy.options(p) }
+    return { triageSettings: cfg, triageOptions: policy.options(p, user.id) }
   }
 
   const client = createRoutingClient(db, store, { inspect, refresh, finish, complete,

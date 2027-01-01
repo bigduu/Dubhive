@@ -55,6 +55,7 @@
 .agent-card .avatar, .agent-identity .avatar { border-radius: 10px; border: 1px solid var(--border); }
 .agent-who, .agent-host { min-width: 0; display: grid; gap: 2px; text-align: left; }
 .agent-who strong { font-weight: 540; font-size: 14px; }
+.agent-lock .icon { width: 13px; height: 13px; margin-left: 6px; vertical-align: -1px; color: var(--muted); }
 .agent-host { color: var(--copy); }
 .agent-who > span, .agent-host span + span, .agent-volume, .agent-signal, .agent-job code, .agent-job time {
   color: var(--muted); font-size: 12px; font-weight: 420;

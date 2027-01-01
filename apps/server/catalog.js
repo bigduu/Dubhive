@@ -1,4 +1,5 @@
 import { registration } from './git.js'
+import { invocationPolicy, visibleBot } from './bot-access.js'
 import { inventory, selectHarness } from './harnesses.js'
 import { createProjectSkills, resolveProjectSkills } from './project-skills.js'
 import { randomBytes } from 'node:crypto'
@@ -103,7 +104,8 @@ export function createCatalog(db, store, access) {
     return true
   }
 
-  function snapshot(project, manage) {
+  function snapshot(project, manage, userId) {
+    const dispatch = access.allowed(userId, project, 'dispatch')
     const seen = new Map(db.query('SELECT device,seen FROM devices WHERE project=?').all(project)
       .map(r => [r.device, r.seen]))
     return {
@@ -113,7 +115,7 @@ export function createCatalog(db, store, access) {
         return { ...d, lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
           online: Boolean(!d.revoked && stamp && stamp > Date.now() - 20000) }
       }),
-      bots: store.all(project, 'bot').map(bot => ({ description: '', projectSkills: [], ...bot })),
+      bots: store.all(project, 'bot').map(bot => visibleBot(bot, manage, userId, dispatch)),
       projectSkills: sharedSkills.snapshot(project),
       knowledge: store.all(project, 'knowledge'),
     }
@@ -157,6 +159,7 @@ export function createCatalog(db, store, access) {
     const pins = data.projectSkills === undefined ? prior?.projectSkills : data.projectSkills
     const projectSkills = resolveProjectSkills(db, p, pins).map(({ id, revision }) => ({ id, revision }))
     return store.put(p, kind, { ...entry, deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
+      ...invocationPolicy(access, board, prior, data.access),
       description: field(description, '智能体简介', 500, true), projectSkills,
       ...(selected.id && { harnessId: selected.id }),
       instructions: field(data.instructions, 'Bot 指引', 4000), ...authorizedResources(device, data) })

@@ -164,16 +164,18 @@ function prepare(ctx, previous, ticket, move) {
     }
   }), "quiet", "dispatch-agent")
   if (!bots.size) {
+    const limited = b.bots.some(bot => bot.canInvoke === false)
+    const message = limited ? "暂无你可以调用的智能体，请联系项目管理员确认调用权限。" :
+      can("manage") ? "派工前需要将智能体绑定到可用的执行端。" : "请联系项目管理员绑定可用的执行端。"
     const target = devices.length ? "bots" : "devices"
     const configure = button(devices.length ? "配置智能体" : "注册设备", "arrow", () => navigate(target), "light")
     if (!move && ticket.canSubmit) return {
-      fields: [h("div", "agent-empty", h("span", "hint grow", "可直接提交人工交付。" +
-        (can("manage") ? "如需智能体执行，请先完成绑定。" : "项目暂无可用的智能体。")),
+      fields: [h("div", "agent-empty", h("span", "hint grow", "可直接提交人工交付。" + message),
         can("manage") && configure, makeAgent)],
       actions: [],
     }
     return {
-      fields: [warning(can("manage") ? "派工前需要将智能体绑定到可用的执行端。" : "请联系项目管理员绑定可用的执行端。"), makeAgent],
+      fields: [warning(message), makeAgent],
       actions: can("manage") ? [configure] : [],
     }
   }

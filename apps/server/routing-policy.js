@@ -2,6 +2,7 @@ import { check, current, distinct, field, list } from './data.js'
 import { compatible } from './git.js'
 import { selectHarness } from './harnesses.js'
 import { dispatchMembers } from './tickets.js'
+import { canInvoke, requireInvocation } from './bot-access.js'
 
 const reference = ({ id, name, revision }) => ({ id, name, revision })
 const alias = index => 'T' + (index + 1)
@@ -60,16 +61,22 @@ export function createRoutingPolicy(db, store, access, workflows) {
     return workflows.resolve(p, { workflowId: ref.id, workflowRevision: ref.revision })
   }
 
-  function options(p) {
+  function permitted(p, target, actor) {
+    if (target.kind === 'member') return true
+    const steps = target.kind === 'workflow' ? store.get(p, 'workflow', target.id).steps : [{ botId: target.id }]
+    return steps.every(step => canInvoke(store.get(p, 'bot', step.botId), actor))
+  }
+
+  function options(p, actor) {
     if (!p) return { agents: [], targets: [] }
-    const agents = eligible(store.all(p, 'bot'), bot => agent(p, bot).bot)
+    const agents = eligible(store.all(p, 'bot').filter(bot => canInvoke(bot, actor)), bot => agent(p, bot).bot)
     const flows = eligible(store.all(p, 'workflow'), flow => workflow(p, flow))
     const targets = [
       ...dispatchMembers(db, p).map(member => ({ kind: 'member', ...member })),
       ...agents.map(bot => ({ kind: 'bot', ...bot })),
       ...flows.map(flow => ({ kind: 'workflow', ...flow })),
     ]
-    return { agents, targets }
+    return { agents, targets: targets.filter(t => permitted(p, t, actor)) }
   }
 
   function bindings(p, policy) {
@@ -77,6 +84,7 @@ export function createRoutingPolicy(db, store, access, workflows) {
     check(['suggest', 'auto'].includes(policy.mode), '项目未启用智能分流。', 409)
     const bot = store.get(p, 'bot', policy.botId)
     current(bot.revision, policy.botRevision)
+    requireInvocation(bot, policy.actor)
     const classifier = agent(p, bot)
     const candidates = list(policy.targets, '分流目标', 32)
     check(candidates.length, '请至少选择一个分流目标。')
@@ -92,6 +100,7 @@ export function createRoutingPolicy(db, store, access, workflows) {
       }
       check(kind === 'bot' || kind === 'workflow', '请选择成员、智能体或工作流。')
       const target = kind === 'bot' ? store.get(p, 'bot', id) : workflow(p, item)
+      check(permitted(p, item, policy.actor), '你没有调用该分流目标中智能体的权限。', 403)
       if (kind === 'bot') {
         current(target.revision, revision)
         agent(p, target)
@@ -143,5 +152,5 @@ export function createRoutingPolicy(db, store, access, workflows) {
     ].join('\n')
   }
 
-  return { settings, options, configure, validate, prompt, parse }
+  return { settings, options, configure, validate, prompt, parse, permitted }
 }

@@ -33,6 +33,14 @@ Expand a project in the sidebar to see its tickets. **全部工单** lists ticke
 - To work offline from agents, use **提交人工交付** on a ticket assigned to you or unassigned. Submit the result and an optional source. Review it in **待我验收**. Returning it for changes reopens editing. Earlier evidence and the requirements for each round remain available.
 - For a separate reviewer, use an execution account with dispatch access and a second account with review access. An administrator can hold both roles. After a change to the goal, title, description or criteria, start a fresh dispatch so the agent receives the revised brief.
 
+## Private project chat and agent access
+
+Open **对话** in a project or **发起对话** on an agent. Each member can select a preferred agent per project, search conversation titles and agent names, pin, archive and restore chats. Chat requires dispatch permission and a session-capable Client on a non-Git device. Ticket jobs take priority over queued chats.
+
+Messages, replies and tool activity are private to the initiating account in DubHive. The selected device receives the prompt and has access to configured Skills and MCP tools. Account isolation does not isolate the device filesystem. **项目巡检** includes the numbers, titles, states and due dates of up to 50 recently updated open tickets. Follow-ups require the original native session. To share a reply, choose **转为工单**, review the three public fields and confirm. Each reply can create one project ticket, subject to normal Triage settings.
+
+Project managers can restrict invocation to an agent's owner or selected dispatchers. Existing agents default to project dispatchers. The first manager to restrict a legacy agent becomes its owner. Ownership never grants project permissions. Checks cover chat, direct assignment, every workflow step, Triage and continuation. Shared ticket history retains project visibility.
+
 ## Configure a project Triage Agent
 
 Open **智能体 → 分配助手** as a project manager, or choose the project from **待分配 · Triage**. Each project starts with routing off. Select a classifier bound to a non-Git device, describe the routing rules and allow up to 32 targets. Add a short specialty for each project dispatcher, direct text agent or bound workflow. Git workflows are supported. The classifier itself cannot be a target or participate in a target workflow.

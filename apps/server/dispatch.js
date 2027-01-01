@@ -1,4 +1,5 @@
 import { assignedTicket, requirements } from './tickets.js'
+import { canInvoke, requireInvocation } from './bot-access.js'
 import { checkoutPlan, compatible } from './git.js'
 import { harnessChanged, selectHarness } from './harnesses.js'
 import { hasNativeSession, returnStep, threadFor } from './threads.js'
@@ -32,8 +33,8 @@ export function createDispatch(db, store, access, workflows) {
     WHERE project=? AND kind='assignment' AND json_extract(body,'$.ticketId')=?
     AND json_extract(body,'$.workflow.runId')=? ORDER BY rowid`)
 
-  function binding(p, step, repo) {
-    const bot = store.get(p, 'bot', step.botId)
+  function binding(p, step, actor, repo) {
+    const bot = requireInvocation(store.get(p, 'bot', step.botId), actor)
     current(bot.revision, step.botRevision)
     check(bot.deviceId, '请先为智能体指定执行设备。', 409)
     const device = store.get(p, 'device', bot.deviceId)
@@ -47,8 +48,8 @@ export function createDispatch(db, store, access, workflows) {
       ...(device.git && { gitTransport: device.git.transport ?? 'local' }) }
   }
 
-  function frozenTarget(p, step, repo) {
-    const target = binding(p, step, repo)
+  function frozenTarget(p, step, actor, repo) {
+    const target = binding(p, step, actor, repo)
     current(target.deviceId, step.deviceId)
     current(target.harness, step.harness)
     if (step.harnessId) current(target.harnessId, step.harnessId)
@@ -98,8 +99,8 @@ export function createDispatch(db, store, access, workflows) {
     const plan = workflows.resolve(p, b)
     check(plan ? b.botId == null && b.botRevision == null : b.workflowRevision == null,
       '请选择工作流或单个智能体。')
-    const steps = plan?.steps.map(step => ({ ...step, ...binding(p, step) }))
-    const target = binding(p, steps?.[0] ?? { botId: b.botId, botRevision: b.botRevision })
+    const steps = plan?.steps.map(step => ({ ...step, ...binding(p, step, actor) }))
+    const target = binding(p, steps?.[0] ?? { botId: b.botId, botRevision: b.botRevision }, actor)
     const notes = distinct(list(b.knowledgeIds ?? [], '知识', 8), '知识').map(k => store.get(p, 'knowledge', k))
     check(Buffer.byteLength(JSON.stringify(notes)) <= 24000, '所选知识超过 24 KB，请减少条目。')
     if (b.knowledgeRevisions) {
@@ -128,6 +129,9 @@ export function createDispatch(db, store, access, workflows) {
   }
 
   function blocked(p, a, device) {
+    // A later step can also be a return target. A withdrawn grant cancels
+    // the whole reservation even if the operator later restores access.
+    if (!permitted(p, a, a.actor)) return '派工人已失去智能体调用权限。'
     if (a.thread?.previousId && !a.nativeSessions) return '旧版续接任务无法原生恢复，请重新派工。'
     if (harnessChanged(device, a)) return '绑定的执行端不可用或能力已变化，请重新确认。'
     if (!a.workflow && !a.thread?.previousId) return null
@@ -137,7 +141,11 @@ export function createDispatch(db, store, access, workflows) {
     return null
   }
 
-  function continuation(p, ticket, latest, stepAt) {
+  function permitted(p, a, actor) {
+    return (a.workflow?.steps ?? [a]).every(step => canInvoke(store.get(p, 'bot', step.botId), actor))
+  }
+
+  function continuation(p, ticket, latest, stepAt, actor) {
     if (!latest?.summary || latest.pendingReview || latest.authorityLost || ticket.assignmentId !== latest.id ||
         !((ticket.status === 'review' && latest.status === 'review') ||
           (ticket.status === 'backlog' && latest.status === 'rework'))) return null
@@ -149,14 +157,15 @@ export function createDispatch(db, store, access, workflows) {
     const index = flow && returnStep(flow)
     const source = flow ? stepAt(flow.runId, index) : latest
     if (!hasNativeSession(source) || source.authorityLost || source.ticketId !== ticket.id) return null
+    if (!permitted(p, latest, actor)) return null
     try {
       if (flow) {
         const plan = store.get(p, 'workflow', flow.id)
         current(plan.revision, flow.revision)
         if (plan.disabled) return null
-        for (const step of flow.steps.slice(index + 1)) frozenTarget(p, step, latest.git)
+        for (const step of flow.steps.slice(index + 1)) frozenTarget(p, step, actor, latest.git)
       }
-      const target = frozenTarget(p, flow ? flow.steps[index] : source, latest.git)
+      const target = frozenTarget(p, flow ? flow.steps[index] : source, actor, latest.git)
       current(source.harnessId, target.harnessId)
       return { source, target, index }
     } catch (error) {
@@ -170,11 +179,12 @@ export function createDispatch(db, store, access, workflows) {
       '仅可向原会话发送补充要求。')
     const instruction = field(input.instruction, '补充要求', 4000)
     const flow = latest.workflow
+    if (latest.botId) check(permitted(p, latest, actor), '你没有调用原会话智能体的权限。', 403)
     const rows = flow && results.all(p, ticket.id, flow.runId)
     const selected = continuation(p, ticket, latest, (_, index) => {
       const row = rows.findLast(item => item.step === index)
       return row && store.get(p, 'assignment', row.id)
-    })
+    }, actor)
     check(selected && selected.source.id === input.assignmentId, '原会话已变化或无法继续，请刷新后核对。', 409)
     const { source, target, index } = selected
     const prior = flow && source.id !== latest.id ? handoff(flow, rows, source) : latest.note
@@ -224,7 +234,7 @@ export function createDispatch(db, store, access, workflows) {
     const prior = results.all(p, a.ticketId, flow.runId)
     let target, resume
     try {
-      target = frozenTarget(p, next, a.git)
+      target = frozenTarget(p, next, a.actor, a.git)
       if (failed) {
         const previous = prior.findLast(row => row.step === index)
         check(previous?.summary, '原步骤没有交付。', 409)

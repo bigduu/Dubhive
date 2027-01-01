@@ -20,10 +20,19 @@ export function harnessFor(device, id) {
   return device.harnesses.find(item => item.id === (id ?? device.defaultHarnessId))
 }
 
-export function bindings(board) {
+// Workflow and column pickers must check every step, including steps after
+// an approval. The directory still needs to display device health separately.
+export function mayInvoke(board, target) {
+  const steps = target.steps ?? target.workflow?.steps ?? [target]
+  const blocked = new Set(board.bots.filter(bot => bot.canInvoke === false).map(bot => bot.id))
+  return steps.every(step => !blocked.has(step.botId))
+}
+
+export function bindings(board, { includeRestricted = false } = {}) {
   const devices = new Map(board.devices.filter(d => !d.revoked).map(d => [d.id, d]))
   const result = new Map()
   for (const bot of board.bots) {
+    if (!includeRestricted && bot.canInvoke === false) continue
     const device = devices.get(bot.deviceId)
     const harness = harnessFor(device, bot.harnessId)
     if (harness?.status === "ready" && (!bot.mcp?.length || harness.supportsMcp))

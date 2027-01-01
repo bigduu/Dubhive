@@ -1,6 +1,7 @@
 import { button, h, hint, icon, stamp, warning } from "./ui.js"
 import { execution } from "./live.js"
 import { decisionLabel, gitRecord } from "./runs.js"
+import { mayInvoke } from "./harnesses.js"
 
 const modes = { new: "新会话", resumed: "原会话续接", loaded: "原生会话恢复", restored: "从本地历史恢复（旧版）" }
 function storage(item) {
@@ -68,6 +69,7 @@ function readOnly(ctx, ticket, item) {
   if (item.pendingReview) return "请回到工单审查交付。需要修改时可选择「打回原会话修复」。"
   if (!ctx.can("dispatch")) return "需要项目派工权限才能发送消息。"
   if (ticket.status === "accepted") return "工单已验收。"
+  if (!mayInvoke(ctx.board,item)) return "继续此会话需要相应智能体的调用权限。"
   if (["queued", "scheduled", "running", "unknown"].includes(ticket.status)) return "请等当前任务结束后再继续。"
   if (item.status === "failed") return "请检查本机执行端状态，再从详情重新派工。"
   if (check(item)) return "自动检查不接收消息。"
@@ -146,7 +148,7 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
   }
   if (!groups.size) return
   const latest = history.findLast(item => item.kind !== "human")
-  const target = ctx.can("dispatch") && history.find(item => item.canContinue)
+  const target = ctx.can("dispatch") && history.find(item => item.canContinue && mayInvoke(ctx.board,item))
   const current = threadId(target || latest)
   const content = form.querySelector(".issue-fields")
   const actions = form.querySelector(".issue-actions")

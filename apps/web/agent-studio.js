@@ -3,6 +3,7 @@ import { bindings } from "./harnesses.js"
 import { chooseRuntime, runtimeSettings, studioSteps } from "./agent-runtime.js"
 import { workflowLibrary } from "./workflows.js"
 import { projectGrants } from "./skills.js"
+import { accessEditor } from "./agent-access.js"
 
 const templates = [
   { id: "review", name: "代码审查员", description: "复核变更、测试覆盖和兼容性风险。",
@@ -131,7 +132,7 @@ function completed(ctx, id, connect, open) {
   if (!saved || !ctx.can("manage")) return
   const binding = bindings(board).get(id)
   const device = binding?.device
-  const ready = binding && !device.git && !board.intake?.paused && ctx.can("dispatch")
+  const ready = binding && saved.canInvoke !== false && !device.git && !board.intake?.paused && ctx.can("dispatch")
   const action = (label, glyph, onClick, key) => button(label, glyph, onClick, "studio-next", key)
   ctx.dialog({
     title: "新建智能体", className: "agent-studio", expand: studioSteps(2),
@@ -157,6 +158,7 @@ export function agentStudio(ctx, { bot, source, deviceId, after, projectSkill, d
   const project = ctx.board.projects.find(p => p.id === ctx.board.projectId).name
   const title = bot ? "编辑智能体" : source ? "复制智能体" : "新建智能体"
   const draft = localDraft(ctx.board, bot, source)
+  const access = accessEditor(ctx.board, bot)
   const grants = new Map()
   if (deviceSkill) grants.set(JSON.stringify([deviceId, "skill", deviceSkill.id, deviceSkill.version]), true)
   const pins = new Map((bot?.projectSkills ?? []).map(s => [s.id, s.revision]))
@@ -193,19 +195,22 @@ export function agentStudio(ctx, { bot, source, deviceId, after, projectSkill, d
         h("section", "studio-section", h("h3", "", "职责与行为"), fields.behavior),
         h("section", "studio-section", h("div", "row", h("h3", "grow", "运行环境与能力"), change),
           h("div", "studio-card", runtime.fields, shared.field)),
-        hint("由项目管理员维护配置。有派工权限的成员可以使用，设备凭据保留在执行机器上。"),
+        access.field,
+        hint("由项目管理员维护配置，设备凭据保留在执行机器上。"),
       ],
       actions: [fields.status, save],
       init: form => queueMicrotask(() => form.elements.namedItem("name")?.focus({ preventScroll: true })),
-      watch: b => [b.bots.find(item => item.id === bot?.id)?.revision,
+      watch: b => [b.bots.find(item => item.id === bot?.id)?.revision, b.members,
         b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp])],
       sync: fresh => runtime.sync(fresh.board),
       onSubmit: data => {
+        const policy = access.payload()
+        if (!policy) return
         const target = runtime.payload(data)
         let savedId
         return {
           path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...fields.read(), ...target,
-            projectSkills: shared.payload() },
+            projectSkills: shared.payload(), access: policy },
           success: target.deviceId ? "智能体已保存" : "已保存项目草稿，绑定执行设备后即可派工",
           after: result => { savedId = result.id; draft.write(null) },
           reopen: fresh => {

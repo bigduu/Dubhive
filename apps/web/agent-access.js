@@ -1,0 +1,81 @@
+import { avatar, h, hint, icon } from "./ui.js"
+
+const titles = { project:"项目派工成员", private:"仅所有者", members:"指定成员" }
+const ownerOf = (board, id) => id === board.user.id ? "我" :
+  board.members?.find(person => person.id === id)?.name ?? "智能体所有者"
+
+export function accessSummary(board, bot) {
+  const mode = bot.access?.mode ?? "project"
+  if (mode === "private" && bot.ownerId === board.user.id) return "仅自己"
+  if (mode === "members" && bot.access.memberIds) {
+    const names = new Map(board.members.map(person => [person.id,person.name]))
+    const members = bot.access.memberIds.map(id => names.get(id) ?? "已失去派工权限")
+    return [ownerOf(board, bot.ownerId), ...members].join("、")
+  }
+  return titles[mode]
+}
+
+// Kept only for this editor, even while changing runtime. Copying a bot or
+// restoring a text draft never grants another member the original access.
+export function accessEditor(board, bot) {
+  const ownerId = bot?.ownerId ?? board.user.id
+  const selected = new Set(bot?.access?.memberIds)
+  let mode = bot?.access?.mode ?? "project"
+  const choices = { ...titles, private: ownerId === board.user.id ? "仅自己" : "仅所有者" }
+  const members = board.members.filter(person => person.id !== ownerId)
+  const unavailable = [...selected].filter(id => !members.some(person => person.id === id))
+  const owner = ownerId === board.user.id ? "你" : ownerOf(board, ownerId)
+  const info = hint("")
+  const count = h("small", { "aria-live":"polite" })
+  const options = h("div", { className:"agent-access-modes", role:"radiogroup", "aria-label":"调用范围" },
+    Object.entries(choices).map(([value, label]) => h("label","",
+      h("input", {type:"radio", name:"accessMode", value, checked:mode === value,
+        onchange: () => { mode = value; update() } }),
+      h("span","",label))))
+  const people = members.map(person => {
+    const input = h("input", { type:"checkbox", name:"accessMember", value:person.id, checked:selected.has(person.id) })
+    input.onchange = () => {
+      if (input.checked) selected.add(person.id)
+      else selected.delete(person.id)
+      update()
+    }
+    return { person, input, row:h("label","",avatar(person),h("span","grow truncate",person.name),input) }
+  })
+  const empty = hint(people.length ? "没有匹配的成员。" : "暂无其他派工成员，请先在项目中授权。")
+  empty.hidden = !!people.length
+  const search = h("input", { type:"search", "aria-label":"搜索派工成员", placeholder:"搜索派工成员",
+    onkeydown: e => { if (e.key === "Enter") e.preventDefault() } })
+  search.oninput = () => {
+    const term = search.value.trim().toLocaleLowerCase()
+    for (const {row,person} of people) row.hidden = !person.name.toLocaleLowerCase().includes(term)
+    empty.hidden = people.some(({row}) => !row.hidden)
+  }
+  const error = h("p",{ role:"alert", className:"error", hidden:true },"请至少选择一名派工成员，或更改调用范围。")
+  const panel = h("div","agent-access-picker",
+    people.length > 6 && h("label","search",icon("search"),search),
+    h("div","agent-access-list",people.map(p => p.row),empty),
+    unavailable.length > 0 && hint(unavailable.length + " 名成员已失去派工权限，保存时从名单移除。"),error)
+  const ids = () => people.filter(p => selected.has(p.person.id)).map(p => p.person.id)
+  function update() {
+    error.hidden = true
+    panel.hidden = mode !== "members"
+    count.textContent = panel.hidden ? "" : "已选 " + ids().length + " 人"
+    info.textContent = mode === "project" ? "项目中有派工权限的成员可以通过对话、工单和工作流调用。" :
+      (mode === "private" ? "仅限" + owner + "调用。" : owner + "和下列选中的成员可以调用。") +
+      "仍需项目派工权限。项目工单和交付物沿用原有可见范围。"
+  }
+  update()
+  return {
+    field: h("section","studio-section",h("div","row",h("h3","grow","调用权限"),count),
+      h("div","studio-card agent-access",options,info,panel)),
+    payload() {
+      const memberIds = mode === "members" ? ids() : []
+      if (mode === "members" && !memberIds.length) {
+        error.hidden = false
+        error.scrollIntoView({block:"center"})
+        return null
+      }
+      return { mode, memberIds }
+    },
+  }
+}
