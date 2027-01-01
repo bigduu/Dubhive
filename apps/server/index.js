@@ -58,7 +58,7 @@ export function createServer({
   const board = db.transaction((req, selected) => {
     const state = access.snapshot(req, selected)
     if (!state.user) return state
-    const stateWork = work.snapshot(state.projectId)
+    const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'))
     const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return { ...state, ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),

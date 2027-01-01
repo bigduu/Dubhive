@@ -2,13 +2,15 @@ import { evidence } from './git.js'
 import { harnessChanged } from './harnesses.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 import { createDispatch } from './dispatch.js'
+import { bindSession, retainSession, threadFor } from './threads.js'
 import { createColumns, manualColumn } from './columns.js'
 import { progressSnapshot } from './progress.js'
 
 const pending = ['scheduled', 'queued']
 const active = ['running', 'unknown']
 const hasRoute = flow => flow.index + 1 < flow.steps.length || flow.steps[flow.index].onFailure != null
-const publicAssignment = ({ prompt, claimId, actor, ...visible }) => visible
+const publicAssignment = ({ prompt, claimId, actor, sessions, sessionId, ...visible }) =>
+  !sessions && sessionId ? { ...visible, sessionId } : visible
 
 export function createWork(db, store, access, workflows) {
   const dispatch = createDispatch(db, store, access, workflows)
@@ -74,10 +76,23 @@ export function createWork(db, store, access, workflows) {
     }
   }
 
-  function snapshot(p) {
+  function snapshot(p, canDispatch) {
     if (p) reconcile(p)
-    return { goals: store.all(p, 'goal'), tickets: store.all(p, 'ticket'),
-      assignments: store.all(p, 'assignment').map(publicAssignment) }
+    const tickets = store.all(p, 'ticket')
+    const assignments = store.all(p, 'assignment')
+    if (canDispatch) {
+      const byId = new Map(assignments.map(a => [a.id, a]))
+      const steps = new Map()
+      for (const a of assignments) {
+        if (a.summary && a.workflow) steps.set(a.workflow.runId + ':' + a.workflow.index, a)
+      }
+      for (const ticket of tickets) {
+        const selected = dispatch.continuation(p, ticket, byId.get(ticket.assignmentId),
+          (run, index) => steps.get(run + ':' + index))
+        if (selected) selected.source.canContinue = true
+      }
+    }
+    return { goals: store.all(p, 'goal'), tickets, assignments: assignments.map(publicAssignment) }
   }
 
   // Match the partial busy index so a live refresh skips the project's history.
@@ -140,7 +155,7 @@ export function createWork(db, store, access, workflows) {
 
   function command(board, path, input) {
     const { projectId: p, permissions, user } = board
-    const match = /^tickets\/([^/]+)\/(dispatch|review|cancel|stop)$/.exec(path)
+    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop)$/.exec(path)
     check(match || path === 'goals' || path === 'tickets', '操作不存在。', 404)
     requireRole(permissions, match?.[2] === 'review' ? 'review' : 'dispatch')
     if (path === 'goals') return store.put(p, 'goal', { id: id(), title: field(input.title, '目标', 160) })
@@ -149,7 +164,9 @@ export function createWork(db, store, access, workflows) {
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
       if (match[2] === 'dispatch') return publicAssignment(dispatch.start(p, t, input, user.id, board))
+      if (match[2] === 'continue') check(t.assignmentId, '此工单还没有可继续的派工。', 409)
       const a = store.get(p, 'assignment', t.assignmentId)
+      if (match[2] === 'continue') return publicAssignment(dispatch.followUp(p, t, a, input, user.id))
       if (match[2] === 'stop') {
         check(a.workflow && active.includes(a.status) && !a.handoffStopped &&
           hasRoute(a.workflow), '当前没有可停止的后续交接。', 409)
@@ -172,21 +189,33 @@ export function createWork(db, store, access, workflows) {
     })
   }
 
-  function poll(p, device, advertised = true) {
+  // A claim can outlive a Bot edit. Check again before the client binds its
+  // session, without preventing an already bound execution from reporting.
+  function launchBlocked(p, a, device) {
+    if (a.sessionId) return false
+    return a.thread?.previousId ? !!dispatch.blocked(p, a, device) : harnessChanged(device, a)
+  }
+
+  function poll(p, device, advertised, sessions) {
     const items = reconcile(p, device.id)
     // Keep an active claim exclusive, including across a client downgrade.
     // Legacy clients can take the oldest queued default job only.
-    const eligible = a => advertised || !a.harnessId || a.harnessId === device.defaultHarnessId
+    const eligible = a => (advertised || !a.harnessId || a.harnessId === device.defaultHarnessId) &&
+      (sessions || (!a.thread?.previousId && !a.sessions))
     const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued' && eligible(x))
     if (!a || !eligible(a)) return { job: null }
-    const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || (!a.sessionId && harnessChanged(device, a))
+    const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || launchBlocked(p, a, device)
     return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
+      ...(!revoked && sessions && (!a.claimId || a.sessions) && {
+        thread: a.thread ?? threadFor(a), retainSession: retainSession(a.workflow),
+        ...(a.instruction && { instruction: a.instruction }),
+      }),
       ...(!revoked && a.harnessId && { harnessId: a.harnessId }),
       ...(!revoked && a.git && { git: a.git }), revoked, prompt: revoked ? '' : a.prompt, skills: revoked ? [] : a.skills, mcp: revoked ? [] : a.mcp } }
   }
 
   function client(operation, { project: p, device }, b) {
-    if (operation === 'poll') return poll(p, device, !!b.harnesses)
+    if (operation === 'poll') return poll(p, device, !!b.harnesses, b.sessions === true)
     check(['start', 'progress', 'report'].includes(operation), '操作不存在。', 404)
     const a = store.get(p, 'assignment', b.id)
     check(a.deviceId === device.id, '没有此派工。', 404)
@@ -208,13 +237,22 @@ export function createWork(db, store, access, workflows) {
     }
 
     if (operation === 'start') {
-      check(a.sessionId || !harnessChanged(device, a), '执行端已变化，请重新确认。', 409)
-      if (a.status === 'running' && a.claimId === claimId) return { ok: true }
+      const sessions = b.sessions === true
+      check(sessions || !a.thread?.previousId, '请使用支持会话续接的客户端。', 409)
+      check(!launchBlocked(p, a, device), '执行端已变化，请重新确认。', 409)
+      if (a.status === 'running' && a.claimId === claimId) {
+        current(!!a.sessions, sessions)
+        return { ok: true }
+      }
       check(a.status === 'queued' && Date.parse(a.expiresAt) > Date.now() && !a.claimId &&
-        (poll(p, device).job?.id === a.id ||
-          (a.harnessId === device.defaultHarnessId && !b.harnessId && poll(p, device, false).job?.id === a.id)),
+        (poll(p, device, true, sessions).job?.id === a.id ||
+          (a.harnessId === device.defaultHarnessId && !b.harnessId && poll(p, device, false, sessions).job?.id === a.id)),
       '该工作未轮到或已取消。', 409)
       if (b.harnessId !== undefined) current(b.harnessId, a.harnessId)
+      if (sessions) {
+        a.sessions = true
+        a.thread ??= threadFor(a)
+      }
       Object.assign(a, { claimId, startedAt: now() })
       update(p, a, 'running')
       return { ok: true }
@@ -244,13 +282,13 @@ export function createWork(db, store, access, workflows) {
     if (b.status === 'running') {
       check(a.status === 'running' && !device.revoked && access.allowed(a.actor, p, 'dispatch'),
         '当前派工已停止接收启动请求。', 409)
-      check(a.sessionId || !harnessChanged(device, a), '执行端已变化，请重新确认。', 409)
-      if (a.sessionId) current(a.sessionId, sessionId)
-      else store.put(p, 'assignment', { ...a, sessionId })
+      check(!launchBlocked(p, a, device), '执行端已变化，请重新确认。', 409)
+      bindSession(store, p, a, b)
       return { ok: true }
     }
     check(b.status === 'completed', '状态不正确。')
     current(a.sessionId, sessionId)
+    if (b.sessionMode !== undefined) current(a.sessionMode, b.sessionMode)
     const summary = field(b.summary, '交付正文', 262144)
     const git = evidence(device, a, b.git)
     if (a.summary) {
