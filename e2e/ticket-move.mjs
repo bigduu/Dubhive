@@ -61,7 +61,7 @@ test("ticket links survive moves across authorized audiences and Triage creates 
   assert.equal(await scope.innerText(),a.name)
   assert.equal(new URL(page.url()).searchParams.get("project"),a.id)
   await page.reload()
-  await el(".triage-list .empty button").click()
+  await el(".triage-list .empty").getByRole("button", { name:"新建工单", exact:true }).click()
   assert.equal(await input("projectId").inputValue(),a.id)
   const title = "更新权限说明"
   await input("title").fill(title)

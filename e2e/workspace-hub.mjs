@@ -1,3 +1,4 @@
+import { pick } from "./helpers/picker.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
@@ -70,7 +71,7 @@ test("unfiled queue, shared dynamic view, comment search, existing member grant 
   const manage=button(el(".team-member").filter({hasText:profile.name}),"管理")
   await manage.click()
   await el("#member-join").click()
-  await input("projectId").selectOption(project.id)
+  await pick(modal,"加入项目", project.name)
   await submit()
   const other=await browser.newPage()
   const login=async()=>assert.equal((await other.request.post(url+"/api/login",{data:profile})).status(),200)
