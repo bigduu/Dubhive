@@ -135,7 +135,8 @@ export function syncRouting(ctx, ticket, host) {
   const box = host.querySelector(".ticket-routing")
   if (!box) return
   const { triageSettings: settings, routing } = ctx.board
-  const run = routing?.[ticket.id]
+  const last = routing?.[ticket.id]
+  const run = last?.status==="manual" && ticket.status!=="backlog" ? null : last
   const key = JSON.stringify([run, settings?.revision, ticket.needsTriage])
   if (box.key === key) return
   box.key = key

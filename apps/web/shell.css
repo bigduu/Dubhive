@@ -155,4 +155,9 @@ main {
 #rail .doc-shortcut small { color: var(--muted); margin-left: auto; max-width: 44%; }
 #rail .doc-shortcut span { min-width: 0; }
 
-.finder .search-excerpt { display:block; color:var(--muted); margin-top:3px; font-size:12px; }
+dialog.finder { width:min(680px,95vw); }
+.finder .search-copy { min-width:0; text-align:left; }
+.finder .search-title { display:block; }
+.finder .search-excerpt { display:block; white-space:normal; color:var(--muted); margin-top:3px; font-size:12px; line-height:1.55; }
+.finder .result { padding:9px 10px; align-items:baseline; }
+.finder mark { color:var(--ink); background:var(--active); border-radius:4px; font-weight:600; }

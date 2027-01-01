@@ -10,7 +10,7 @@ import { verifyStageMove } from './stage-move.js'
 import { bindSession, retainSession, returnStep, threadFor } from './threads.js'
 import { createColumns, manualColumn } from './columns.js'
 import { laneOf } from './order.js'
-import { progressSnapshot } from './progress.js'
+import { progressReader, progressSnapshot } from './progress.js'
 import { createControls } from './controls.js'
 import { runtimeSeen } from './runtime-pool.js'
 import { createRouting } from './routing.js'
@@ -174,16 +174,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
       goals: store.all(p, 'goal'), tickets, assignments: deliveries }
   }
 
-  // Match the partial busy index so a live refresh skips the project's history.
-  const running = db.query(`SELECT id, json_extract(body,'$.ticketId') ticketId,
-    json_extract(body,'$.status') status, json_extract(body,'$.startedAt') startedAt,
-    json_extract(body,'$.progress') progress FROM entities INDEXED BY busy
-    WHERE project=? AND kind='assignment' AND json_extract(body,'$.status') IN ('running','unknown')
-    AND json_extract(body,'$.status')='running'`)
-
-  function progress(p) {
-    return running.all(p).map(row => ({ ...row, progress: JSON.parse(row.progress) }))
-  }
+  const progress = progressReader(db)
 
   const indexed = db.query(`SELECT t.scope projectId,t.id, json_extract(t.body,'$.title') title,
     f.subscribed, f.readVersion,

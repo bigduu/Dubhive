@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { openJournal } from '../apps/cli/journal.js'
 import { execute, setup } from '../apps/cli/service.js'
 import { createServer } from '../apps/server/index.js'
-import { createWork } from '../apps/server/work.js'
+import { progressReader } from '../apps/server/progress.js'
 import { connection } from './http.js'
 
 function workspace() {
@@ -18,7 +18,7 @@ function workspace() {
     get url() { return server.url },
     running(project) {
       using db = new Database(join(home, 'space.sqlite'), { readonly: true })
-      return createWork(db).progress(project.id)
+      return progressReader(db)(project.id)
     },
     async restart() {
       await server.stop()

@@ -32,10 +32,18 @@ export function navigation(text, glyph, action, active) {
   return el
 }
 
-function ticketButton(ctx, names, row, action) {
-  return button([point(row), h("code", "", code(row)), h("span","truncate grow",row.title,
-      row.excerpt && h("span","search-excerpt truncate",(row.notice ? "评论 · " : "")+row.excerpt)),
-    h("span", "truncate result-context", names.get(row.projectId))], null, action ?? (() => ctx.openTicket(row)), "result")
+function highlighted(text, term) {
+  if (!term) return text
+  const at = text.toLowerCase().indexOf(term.toLowerCase())
+  if (at < 0) return text
+  return [text.slice(0,at), h("mark","",text.slice(at,at+term.length)), text.slice(at+term.length)]
+}
+
+function ticketButton(names, row, action, term) {
+  return button([point(row), h("code", "", code(row)), h("span","grow search-copy",
+      h("span","truncate search-title",highlighted(row.title,term)),
+      row.excerpt && h("span","search-excerpt", row.notice && "评论 · ",highlighted(row.excerpt,term))),
+    h("span", "truncate result-context", names.get(row.projectId))], null, action, "result")
 }
 
 export function findWork(ctx, initial = "") {
@@ -67,7 +75,7 @@ export function findWork(ctx, initial = "") {
     const group=(title,rows,render)=>{
       if (rows.length) results.append(h("small","",title),...rows.map(render))
     }
-    group(term?"工单":"最近更新",tickets,row=>ticketButton(ctx,names,row,open(event=>ctx.openTicket(row,"board",event))))
+    group(term?"工单":"最近更新",tickets,row=>ticketButton(names,row,open(event=>ctx.openTicket(row,"board",event)),term))
     group("项目",projects,p=>button(h("span","truncate",p.name),"folder",open(()=>activate(p.id)),"result"))
     group("智能体",agents,a=>button(h("span","truncate",a.name),"bot",open(async()=>{
       await ctx.navigate("agents")
@@ -79,11 +87,17 @@ export function findWork(ctx, initial = "") {
     if (!results.childElementCount) results.append(hint(term ? "没有匹配的结果" : "暂无最近工单"))
     results.scrollTop=0
   }
-  input.oninput = draw
-  input.onkeydown = event => {
-    if (event.isComposing) return
-    if (event.key === "Enter") { event.preventDefault(); results.querySelector("button")?.click() }
-    if (event.key === "ArrowDown") results.querySelector("button")?.focus()
+  let pending = draw()
+  input.oninput = () => { pending=draw() }
+  input.onkeydown = async event => {
+    if (event.isComposing || !["Enter","ArrowDown"].includes(event.key)) return
+    event.preventDefault()
+    const revision = generation
+    await pending
+    if (!input.isConnected || revision !== generation || document.activeElement !== input) return
+    const first=results.querySelector("button")
+    if (event.key === "Enter") first?.click()
+    else first?.focus()
   }
   results.onkeydown = event => {
     if (!["ArrowUp", "ArrowDown"].includes(event.key)) return
@@ -93,7 +107,6 @@ export function findWork(ctx, initial = "") {
     const target = rows[index] ?? input
     target.focus()
   }
-  draw()
   dialog({ title: "搜索工作空间", fields: [input, results], className: "finder",
     watch: next => [next.projects, next.workIndex], live: fresh => findWork(fresh, input.value) })
 }

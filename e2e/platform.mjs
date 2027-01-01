@@ -250,7 +250,7 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   assert.equal(await page.locator('#rail').isVisible(), false);
   assert.equal(await page.locator('#dock').isVisible(), true);
   await page.locator('#hamburger').click();
-  await page.locator('.tree-row .tool').click();
+  await page.getByRole('button', {name:'展开或收起「Release」的工单',exact:true}).click();
   await page.locator('.branches button').click();
   await decision.waitFor();
   await page.locator('#return-ticket').click();
