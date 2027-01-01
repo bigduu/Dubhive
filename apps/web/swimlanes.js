@@ -1,6 +1,7 @@
+import { workspaceTicket } from "./ticket-entry.js"
 import { h, icon, select, submit, tool } from "./ui.js"
 import { priorities, priority } from "./project-profile.js"
-import { editTicket, receipt } from "./ticket-edit.js"
+import { receipt } from "./ticket-edit.js"
 import { laneControls } from "./columns.js"
 
 const groups = [["assignee", "负责人 / 智能体"], ["stage","流程阶段"], ["bot", "执行智能体"], ["priority", "优先级"], ["goal", "目标"], ["parent","父工单"]]
@@ -111,7 +112,8 @@ export function swimBoard(ctx, columns, heading, cards) {
       column.changeRow = (item, id) => state.group === "stage" ?
         { error: "流程阶段跟随真实交付自动更新。" } : changeRow(ctx, item, rows.find(r => r.id === id))
       const add = ctx.can("dispatch") && column.stage === "backlog" && row.defaults &&
-        tool("在「" + row.name + "」添加工单", "plus", () => editTicket(ctx, null, { ...row.defaults, columnId: column.id }))
+        tool("在「" + row.name + "」添加工单", "plus", () =>
+          workspaceTicket(ctx, ctx.board.projectId, { goalId:ctx.filters.goalId, ...row.defaults, columnId:column.id }))
       cells.append(h("div", { className: "lane " + column.stage, "data-lane": column.id, "data-row": row.id },
         column.cards.length ? cards(row.cells, column) : h("p", "lane-empty", "—"), add))
     }

@@ -1,4 +1,3 @@
-import { ticketFiles } from "./ticket-files.js"
 import { ticketCode } from "./ticket-code.js"
 import { button, choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
 import { fieldInputs, readFields } from "./ticket-fields.js"
@@ -100,12 +99,11 @@ export function ticketText(ticket) {
 export function editTicket(ctx, ticket, options = {}) {
   const text = ticketText(ticket)
   const editor = ticketEditor(ctx, ticket, text, options)
-  if (!editor) return
   const { title, description, acceptance } = text
-  const { owner, status, attachments, priority, dueDate, message, plan, more, prior } = editor.controls
+  const { owner, priority, more, prior } = editor.controls
   ctx.dialog({ ...editor, fields: [unscoped(ctx.board.projectId) && hint("无项目 · 工作空间所有成员可见"),
-    ticket ? [title, description] : [description, title], acceptance, message,
-    h("div", "ticket-edit-grid", status, owner, priority, dueDate), attachments?.fields, attachments?.files, plan, more, prior] })
+    title, description, acceptance,
+    h("div", "ticket-edit-grid", owner, priority), more, prior] })
 }
 
 // Project-specific controls, dispatch preview and serialization are shared
@@ -114,7 +112,6 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const { board, filters } = ctx
   const command = receipt()
   const workspace = unscoped(board.projectId)
-  const attachments = ticket ? null : options.attachments ?? ticketFiles(ctx)
   const manual = (board.boardColumns ?? []).filter(c => c.stage === "backlog" && !c.hidden)
   const owners = (board.members ?? []).map(m => [m.id, m.name])
   if (ticket?.assigneeId && !owners.some(([id]) => id === ticket.assigneeId))
@@ -157,25 +154,24 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
     h("div","",labelInput,suggestions?.length>0 && h("div","row",suggestions)),
     !workspace && select("所属目标","goalId",[["","未归类"],...board.goals.map(g=>[g.id,g.title])],goalId ?? "",false),
     candidates.length>0 && parent, fieldInputs(board,ticket))
-  const more = ticket ? planning : h("details",{className:"ticket-option",open:!!(options.parentId || options.columnId || goalId)},
+  const more = ticket ? planning : h("details",{className:"ticket-option",open:!!(options.parentId || goalId)},
     h("summary","",icon("calendar"),"更多属性",h("span","",workspace ? "开始日期、标签与关联" : "开始日期、标签、目标与关联"),icon("chevron")),planning)
   const dispatch = !ticket ? createDispatch(board, owner, acceptance, save, prior) : null
   if (options.botId) {
     if (!dispatch || !Array.from(owner.lastChild.options).some(o => o.value === "bot:" + options.botId))
-      return ctx.toast("当前智能体暂时无法接单，请检查运行时和接单设置。")
+      throw Error("当前智能体暂时无法接单，请检查运行时和接单设置。")
     owner.lastChild.value = "bot:" + options.botId
     owner.lastChild.dispatchEvent(new Event("change",{bubbles:true}))
   }
   return {
     title: ticket ? "编辑工单" : "新建工单", eyebrow: ticket && code(ticket), wide: true,
     className: ticket ? "" : "ticket-compose",
-    controls: { owner, status, attachments, message, dueDate: !ticket && dueDate, plan: dispatch?.panel, more, prior,
+    controls: { owner, status, message, dueDate: !ticket && dueDate, plan: dispatch?.panel, more, prior,
       priority: select("优先级", "priority", Object.entries(priorities), ticket?.priority || options.priority || "none") },
     actions: [save],
     init: form => {
       if (!ticket) {
         compose(form, save)
-        if (!options.attachments) { attachments.target(board.projectId); attachments.mount(form) }
         const column = form.elements.columnId
         if (column && manual.some(c=>c.handoff)) {
           let applied
@@ -239,7 +235,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
       if (!values.title.trim()) delete values.title
       values.routingRevision = board.triageSettings?.revision
       dispatch?.apply(values)
-      const files = attachments.value()
+      const files = options.attachments.value()
       if (files) values.attachments = files
       const success = values.dispatch ? "已创建工单并派工" : values.assigneeId || automatic ? "工单已创建" : "已创建工单，进入待分配收件箱"
       return { ...command("tickets", values), success }

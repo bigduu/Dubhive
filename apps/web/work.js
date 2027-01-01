@@ -1,3 +1,4 @@
+import { workspaceTicket } from "./ticket-entry.js"
 import { badge, block, button, choice, empty, executionLocation, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
 import { agentPreview, decisionLabel, gitRecord, requiresRework, planPreview, resources, runTimeline, stepLabel, workflowPicker } from "./runs.js"
 import { execution, liveCard } from "./live.js"
@@ -49,7 +50,8 @@ export function createGoal({ dialog, filters }) {
   })
 }
 
-export const createTicket = (ctx, goalId, columnId) => editTicket(ctx, null, { goalId, columnId })
+export const createTicket = (ctx, goalId = ctx.filters.goalId, columnId) =>
+  workspaceTicket(ctx, ctx.board.projectId, { goalId, columnId })
 
 function goals(ctx) {
   const { board: b, can, filters, navigate } = ctx
