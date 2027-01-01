@@ -21,6 +21,20 @@ const timedOut = () => failure('TIMEOUT', 'ACP 响应超时，请核对原客户
 const disconnected = () => failure('DISCONNECTED', 'ACP 客户端已断开，未收到完整回执。');
 const tooLarge = () => failure('LIMIT', 'ACP 消息超过大小限制，未送验。');
 const login = () => failure('AUTH', '请先在本机客户端完成登录或更新授权。');
+const resumeFailed = () => failure('RESUME', '执行端无法恢复原生会话，未创建新会话。请在本机核对会话记录和工作区。');
+
+function validSessionId(id) {
+  return typeof id === 'string' && id && id.trim() === id && [...id].length <= 160 &&
+    id.isWellFormed() && !/[\x00-\x1f\x7f]/.test(id);
+}
+
+function resumeMethod(capabilities) {
+  // Prefer opening without a transcript replay. Never switch methods after
+  // an explicit open has been attempted, even if the agent advertises both.
+  const resume = capabilities?.sessionCapabilities?.resume;
+  if (resume === true || (resume && typeof resume === 'object' && !Array.isArray(resume))) return 'session/resume';
+  if (capabilities?.loadSession === true) return 'session/load';
+}
 
 function visible(item) {
   const audience = item?.annotations?.audience;
@@ -114,8 +128,10 @@ function progress(turn, update) {
 // Only the local client supplies the trusted executable and fixed argv. A
 // conversation owns one process, one private home and one ACP session, even
 // when its peer disconnects between prompts. It never reconnects implicitly.
-export function acpConversation(client, workspace, { mcpServers = [], searchPath } = {}) {
+export function acpConversation(client, workspace, { mcpServers = [], searchPath, storage, resumeId } = {}) {
   const { command, args = [], id: kind } = client;
+  const persistent = storage !== undefined;
+  let resumable = false;
   let home, child, closed, closing, pending, sessionId, turn;
   let sequence = 0, total = 0;
 
@@ -192,7 +208,13 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       return;
     }
     if (!pending || owner !== pending.id || id !== pending.id || method !== undefined) throw invalid();
-    if (error !== undefined) throw rpcError(error);
+    if (error !== undefined) {
+      const reason = rpcError(error);
+      if (reason.code === 'ACP_RPC' && (pending.method === 'session/load' || pending.method === 'session/resume')) {
+        throw resumeFailed();
+      }
+      throw reason;
+    }
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw invalid();
     pending.resolve(result);
     pending = undefined;
@@ -205,7 +227,11 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
         !Array.isArray(mcpServers)) {
       throw failure('CONFIG', '请检查本机 ACP 的启动命令、参数和工作区。');
     }
-    home = sessionHome(client, searchPath ?? client.searchPath);
+    if (persistent && (typeof storage !== 'string' || !isAbsolute(storage) || storage.includes('\0'))) {
+      throw failure('CONFIG', '请核对本机 ACP 会话存储目录。');
+    }
+    if (resumeId !== undefined && (!persistent || !validSessionId(resumeId))) throw resumeFailed();
+    home = sessionHome(client, searchPath ?? client.searchPath, storage);
     const { env } = await home.catch(() => { throw failure('ISOLATION', '无法创建隔离的 ACP 会话目录，未启动执行端。'); });
     checkAlive();
     const startError = () => failure('START', '无法启动 ACP 客户端，请检查本机安装和工作区。');
@@ -246,11 +272,24 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     if (mcpServers.length && typeof name === 'string' && name.toLowerCase() === 'bamboo') {
       throw failure('MCP', 'Bamboo ACP 不接受本次任务指定的 MCP 连接。');
     }
-    ({ sessionId } = await request('session/new', { cwd: workspace, mcpServers,
-      ...(kind === 'claude' && { _meta: { claudeCode: { options: { persistSession: false } } } }),
-    }));
-    if (typeof sessionId !== 'string' || !sessionId || sessionId.trim() !== sessionId || [...sessionId].length > 160 ||
-        !sessionId.isWellFormed() || /[\x00-\x1f\x7f]/.test(sessionId)) throw invalid();
+    const method = resumeMethod(init.agentCapabilities);
+    resumable = persistent && !!method;
+    const params = { cwd: workspace, mcpServers,
+      ...(kind === 'claude' && { _meta: { claudeCode: { options: { persistSession: persistent } } } }),
+    };
+    if (resumeId === undefined) {
+      ({ sessionId } = await request('session/new', params));
+      if (!validSessionId(sessionId)) throw invalid();
+    } else {
+      if (!method) throw failure('RESUME', '此执行端未声明原生会话恢复能力，未创建新会话。');
+      const result = await request(method, { ...params, sessionId: resumeId });
+      if ((result.sessionId !== undefined && result.sessionId !== resumeId) ||
+          (result.cwd !== undefined && result.cwd !== workspace)) throw resumeFailed();
+      sessionId = resumeId;
+      // load can emit history until its reply. Only session/prompt owns live
+      // updates. Drain already queued output with no request owning it.
+      await delay(0);
+    }
     return info;
   }
 
@@ -284,7 +323,7 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       // Bind each new job to the existing session before local checks or
       // delivery. Cancellation during either hook must prevent later sends.
       checkAlive();
-      await onSession?.(sessionId);
+      await onSession?.(sessionId, { resumable });
       checkAlive();
       if (beforePrompt) {
         text += '\n\n' + await beforePrompt();
