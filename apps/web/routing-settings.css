@@ -7,7 +7,7 @@
   display: flex; gap: 5px; flex-wrap: wrap; align-items: center;
 }
 .routing-label-editor {
-  border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px;
+  border: 1px solid var(--border); border-radius: var(--radius-control); padding: 5px 8px;
   background: var(--field);
 }
 .routing-label-editor:focus-within { border-color: var(--focus); box-shadow: 0 0 0 2px var(--wash); }
@@ -19,10 +19,14 @@
   background: transparent; border: none; box-shadow: none; outline: none; font-size: 13px;
 }
 .routing-label-chip, .routing-label-matches .quiet {
-  gap: 5px; min-height: 24px; padding: 3px 7px; border-radius: 6px;
+  gap: 5px; min-height: 24px; padding: 3px 9px; border-radius: var(--radius-chip);
   font-size: 12px; overflow-wrap: anywhere; white-space: normal;
 }
 .routing-label-chip { background: var(--active); }
+@supports (field-sizing: content) {
+  .routing-settings textarea { resize: none; field-sizing: content; }
+  .routing-settings textarea[name=instructions] { min-height: 80px; max-height: 200px; }
+}
 .routing-label-chip:hover { box-shadow: inset 0 0 0 1px var(--muted); }
 .routing-labels .icon { height: 12px; width: 12px; color: var(--muted); }
 .routing-label-matches:empty { display: none; }

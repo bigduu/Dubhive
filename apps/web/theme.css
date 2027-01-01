@@ -52,6 +52,10 @@
 }
 
 :root[data-theme] {
+  --radius-control: 10px;
+  --radius-menu: 13px;
+  --radius-option: 8px;
+  --radius-chip: 999px;
   --copy: color-mix(in srgb, var(--ink) 77%, var(--muted));
   --wash: color-mix(in srgb, var(--accent) 9%, var(--panel));
   --focus: color-mix(in srgb, var(--accent) 73%, var(--border));
@@ -65,13 +69,35 @@
 /* Inputs and actions */
 input, select, textarea, .filters select, #login input {
   background-color: var(--field); color: var(--ink); border-color: var(--border);
-  border-radius: 6px; box-shadow: none;
+  border-radius: var(--radius-control); box-shadow: none;
 }
 input:not([type=checkbox]):focus, textarea:focus, select:focus, #login input:focus {
   border-color: var(--focus); box-shadow: 0 0 0 2px var(--wash);
 }
-input[type=checkbox] { accent-color: var(--control); }
-.primary, .light, .danger, .quiet, .tool, #login .primary { border-radius: 6px; }
+input[type=checkbox] { accent-color: var(--control); padding: 0; }
+/* Keep the native input for interaction and retain system high-contrast rendering.
+   View display toggles have their own sliding thumb. */
+@media (forced-colors: none) {
+  input[type=checkbox]:not(:where(.display-line *)) {
+    appearance: none; position: relative; border-radius: 5px;
+    background: var(--field); border: 1px solid var(--faint);
+    &:enabled:hover { border-color: var(--control); }
+    &:disabled { opacity: .45; cursor: not-allowed; }
+    &:is(:checked, :indeterminate) {
+      background: var(--control); border-color: var(--control); color: var(--on-control);
+    }
+    &:checked::before, &:indeterminate::before {
+      content: ""; position: absolute; left: 50%; top: 50%;
+      width: 5px; height: 9px; border: solid currentColor; border-width: 0 2px 2px 0;
+      transform: translate(-50%, -60%) rotate(45deg);
+    }
+    &:indeterminate::before {
+      width: 8px; height: 2px; border: none; border-radius: 1px;
+      background: currentColor; transform: translate(-50%, -50%);
+    }
+  }
+}
+.primary, .light, .danger, .quiet, .tool, #login .primary { border-radius: var(--radius-control); }
 .primary, #login .primary { color: var(--on-control); background: var(--control); box-shadow: none; }
 .primary:not(:disabled):hover, #login .primary:hover { background: color-mix(in srgb, var(--control) 90%, var(--on-control)); }
 .light { color: var(--ink); background: var(--panel); border-color: var(--border); }
@@ -136,7 +162,7 @@ progress::-moz-progress-bar { background: var(--accent); }
 
 /* Editors, device pairing and dispatch evidence */
 dialog, .dialog-head, .dialog-foot { background: var(--panel); color: var(--ink); }
-dialog { border-radius: 11px; box-shadow: 0 0 0 1px var(--border), 0 16px 55px #0003; }
+dialog { border-radius: 17px; box-shadow: 0 0 0 1px var(--border), 0 16px 55px #0003; }
 dialog::backdrop { background: var(--overlay); backdrop-filter: none; }
 .choices, .choice + .choice, .note-choice + .note-choice, .ids, .decision, .evidence { border-color: var(--border); }
 .preview, .evidence, .connect-step .command { background: var(--layer); }

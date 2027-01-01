@@ -66,12 +66,12 @@
 .triage-project h2 { padding-block:6px; }
 .triage-row.deferred { grid-template-columns:64px minmax(0,1fr) auto; }
 .triage-tag, .triage-column { font-size:12px; color:var(--muted); max-width:112px; flex:none; }
-.triage-tag { border:1px solid var(--line); padding:1px 6px; border-radius:6px; }
+.triage-tag { border:1px solid var(--line); padding:1px 7px; border-radius:var(--radius-chip); }
 .triage-properties { display:grid; grid-template-columns:minmax(0, 1.45fr) minmax(0,1fr); gap:14px; }
-.triage-tag-editor { display:flex; flex-wrap:wrap; align-items:center; gap:5px; border:1px solid var(--border); border-radius:7px; background:var(--field); padding:5px 7px; }
+.triage-tag-editor { display:flex; flex-wrap:wrap; align-items:center; gap:5px; border:1px solid var(--border); border-radius:var(--radius-control); background:var(--field); padding:5px 7px; }
 .triage-tag-editor:focus-within { border-color:var(--focus); }
 .triage-tags { display:contents; }
-.triage-tag-editor .triage-chip { background:var(--active); padding:3px 7px; font-size:12px; overflow-wrap:anywhere; min-height:24px; }
+.triage-tag-editor .triage-chip { border-radius:var(--radius-chip); background:var(--active); padding:3px 7px; font-size:12px; overflow-wrap:anywhere; min-height:24px; }
 .triage-chip .icon, .triage-suggestions .icon { width:12px; height:12px; }
 .triage-tag-editor input, .triage-tag-editor input:focus { border:0; outline:none; box-shadow:none; padding:3px; font-size:13px; flex:1 1 140px; min-width:100px; height:26px; background:none; }
 .triage-suggestions { display:flex; flex-wrap:wrap; gap:4px; }

@@ -22,12 +22,15 @@
 .routing-picker h3 { font-size: 13px; letter-spacing: 0; }
 .routing-picker .search { max-width: none; }
 .routing-count { font-variant-numeric: tabular-nums; }
-.routing-targets { max-height: min(32dvh, 286px); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; }
-.routing-targets:not(:empty) { border: 1px solid var(--line); border-radius: 8px; }
-.routing-target + .routing-target { border-top: 1px solid var(--line); }
-.routing-target { padding-inline: 11px; }
-.routing-target:has(:checked) { background: var(--layer); }
-.routing-target:hover { background: var(--hover); }
+.routing-targets { max-height: min(34dvh, 360px); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+.routing-targets:not(:empty) {
+  border: 1px solid var(--border); border-radius: calc(var(--radius-control) + 5px);
+  padding: 4px; display: flex; flex-direction: column; gap: 4px;
+}
+.routing-target { flex: none; padding-inline: 10px; border-radius: var(--radius-control); }
+.routing-target:has(:checked) { background: var(--hover); }
+.routing-target:has(:checked) textarea { border-radius: var(--radius-option); }
+.routing-target:hover:has(:enabled) { background: var(--active); }
 .routing-target label {
   display: flex; gap: 9px; align-items: center; cursor: pointer;
   font-size: 13px; font-weight: 510; min-height: 39px;
@@ -97,10 +100,11 @@
 .routing-changes { margin:6px 0 0 20px; font-size:12px; color:var(--muted); }
 .routing-tag, .routing-checks label {
   color:var(--copy); background:var(--panel); border:1px solid var(--border);
-  border-radius:6px; padding:2px 7px; max-width:100%; overflow-wrap:anywhere;
+  border-radius:var(--radius-chip); padding:2px 9px; max-width:100%; overflow-wrap:anywhere;
 }
-.routing-checks label { cursor:pointer; padding:6px 9px; }
-.routing-checks label:has(:checked) { background:var(--layer); color:var(--ink); }
+.routing-checks label { cursor:pointer; padding:6px 12px 6px 8px; gap:7px; }
+.routing-checks input[type=checkbox] { margin:0; border-radius:50%; }
+.routing-checks label:has(:checked) { background:var(--active); color:var(--ink); }
 .routing-tag .icon { flex:none; color:var(--muted); }
 .routing-review { display:grid; gap:12px; min-width:0; }
 .routing-review .hint { overflow-wrap:anywhere; }
