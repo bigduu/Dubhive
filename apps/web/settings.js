@@ -1,3 +1,4 @@
+import { memberDirectory } from "./team.js"
 import { avatar, badge, block, button, choice, empty, executionLocation, field, filterBox, gitTransportName, h, hint, icon,
   listRow, select, stamp, submit, tool, warning } from "./ui.js"
 import { authHint, harnessFor, harnessPicker, harnessState, inventory } from "./harnesses.js"
@@ -14,7 +15,8 @@ const ref = item => item ? { id: item.id, revision: item.revision } : {}
 const gitLabel = device => device.git && device.git.repository + "@" + device.git.base.slice(0, 8)
 const destination = d => [d.name, d.machine, d.workspace, !d.harnesses && d.harness, d.git && gitTransportName(d), gitLabel(d)].filter(Boolean).join(" / ")
 
-function teams({ board, dialog }) {
+function teams(ctx) {
+  const { board, dialog } = ctx
   const addUser = () => dialog({
     title: "新建成员",
     fields: [
@@ -31,7 +33,7 @@ function teams({ board, dialog }) {
       fields: [
         field("团队名称", "name", { value: team?.name ?? "" }),
         choices("团队成员", board.users.map(user =>
-          choice("memberIds", user.id, !!team?.memberIds.includes(user.id), user.name))),
+          choice("memberIds", user.id, !!team?.memberIds.includes(user.id), user.name, user.disabled && "已停用"))),
         team ? warning("变更会同步影响本团队参与的所有项目。移出成员后，其他团队或个人授权仍有效。")
           : hint("创建后由各项目管理员单独设置团队角色。")],
       watch: b => b.teams.find(item => item.id === team?.id),
@@ -41,19 +43,7 @@ function teams({ board, dialog }) {
       }, success: "团队已保存" }),
     })
   }
-  return [
-    h("div", "page-heading", h("h1", "", "成员与团队"),
-      h("div", "actions", button("新建成员", "person", addUser, "light", "new-user"),
-        button("新建团队", "plus", () => configure(), "primary", "new-team"))),
-    block("团队", "团队可参与多个项目。各项目的访问范围由项目管理员单独授权。"),
-    board.teams.length ? group(board.teams.map(team =>
-      listRow("group", team.name, board.users.filter(user => team.memberIds.includes(user.id))
-        .map(user => user.name).join("、") || "暂无成员", button("编辑", "edit", () => configure(team)))))
-      : empty("group", "还没有团队", "把共同参与项目的成员编入团队，方便集中授权。"),
-    block("空间成员", "空间管理员可以维护团队和成员。项目内容只向已授权的成员开放。"),
-    group(board.users.map(user => h("div", "list-row", avatar(user), h("strong", "grow", user.name),
-      user.id === board.user.id && badge("本人"), badge(user.admin ? "空间管理员" : "成员", user.admin ? "green" : "")))),
-  ]
+  return memberDirectory(ctx, roles, addUser, configure)
 }
 
 function access({ board, dialog }) {
@@ -71,7 +61,7 @@ function access({ board, dialog }) {
         .filter(([key]) => kind !== "team" || key !== "owner")
         .map(([key, values]) => new Option(values[0], key, false, grant?.role === key)))
       role.onchange()
-      const users = options[kind].filter(item => !board.grants.some(g => g.subjectId === item.id && g.subjectType === kind))
+      const users = options[kind].filter(item => !item.disabled && !board.grants.some(g => g.subjectId === item.id && g.subjectType === kind))
       picker.replaceChildren(new Option(users.length ? "请选择" : "没有可添加的对象", ""),
         ...users.map(item => new Option(item.name, item.id)))
     }
@@ -101,8 +91,8 @@ function access({ board, dialog }) {
     group(board.grants.map(grant => {
       const team = grant.subjectType === "team"
       const subject = options[grant.subjectType].find(item => item.id === grant.subjectId)
-      return listRow(team ? "group" : "person", subject?.name ?? "未知成员", team ? "团队授权" : "个人授权",
-        badge(roles[grant.role][0], "green"), tool("调整角色", "edit", () => update(grant)),
+      return listRow(team ? "group" : "person", subject?.name ?? "未知成员", team ? "团队授权" : subject?.disabled ? "账号已停用" : "个人授权",
+        badge(roles[grant.role][0], subject?.disabled ? "" : "green"), !subject?.disabled && tool("调整角色", "edit", () => update(grant)),
         tool("撤销授权", "cross", () => update(grant, true)))
     })),
     block("角色说明"),

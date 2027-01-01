@@ -4,8 +4,11 @@ import { agents } from "./live.js"
 import { projectPlan } from "./runs.js"
 import { workflow } from "./columns.js"
 import { bindings } from "./harnesses.js"
+import { code, due, editTicket } from "./ticket-edit.js"
+import { priority } from "./project-profile.js"
+import { ticketActivity } from "./ticket-activity.js"
 
-export const issueCode = ticket => "D-" + String(ticket.number).padStart(3, "0")
+export const issueCode = code
 
 export function ticketUrl(row) {
   const url = new URL(location.href)
@@ -33,7 +36,11 @@ export function ticketProperties(ctx, ticket) {
   const p = b.projects.find(p => p.id === b.projectId)
   const goal = b.goals.find(g => g.id === ticket.goalId)
   const current = b.assignments.find(a => a.id === ticket.assignmentId)
+  const human = current?.kind === "human"
   const item = (name, value) => h("div", "issue-prop", h("span", "hint", name), value)
+  const edit = (name, focus, content) => item(name, ticket.canEdit
+    ? button(content, null, () => editTicket(ctx, ticket, { focus }), "resource", "change-" + focus)
+    : content)
   const link = (name, glyph, tab) => button(h("span", "truncate", name), glyph, () => ctx.navigate(tab), "resource")
   const assign = () => {
     ctx.closeModal()
@@ -42,20 +49,26 @@ export function ticketProperties(ctx, ticket) {
     else if (select) select.focus()
     else document.querySelector("#dispatch-agent")?.click()
   }
-  const canAssign = ctx.can("dispatch") && (ctx.can("manage") || bindings(b).size > 0)
+  const canAssign = ticket.canEdit && ticket.acceptance && !ticket.blockedBy?.length && (ctx.can("manage") || bindings(b).size > 0)
   return h("aside", "properties issue-side",
     h("h2", "", "属性"),
     item("状态", h("span", "row", h("i", "point " + ticket.status), ticketState(b, ticket))),
+    edit("负责人", "assigneeId", h("span", "truncate", ticket.assigneeName || "未指派")),
+    edit("优先级", "priority", priority(ticket.priority || "none")),
+    edit("截止日期", "dueDate", due(ticket) ?? "未设置"),
+    human ? item("提交人", h("span", "truncate", current.submitterName)) :
     item("智能体", current ? link(current.botName, "bot", "bots") : canAssign ?
       button("未分配", "bot", assign, "resource unassigned")
       : "未分配"),
     item("项目", link(p.name, "folder", "overview")),
-    item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
-    item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),
-    current && item("执行设备", link(current.deviceName, "device", "devices")),
+    human ? item("交付方式", "人工交付") :
+      item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
+    ticket.canEdit ? edit("目标", "goalId", h("span", "truncate", goal?.title || "未归类"))
+      : item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),
+    current?.deviceName && item("执行设备", link(current.deviceName, "device", "devices")),
     (current?.machine || current?.git) && item("执行位置", executionLocation(current)),
-    current && item("执行端", current.harness),
-    current && item("派工时间", stamp(current.createdAt)),
+    current?.harness && item("执行端", current.harness),
+    current && item(human ? "提交时间" : "派工时间", stamp(current.createdAt)),
     current?.runAt && item("预约时间", stamp(current.runAt)),
     h("div", "rule"), hint("创建于 " + stamp(ticket.createdAt)), hint("更新于 " + stamp(ticket.updatedAt)))
 }
@@ -65,13 +78,20 @@ export function ticketPage(ctx, ticket) {
   const key = JSON.stringify([ctx.board.projectId, ticket.id, ctx.board.permissions, config.watch(ctx.board)],
     (name, value) => name === "progress" ? undefined : value)
   const previous = document.querySelector("#ticket-detail")
-  if (previous?.key === key) return previous
+  if (previous?.key === key) {
+    const chip = previous.querySelector(".issue-fields > .ticket-attributes .ticket-due")
+    if (chip && previous.day !== ctx.board.calendarDay) chip.replaceWith(due(ticket))
+    previous.day = ctx.board.calendarDay
+    previous.syncActivity(ctx.board)
+    return previous
+  }
   const fail = h("p", { className: "error", role: "alert", hidden: true })
   const fields = h("fieldset", "", h("h1", "", ticket.title),
     h("section", "issue-fields", config.fields),
     h("footer", { className: "issue-actions", hidden: !config.actions.length },
       fail, h("div", "actions", config.actions)))
   const form = h("form", { id: "ticket-detail", key }, fields)
+  form.day = ctx.board.calendarDay
   form.onsubmit = event => {
     event.preventDefault()
     if (fields.disabled || form.threads?.open) return
@@ -84,6 +104,7 @@ export function ticketPage(ctx, ticket) {
     }
   }
   config.init?.(form)
+  ticketActivity(ctx, ticket, form, previous)
   config.threads?.(form, previous)
   return form
 }

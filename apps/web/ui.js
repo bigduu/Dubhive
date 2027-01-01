@@ -12,6 +12,9 @@ export function h(tag, props = {}, ...children) {
 }
 
 const paths = {
+  pause: "M7 5h3v14H7zM14 5h3v14h-3z",
+  play: "M6 4l13 8-13 8z",
+  stop: "M6 6h12v12H6z",
   chat: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5",
   more: "M4 12h.8M11.6 12h.8M19.2 12h.8",
   expand: "M14 4h6v6m0-6L4 20m0-6v6h6",

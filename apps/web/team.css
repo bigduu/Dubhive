@@ -1,0 +1,40 @@
+/* Match the compact sign-in surface in both themes. */
+.auth-links { display: flex; gap: 6px; justify-content: center; margin-top: 14px; }
+#login .auth-links .quiet { color: var(--accent); min-height: 36px; }
+#login .auth-links .quiet:hover { background: var(--wash); }
+.auth-received { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--blue); }
+.team-view { max-width: 880px; margin: 0 auto 42px; }
+.team-view .section-head { margin: 28px 0 12px; }
+.team-view .section-head h2 { font-size: 15px; }
+.team-view .list-row { padding: 11px 15px; gap: 12px; }
+.team-view .team-member .avatar { width: 31px; height: 31px; font-size: 13px; }
+.team-member strong, .team-tile strong { font-weight: 560; font-size: 14px; overflow-wrap: anywhere; }
+.team-member small { font-weight: 400; color: var(--muted); margin-left: 7px; }
+.team-member .hint { margin-top: 1px; font-size: 12px; }
+.team-spacer { width: 46px; }
+.team-scope { color: var(--copy); display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.team-scope strong { display: inline-block; overflow-wrap: anywhere; margin-left: 10px; font-weight: 400; color: var(--muted); }
+.team-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(248px, 100%), 1fr)); gap: 12px; }
+.team-tile { padding: 10px 15px 14px; min-width: 0; }
+.team-tile .row { gap: 9px; }
+.team-people { display: flex; align-items: center; padding-top: 14px; min-height: 40px; }
+.team-people .avatar { width: 26px; height: 26px; font-size: 12px; border: 2px solid var(--panel); }
+.team-people .avatar + .avatar { margin-left: -6px; }
+.team-people .avatar + .hint { margin-left: 8px; }
+.team-copy { display: flex; gap: 8px; align-items: center; }
+.team-copy input { min-width: 0; flex: 1; font-size: 13px; }
+.team-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+.team-pair .field { min-width: 0; }
+.team-pair select { max-width: 100%; }
+.member-tools { display: grid; gap: 4px; }
+.member-tools .member-option { font-size: 14px; justify-content: start; gap: 10px; padding: 12px; }
+.member-tools .member-option:hover { background: var(--active); }
+.member-option .icon:last-child { margin-left: auto; color: var(--muted); }
+#member-disable { color: var(--red); }
+@media (max-width: 560px) {
+  .team-view .list-row { padding: 10px; gap: 8px; }
+  .team-member .badge { font-size: 11px; }
+  .team-spacer { display: none; }
+  .team-pair { grid-template-columns: 1fr; }
+  .team-scope strong { display: block; margin: 4px 0; }
+}

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createProjectProfiles } from "./projects.js";
+import { createMembership } from "./membership.js";
 
 const roles = new Map([
   ["owner", ["view", "manage", "dispatch", "review"]],
@@ -7,7 +8,8 @@ const roles = new Map([
   ["reviewer", ["view", "review"]],
   ["viewer", ["view"]],
 ]);
-const cookieName = "dubhive_session";
+const secure = request => new URL(request.url).protocol === "https:";
+const cookieName = request => secure(request) ? "__Host-dubhive_session" : "dubhive_session";
 const lifetime = 12 * 60 * 60;
 const passwordOptions = { algorithm: "argon2id", memoryCost: 19456, timeCost: 2 };
 const routes = new Set(["/api/setup", "/api/login", "/api/logout", "/api/users", "/api/teams", "/api/projects"]);
@@ -25,26 +27,29 @@ function nameOf(value) {
 }
 
 function publicUser(row) {
-  return { id: row.id, name: row.name, admin: Boolean(row.admin) };
+  return { id: row.id, name: row.name, admin: Boolean(row.admin), ...(row.disabled && { disabled: true }) };
 }
 
 function digest(token) {
   return createHash("sha256").update(token).digest("hex");
 }
 
+function sessionDigest(request, token) {
+  return digest(secure(request) ? "team:" + token : token);
+}
+
 function cookieKey(request) {
-  const prefix = cookieName + "=";
+  const prefix = cookieName(request) + "=";
   const values = (request.headers.get("cookie") || "").split(";")
     .map(item => item.trim()).filter(item => item.startsWith(prefix));
   if (values.length !== 1) return null;
   const token = values[0].slice(prefix.length);
-  return /^[a-f0-9]{64}$/.test(token) ? digest(token) : null;
+  return /^[a-f0-9]{64}$/.test(token) ? sessionDigest(request, token) : null;
 }
 
 function sessionResponse(request, body, token = "") {
-  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
-  const cookie = cookieName + "=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
-    (token ? lifetime : 0) + secure;
+  const cookie = cookieName(request) + "=" + token + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" +
+    (token ? lifetime : 0) + (secure(request) ? "; Secure" : "");
   return Response.json(body, { headers: { "Set-Cookie": cookie, "Cache-Control": "no-store" } });
 }
 
@@ -82,22 +87,32 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       PRIMARY KEY(projectId,subjectType,subjectId)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS access_subjects ON access_grants(subjectType,subjectId,projectId);
-    CREATE TEMP VIEW IF NOT EXISTS access_effective_roles AS
-      SELECT projectId, subjectId AS userId, role FROM access_grants WHERE subjectType='user'
-      UNION ALL
-      SELECT g.projectId, m.userId, g.role FROM access_grants g
-        JOIN access_members m ON g.subjectType='team' AND g.subjectId=m.teamId
-        WHERE g.role<>'owner';
     CREATE TABLE IF NOT EXISTS access_changes (
       seq INTEGER PRIMARY KEY, at TEXT NOT NULL, actorId TEXT NOT NULL,
       action TEXT NOT NULL, targetId TEXT NOT NULL, details TEXT NOT NULL
     ) STRICT;
   `);
 
+  const columns = db.query("PRAGMA table_info(access_users)").all();
+  for (const col of ["disabled", "authRevision"]) {
+    if (!columns.some(c => c.name === col)) db.exec("ALTER TABLE access_users ADD COLUMN " + col + " INTEGER NOT NULL DEFAULT 0");
+  }
+  db.exec(`CREATE TEMP VIEW IF NOT EXISTS access_effective_roles AS
+    SELECT g.projectId, u.id AS userId, g.role FROM access_grants g
+      JOIN access_users u ON g.subjectType='user' AND g.subjectId=u.id AND NOT u.disabled
+    UNION ALL
+    SELECT g.projectId, m.userId, g.role FROM access_grants g
+      JOIN access_members m ON g.subjectType='team' AND g.subjectId=m.teamId
+      JOIN access_users u ON u.id=m.userId AND NOT u.disabled
+      WHERE g.role<>'owner'`);
   const projectProfiles = createProjectProfiles(db);
+  const membership = createMembership(db, {
+    allowed, requireUser, grant, signIn, sessionResponse, record, permissionsChanged, nameOf, validatePassword, passwordOptions,
+  });
 
   function permissionsChanged() {
     projectProfiles.clearDepartedLeads();
+    membership.prune();
     onPermissionsChanged();
   }
 
@@ -114,7 +129,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     const key = cookieKey(request);
     if (!key) return null;
     const row = db.query(`SELECT u.id,u.name,u.admin FROM access_sessions s
-      JOIN access_users u ON u.id=s.userId WHERE s.digest=? AND s.expiresAt>?`).get(key, Date.now());
+      JOIN access_users u ON u.id=s.userId WHERE s.digest=? AND s.expiresAt>? AND NOT u.disabled`).get(key, Date.now());
     return row && publicUser(row);
   }
 
@@ -129,8 +144,15 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     const now = Date.now();
     const token = randomBytes(32).toString("hex");
     db.query("DELETE FROM access_sessions WHERE digest=? OR expiresAt<=?").run(cookieKey(request), now);
-    db.query("INSERT INTO access_sessions VALUES(?,?,?)").run(digest(token), user.id, now + lifetime * 1000);
+    db.query("INSERT INTO access_sessions VALUES(?,?,?)").run(sessionDigest(request, token), user.id, now + lifetime * 1000);
     return sessionResponse(request, user, token);
+  }
+
+  function validatePassword(password) {
+    if (typeof password !== "string" || !password.trim() || /[\0\p{Cs}]/u.test(password) ||
+        [...password].length < 8 || [...password].length > 128) {
+      fail(400, "口令长度应为 8 至 128 个字符");
+    }
   }
 
   async function account(request, path, data) {
@@ -139,15 +161,16 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     if (setup && !needsSetup()) fail(409, "空间已初始化，请登录");
     const name = nameOf(data.name);
     const { password } = data;
-    if (typeof password !== "string" || !password.trim() || /[\0\p{Cs}]/u.test(password) ||
-        [...password].length < 8 || [...password].length > 128) {
-      fail(400, "口令长度应为 8 至 128 个字符");
-    }
+    validatePassword(password);
     if (path === "/api/login") {
-      const row = db.query("SELECT * FROM access_users WHERE name=?").get(name);
+      const row = db.query("SELECT * FROM access_users WHERE name=? AND NOT disabled AND passwordHash<>''").get(name);
       if (!row) await Bun.password.hash(password, passwordOptions);
       if (!row || !await Bun.password.verify(password, row.passwordHash)) fail(401, "用户名或口令错误");
-      return db.transaction(() => signIn(request, publicUser(row))).immediate();
+      return db.transaction(() => {
+        if (!db.query("SELECT 1 FROM access_users WHERE id=? AND authRevision=? AND NOT disabled")
+          .get(row.id, row.authRevision)) fail(401, "登录信息已变更，请重新登录");
+        return signIn(request, publicUser(row));
+      }).immediate();
     }
     // Hash outside the write transaction. Re-check setup and the caller after
     // the asynchronous work so concurrent requests cannot create two admins.
@@ -157,7 +180,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       const user = { id: randomUUID(), name, admin: setup };
       const actor = setup ? user : requireUser(request, true);
       if (db.query("SELECT 1 FROM access_users WHERE name=?").get(name)) fail(409, "用户名已存在");
-      db.query("INSERT INTO access_users VALUES(?,?,?,?)").run(user.id, name, hash, Number(setup));
+      db.query("INSERT INTO access_users(id,name,passwordHash,admin) VALUES(?,?,?,?)").run(user.id, name, hash, Number(setup));
       record(actor, "user.created", user.id);
       return setup ? signIn(request, user) : Response.json(user);
     }).immediate();
@@ -186,7 +209,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     // Owners can select names for grants. Only space admins or a team's own
     // members see its membership, including when the team has project access.
     const directory = Number(manager || user.admin);
-    const users = db.query(`SELECT id,name,admin FROM access_users WHERE ? OR id=? OR id IN (
+    const users = db.query(`SELECT id,name,admin,disabled FROM access_users WHERE ? OR id=? OR id IN (
       SELECT userId FROM access_members WHERE teamId IN (
         SELECT teamId FROM access_members WHERE userId=?)) ORDER BY rowid`)
       .all(directory, user.id, user.id).map(publicUser);
@@ -200,7 +223,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       if (userId) teams.get(id).memberIds.push(userId);
     }
     return { setup: false, user, users, teams: [...teams.values()], projects, projectId, permissions, grants,
-      profiles, ...projectProfiles.details(projectId, manager) };
+      profiles, ...projectProfiles.details(projectId, manager), ...(user.admin && { invitations: membership.pending(user) }) };
   }
 
   function team(user, data) {
@@ -232,6 +255,8 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     if (subjectType === "team" && role === "owner") fail(400, "项目管理员权限只能直接授予个人");
     const table = subjectType === "user" ? "access_users" : "access_teams";
     if (!db.query("SELECT 1 FROM " + table + " WHERE id=?").get(subjectId)) fail(404, "未找到授权对象");
+    if (subjectType === "user" && role && db.query("SELECT disabled FROM access_users WHERE id=?").get(subjectId).disabled)
+      fail(409, "成员已停用，无法新增或更改授权");
     if (role === null) {
       db.query("DELETE FROM access_grants WHERE projectId=? AND subjectType=? AND subjectId=?")
         .run(projectId, subjectType, subjectId);
@@ -241,7 +266,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
         .run(projectId, subjectType, subjectId, role);
     }
     // A space admin can change team membership independently of project owners.
-    if (!db.query("SELECT 1 FROM access_grants WHERE projectId=? AND subjectType='user' AND role='owner'")
+    if (!db.query("SELECT 1 FROM access_effective_roles WHERE projectId=? AND role='owner'")
       .get(projectId)) fail(409, "项目至少需要保留一名直接授权的项目管理员");
     const result = { subjectType, subjectId, role };
     record(user, "project.grant", projectId, result);
@@ -249,9 +274,9 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     return result;
   }
 
-  async function auth(request, path, data) {
+  async function auth(request, path, data, origin = new URL(request.url).origin) {
     const route = /^\/api\/projects\/([^/]+)\/(grants|rename|profile)$/.exec(path);
-    if (!route && !routes.has(path)) return undefined;
+    if (!route && !routes.has(path)) return membership.handle(request, path, data, origin);
     if (!data || typeof data !== "object" || Array.isArray(data)) fail(400, "请提交 JSON 对象");
     if (path === "/api/logout") {
       db.query("DELETE FROM access_sessions WHERE digest=?").run(cookieKey(request));

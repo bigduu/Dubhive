@@ -21,6 +21,22 @@ The interface uses Simplified Chinese. Choose **新建项目** to create a priva
 
 Expand a project in the sidebar to see its tickets. **全部工单** lists tickets across your projects. Search by project, ticket title, number, or agent. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
 
+## Coordinate human work and agent execution
+
+- Save a draft with a title. While it is in a planning column, change its goal, assignee, priority, deadline, dependencies and acceptance criteria. **我的工作** lists unfinished tickets assigned to you, earliest deadlines first. Date labels follow the browser's local calendar.
+- Select an assignee from project dispatchers or administrators. Assignment grants no additional permissions. If a person loses their last dispatch grant, open tickets return to unassigned. Members with dispatch or review access can comment.
+- Add acceptance criteria and wait for all prerequisite tickets to be accepted. Dependencies stay in one project and cannot form cycles. The server enforces both checks on human submission and agent dispatch. Prerequisite deliveries and comments stay in the project and are not attached to prompts.
+- To work offline from agents, use **提交人工交付** on a ticket assigned to you or unassigned. Submit the result and an optional source. Review it in **待我验收**. Returning it for changes reopens editing. Earlier evidence and the requirements for each round remain available.
+- For a separate reviewer, use an execution account with dispatch access and a second account with review access. An administrator can hold both roles. After a change to the goal, title, description or criteria, start a fresh dispatch so the agent receives the revised brief.
+
+## Control execution
+
+Use **暂停接单** on the project board to suspend new device claims across that project. Active work can still report. Scheduled and queued jobs keep their start deadlines. Use **恢复接单** to release eligible work. The project status field is independent.
+
+Open **待核对** to inspect an offline run, an unknown outcome or a pending stop. **请求停止执行** asks an updated Client to interrupt the current step. **停止后续交接** only stops subsequent workflow steps. Completed side effects remain. A completion arriving before cancellation is sent for human review. Upgrade and restart older Clients to support interruption.
+
+If the Client cannot confirm, a project administrator can check the original process, checkout and Git receipts, then record the reason in **核对并结束本轮**. This releases the queue and returns the ticket to planning. Late receipts are recorded separately. Redispatch requires a new decision.
+
 ## Project workflow and board
 
 - Open **项目属性 → 工作流** on the overview or **… → 工作流** in the project header. Each row explains who handles a stage. In ticket properties, click the workflow name to see the current stage. Click a column in the overview progress section to filter tickets. Switch between board and list in **工单看板**.
@@ -72,7 +88,7 @@ Use trusted projects and hosts. Test code runs with the local account's permissi
 
 ### Dispatch across machines
 
-**Connect clients.** Workers initiate outbound HTTPS connections to the device API. The management UI stays on loopback. At deployment, replace this hostname with a DNS name or IPv4 address reachable by workers. Set the bind address to the server's corresponding private IPv4 address.
+**Connect clients.** Workers initiate outbound HTTPS connections to the device API. The team Web and device listeners are configured independently. At deployment, replace this hostname with a DNS name or IPv4 address reachable by workers. Set the bind address to the server's corresponding private IPv4 address.
 
 ```sh
 DUBHIVE_CLIENT_URL=https://build.example.net:43923 DUBHIVE_CLIENT_BIND=10.0.0.8 bun run start
@@ -93,6 +109,22 @@ Top-level `machine` is an optional public label. Clients on the same host can sh
 
 If the SSH publication remains unconfirmed after retries, the run pauses for inspection. For a new commit the developer client tries to save a delta at `$DUBHIVE_CLIENT_HOME/recovery-<assignmentId>/delivery.bundle`. Check the remote branch first. In a clone containing the input commit, run `git bundle verify <file>`, then `git fetch <file> HEAD` and inspect `git show FETCH_HEAD`. Recovery never redispatches a task or merges the change.
 
+## Enable the team website
+
+Initialize the space locally first. To let members sign in from other computers, supply an HTTPS URL with a matching certificate trusted by their browsers. Substitute your hostname, separate port, private IPv4 address and PEM file paths. Workers continue to use the separate Client API.
+
+```sh
+DUBHIVE_TEAM_URL=https://team.example.org:4319 \
+DUBHIVE_TEAM_BIND=192.168.1.10 \
+DUBHIVE_TEAM_CERT=/srv/dubhive/team-chain.pem \
+DUBHIVE_TEAM_KEY=/srv/dubhive/team-key.pem \
+bun run start
+```
+
+In **成员与团队 → 邀请成员**, choose an optional team or a project you manage and a role. Share the one-time invitation link or code privately. It expires after 24 hours and can be revoked before use. Team and direct permissions combine.
+
+An administrator can sign a member out everywhere, disable or enable accounts and issue a single-use password reset link. Issuing it immediately invalidates the old password and sessions. The link expires in 30 minutes. Members can change their password from their avatar menu.
+
 ## Give people access
 
 The space administrator manages accounts and teams in **成员与团队**. Space administration grants no automatic access to private projects. Each project creator becomes its first project administrator.
@@ -102,8 +134,8 @@ In **项目权限**, grant roles to people or teams. A person's direct and team 
 | Project role | Access |
 | --- | --- |
 | Viewer · 只读成员 | Read project content and delivery history. |
-| Dispatcher · 派工人 | View the project, create goals and tickets, dispatch work, and cancel work before it starts. |
-| Reviewer · 验收人 | View the project, accept deliveries, and return them for rework. |
+| Dispatcher · 派工人 | View the project, plan work, comment, submit human deliveries, dispatch agents, cancel queued work and request stops. |
+| Reviewer · 验收人 | View the project, comment, accept deliveries, and return them for rework. |
 | Project administrator · 项目管理员 | Dispatch and review work. Manage project settings, permissions, devices, agents, and knowledge. Only individuals can hold this role. |
 
 The project lead is a planning field and grants no permissions. Marking a project as paused does not stop its queue.
@@ -185,11 +217,14 @@ Open **会话** on a ticket. Select a conversation to see the task, follow-ups, 
 
 ## Local data and recovery
 
-The browser UI is loopback only. The device-only HTTPS listener is opt-in.
+By default the browser UI listens on loopback. Opt into the team Web and device HTTPS listeners separately.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `DUBHIVE_PORT` | `4317` | Project center port |
+| `DUBHIVE_TEAM_URL` | Disabled | Team website HTTPS origin |
+| `DUBHIVE_TEAM_BIND` | `0.0.0.0` | IPv4 address for the team site |
+| `DUBHIVE_TEAM_CERT`, `DUBHIVE_TEAM_KEY` | Unset | Team certificate chain and private key PEM paths |
 | `DUBHIVE_CLIENT_URL` | Disabled | Advertised HTTPS origin for remote workers |
 | `DUBHIVE_CLIENT_BIND` | `0.0.0.0` | IPv4 bind address when HTTPS is enabled |
 | `DUBHIVE_CLIENT_PORT` | Disabled | Optional device-only loopback port, distinct from the project center port |

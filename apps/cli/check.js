@@ -6,7 +6,7 @@ import { stripVTControlCharacters } from 'node:util';
 const limit = 8000;
 const grouped = process.platform !== 'win32';
 const failure = notice => Object.assign(new Error(notice), { notice });
-const cancelled = () => failure('本机检查已取消。');
+const cancelled = () => Object.assign(failure('本机检查已取消。'), { code: 'CHECK_CANCELLED' });
 const unavailable = () => failure('无法启动本机检查，请核对程序、参数和工作目录。');
 const stopFailed = () => failure('无法确认本机检查已停止，请在设备上核对。');
 

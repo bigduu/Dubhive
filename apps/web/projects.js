@@ -108,7 +108,7 @@ export function inbox({ board: b, openReview }) {
     return h("button", { className: "inbox-row", type: "button", onclick: event => openReview(row, event) },
       h("span", "project-name", mark(p), h("span", "truncate", p.name)),
       h("code", "", code(row)), h("strong", "grow", row.title),
-      h("span", "attachment", icon("bot"), row.botName + " · 第 " + row.generation + " 轮"),
+      h("span", "attachment", icon(row.kind === "human" ? "person" : "bot"), row.botName + " · 第 " + row.generation + " 轮"),
       h("time", "hint", stamp(row.completedAt)), icon("right"))
   }))] : [empty("inbox", "没有待验收的交付", "你有验收权限的项目收到交付后，会在这里显示。")]
 }
@@ -186,25 +186,30 @@ export function overview(ctx) {
       h("span", "context-hint", icon("bot"), "派工时可附加")),
     resources(ctx), goals(ctx),
     section(ctx, "activity", "最近动态", events(ctx, 3),
-      b.assignments.length > 3 && button(["全部动态", icon("right")], null, () => ctx.navigate("activity"), "section-action")))]
+      b.assignments.length + b.activity.length > 3 && button(["全部动态", icon("right")], null, () => ctx.navigate("activity"), "section-action")))]
 }
 
 function events(ctx, limit) {
   const { board: b } = ctx
   const tickets = new Map(b.tickets.map(t => [t.id, t]))
-  const activity = b.assignments.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const activity = [...b.assignments, ...b.activity.map(e => ({ ...e, updatedAt: e.createdAt }))]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const messages = { returned: "自动打回返工", handed_off: "已交接", scheduled: "已预约", queued: "等待接单", running: "正在执行", unknown: "需要核对",
-    review: "提交了交付", accepted: "验收通过", rework: "已退回", cancelled: "已取消", failed: "未执行" }
+    review: "已提交交付", continued: "已续接", stopped: "设备已停止", resolved: "核对结案", accepted: "验收通过", rework: "已退回", cancelled: "已取消", failed: "未执行" }
   const symbols = { returned: "back", accepted: "check", rework: "back", unknown: "warning", failed: "warning", scheduled: "clock", review: "inbox" }
   return activity.length ? h("div", "event-stream", activity.slice(0, limit).map(a => {
     const t = tickets.get(a.ticketId)
+    const by = a.actorName ?? a.submitterName ?? a.botName
+    const glyph = a.actorName ? a.kind === "comment" ? "chat" : "edit" : a.kind === "human" ? "person" : "bot"
+    const detail = a.actorName ? a.kind === "comment" ? "评论　" + a.body : a.body :
+      (a.workflow ? a.workflow.steps[a.workflow.index].name : "第 " + a.generation + " 轮") + " · " + messages[a.status]
     return button([
-      h("span", "timeline-dot " + a.status, icon(symbols[a.status] || "bot")),
+      h("span", "timeline-dot " + (a.status || a.kind), icon(symbols[a.status] || glyph)),
       h("span", "grow", h("strong", "", t.title),
-        h("small", "", a.botName + " · " + (a.workflow ? a.workflow.steps[a.workflow.index].name : "第 " + a.generation + " 轮") + " · " + messages[a.status])),
+        h("small", "", by + " · " + detail)),
       h("time", { dateTime: a.updatedAt, className: "hint" }, stamp(a.updatedAt))],
     null, event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "activity", event), "activity")
-  })) : hint("派工后，执行和验收记录会显示在这里。")
+  })) : hint("创建工单后，协作和验收记录会显示在这里。")
 }
 
 export function activity(ctx) {

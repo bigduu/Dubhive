@@ -1,3 +1,4 @@
+import { requirements } from './tickets.js'
 import { checkoutPlan, compatible } from './git.js'
 import { harnessChanged, selectHarness } from './harnesses.js'
 import { hasNativeSession, returnStep, threadFor } from './threads.js'
@@ -78,7 +79,8 @@ export function createDispatch(db, store, access, workflows) {
     const status = runAt ? 'scheduled' : 'queued'
     const route = { id: id(), ticketId: ticket.id, ...target, ...(workflow && { workflow }) }
     const a = store.put(p, 'assignment', {
-      ...route, ...metadata, thread: threadFor(route, resume), ...(resume && { nativeSessions: true }), ...(instruction && { instruction }),
+      ...route, ...metadata, requirements: previous?.requirements ?? requirements(ticket),
+      thread: threadFor(route, resume), ...(resume && { nativeSessions: true }), ...(instruction && { instruction }),
       ...(git && { git }), status, prompt, skills: bot.skills, mcp: bot.mcp, createdAt: timestamp, updatedAt: timestamp,
       runAt, expiresAt: new Date(Date.parse(runAt ?? timestamp) + 3600000).toISOString(),
     })
@@ -135,6 +137,10 @@ export function createDispatch(db, store, access, workflows) {
     if (!latest?.summary || latest.authorityLost || ticket.assignmentId !== latest.id ||
         !((ticket.status === 'review' && latest.status === 'review') ||
           (ticket.status === 'backlog' && latest.status === 'rework'))) return null
+    // A native turn receives only new instructions. Never silently attribute
+    // work on an old brief to revised acceptance criteria.
+    if (latest.requirements && ['title', 'description', 'acceptance', 'goalId'].some(k =>
+      ticket[k] !== latest.requirements[k])) return null
     const flow = latest.workflow
     const index = flow && returnStep(flow)
     const source = flow ? stepAt(flow.runId, index) : latest

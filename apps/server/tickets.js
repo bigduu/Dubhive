@@ -1,0 +1,127 @@
+import { check, distinct, field, id, list, now } from './data.js'
+import { date, priorities } from './projects.js'
+
+const labels = { title: '标题', description: '说明', acceptance: '验收标准', goalId: '目标',
+  assigneeId: '负责人', priority: '优先级', dueDate: '截止日期', dependencyIds: '前置工单' }
+const defaults = { assigneeId: null, assigneeName: null, dueDate: null, dependencyIds: [], priority: 'none' }
+
+// Store what the person or agent actually agreed to, independent of later
+// planning edits, board moves and workflow transitions.
+export function requirements(ticket) {
+  const { title, description, acceptance, goalId, version, assigneeId, assigneeName, dueDate, priority, dependencyIds } = ticket
+  return { title, description, acceptance, goalId, version, assigneeId, assigneeName, dueDate, priority, dependencyIds }
+}
+
+export function createTickets(db, store) {
+  function members(project) {
+    return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r ON u.id=r.userId
+      WHERE r.projectId=? AND r.role IN ('owner','dispatcher') ORDER BY u.name,u.id`).all(project)
+  }
+
+  function snapshot(scope, tickets) {
+    const { projectId: p, user, permissions } = scope
+    const done = new Set(tickets.filter(t => t.status === 'accepted').map(t => t.id))
+    const dispatch = permissions.includes('dispatch')
+    const canComment = dispatch || permissions.includes('review')
+    // Mutable permissions must never be copied into a ticket or command receipt.
+    const ticketActions = Object.fromEntries(tickets.map(t => {
+      const canEdit = dispatch && t.status === 'backlog'
+      return [t.id, { canEdit, canComment, canSubmit: canEdit && (!t.assigneeId || t.assigneeId === user.id),
+        blockedBy: (t.dependencyIds ?? []).filter(key => !done.has(key)) }]
+    }))
+    return { ticketActions, members: dispatch ? members(p) : [], activity: store.all(p, 'activity') }
+  }
+
+  function activity(p, ticket, user, kind, body) {
+    return store.put(p, 'activity', { id: id(), ticketId: ticket.id, version: ticket.version,
+      actorId: user.id, actorName: user.name, kind, body, createdAt: now() })
+  }
+
+  function dependencies(p, ticketId, input) {
+    const keys = distinct(list(input, '前置工单'), '前置工单')
+    const seen = new Set()
+    const pending = [...keys]
+    while (pending.length) {
+      const key = pending.pop()
+      check(key !== ticketId, '前置工单形成循环，请重新选择。', 409)
+      if (seen.has(key)) continue
+      seen.add(key)
+      const ticket = store.get(p, 'ticket', key)
+      pending.push(...(ticket.dependencyIds ?? []))
+    }
+    return keys
+  }
+
+  function ready(p, ticket) {
+    check(ticket.acceptance, '请先补充验收标准。', 409)
+    for (const key of ticket.dependencyIds ?? []) {
+      const dependency = store.get(p, 'ticket', key)
+      check(dependency.status === 'accepted', '前置工单 D-' + String(dependency.number).padStart(3, '0') + ' 尚未验收。', 409)
+    }
+  }
+
+  function save(p, user, input, previous, columnId) {
+    const at = now()
+    const base = { ...defaults, ...previous }
+    const data = { ...base, ...input }
+    const ticketId = previous?.id ?? id()
+    const assignee = data.assigneeId === null ? null : members(p).find(m => m.id === data.assigneeId)
+    check(assignee !== undefined, '请选择当前项目中有派工权限的成员。', 409)
+    check(priorities.includes(data.priority), '请选择有效的优先级。')
+    const goal = data.goalId == null ? null : store.get(p, 'goal', data.goalId)
+    const values = { title: field(data.title, '工单标题', 160),
+      description: field(data.description, '任务描述', 4000, true), acceptance: field(data.acceptance, '验收标准', 2000, true),
+      priority: data.priority, dueDate: date(data.dueDate), goalId: goal?.id ?? null, assigneeId: data.assigneeId,
+      assigneeName: assignee?.name ?? null, dependencyIds: dependencies(p, ticketId, data.dependencyIds) }
+    let ticket
+    if (!previous) {
+      const { number } = db.query("SELECT COUNT(*)+1 AS number FROM entities WHERE project=? AND kind='ticket'").get(p)
+      ticket = { id: ticketId, number, ...values, columnId, version: 1, status: 'backlog', createdAt: at, updatedAt: at }
+      activity(p, ticket, user, 'created', '创建了工单' + (assignee ? '，指派给 ' + assignee.name : ''))
+    } else {
+      check(previous.status === 'backlog', '请先取消预约或退回工单，再修改本轮要求。', 409)
+      const changes = Object.keys(labels).filter(k => JSON.stringify(values[k]) !== JSON.stringify(base[k]))
+      if (!changes.length) return previous
+      ticket = { ...previous, ...values, version: previous.version + 1, updatedAt: at }
+      const detail = changes.map(k => k !== 'assigneeId' ? labels[k] : assignee ? '负责人为 ' + assignee.name : '负责人为空')
+      activity(p, ticket, user, 'edited', '更新了' + detail.join('、'))
+    }
+    return store.put(p, 'ticket', ticket)
+  }
+
+  function submit(p, ticket, user, input) {
+    check(ticket.status === 'backlog', '请先完成本轮执行或验收。', 409)
+    check(!ticket.assigneeId || ticket.assigneeId === user.id, '只有当前负责人可以提交人工交付。', 403)
+    ready(p, ticket)
+    const { generation } = db.query(`SELECT COUNT(*)+1 AS generation FROM entities
+      WHERE project=? AND kind='assignment' AND json_extract(body,'$.ticketId')=?`).get(p, ticket.id)
+    const time = now()
+    const assignment = store.put(p, 'assignment', {
+      id: id(), kind: 'human', ticketId: ticket.id, generation, submitterId: user.id, submitterName: user.name,
+      botName: user.name, requirements: requirements(ticket), summary: field(input.summary, '交付正文', 32000),
+      source: field(input.source, '成果来源', 2000, true), status: 'review', knowledge: [], skills: [], mcp: [],
+      createdAt: time, updatedAt: time, completedAt: time,
+    })
+    store.put(p, 'ticket', { ...ticket, version: ticket.version + 1, status: 'review',
+      assignmentId: assignment.id, updatedAt: time, runAt: null })
+    return assignment
+  }
+
+  // A former assignee must not regain an open ticket just because they
+  // later rejoin the team. Completed rounds keep their original attribution.
+  function clearDeparted() {
+    const rows = db.query(`SELECT project, body FROM entities e WHERE kind='ticket'
+      AND json_extract(body,'$.assigneeId') IS NOT NULL AND json_extract(body,'$.status')!='accepted'
+      AND NOT EXISTS (SELECT 1 FROM access_effective_roles r WHERE r.projectId=e.project
+        AND r.userId=json_extract(e.body,'$.assigneeId') AND r.role IN ('owner','dispatcher'))`).all()
+    for (const { project, body } of rows) {
+      const old = JSON.parse(body)
+      const ticket = store.put(project, 'ticket', { ...old, assigneeId: null, assigneeName: null,
+        version: old.version + 1, updatedAt: now() })
+      activity(project, ticket, { id: null, name: 'DubHive' }, 'edited', '负责人已失去派工权限，取消指派')
+    }
+  }
+
+  return { snapshot, clearDeparted, ready, save, submit,
+    comment: (p, ticket, user, input) => activity(p, ticket, user, 'comment', field(input.body, '评论', 4000)) }
+}

@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { mkdirSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { clientEndpoint, pairingCommands } from './client-endpoint.js'
+import { teamEndpoint, teamSignInGuard } from './team-endpoint.js'
 import { createAccess } from './access.js'
 import { records, check } from './data.js'
 import { createCatalog } from './catalog.js'
@@ -31,13 +32,20 @@ export function createServer({
   clientPort = process.env.DUBHIVE_CLIENT_PORT === undefined ? null : Number(process.env.DUBHIVE_CLIENT_PORT),
   clientUrl = process.env.DUBHIVE_CLIENT_URL,
   clientBind = process.env.DUBHIVE_CLIENT_BIND ?? '0.0.0.0',
+  teamUrl = process.env.DUBHIVE_TEAM_URL,
+  teamBind = process.env.DUBHIVE_TEAM_BIND ?? '0.0.0.0',
+  teamCert = process.env.DUBHIVE_TEAM_CERT,
+  teamKey = process.env.DUBHIVE_TEAM_KEY,
   web = join(root, 'apps/web'),
   cli = join(root, 'dist/dubhive'),
 } = {}) {
   check(clientPort === null || (Number.isInteger(clientPort) && clientPort >= 0 && clientPort <= 65535 &&
     (clientPort === 0 || clientPort !== port)), 'Client 端口无效或与 Web 端口重复。')
+  const team = teamEndpoint(teamUrl, teamBind, teamCert, teamKey)
+  const signIn = teamSignInGuard()
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const endpoint = clientEndpoint(home, clientUrl, clientBind)
+  if (team?.port) check(![port, clientPort, endpoint?.port].includes(team.port), '团队访问需要独立端口。')
   const db = new Database(join(home, 'space.sqlite'), { create: true })
   db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
   // Capture loss of the last access path in the same transaction as the
@@ -58,7 +66,8 @@ export function createServer({
   const board = db.transaction((req, selected) => {
     const state = access.snapshot(req, selected)
     if (!state.user) return state
-    const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'))
+    if (state.user.admin) state.teamUrl = publicWeb ?? null
+    const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return { ...state, ...catalog.snapshot(state.projectId, state.permissions.includes('manage')),
@@ -107,14 +116,21 @@ export function createServer({
   async function route(req, server, clientsOnly) {
     const actualPort = server.port
     const host = req.headers.get('host')
-    const secure = server === direct
+    const teamRequest = server === teamServer
+    const secure = server === direct || teamRequest
     const origin = (secure ? 'https://' : 'http://') + host
-    const validHost = secure ? origin === remote.url :
+    const validHost = teamRequest ? origin === publicWeb : secure ? origin === remote.url :
       host === '127.0.0.1:' + actualPort || host === 'localhost:' + actualPort
-    check(validHost && (!req.headers.has('origin') || req.headers.get('origin') === origin)
-      && req.headers.get('sec-fetch-site') !== 'cross-site', '服务地址与当前端口不匹配。', 403)
     const url = new URL(req.url)
     const path = url.pathname
+    const requireOrigin = teamRequest && req.method === 'POST'
+    const landing = req.method === 'GET' && path === '/'
+    check(validHost && (req.headers.get('origin') === origin || (!requireOrigin && !req.headers.has('origin')))
+      && (landing || req.headers.get('sec-fetch-site') !== 'cross-site'), '服务地址与当前端口不匹配。', 403)
+    if (teamRequest) {
+      check(path !== '/api/setup', '请在服务器本机完成首次初始化。', 403)
+      check(!clientPath.test(path), '操作不存在。', 404)
+    }
     // Device listeners share the same authentication, queue and
     // transaction boundary, but has no account, project UI or file routes.
     if (clientsOnly) check(req.method === 'POST' && clientPath.test(path), '操作不存在。', 404)
@@ -124,7 +140,11 @@ export function createServer({
         server.timeout(req, 0)
         return response
       }
-      if (path === '/api/board') return Response.json(board.immediate(req, url.searchParams.get('project')))
+      if (path === '/api/board') {
+        const snapshot = board.immediate(req, url.searchParams.get('project'))
+        if (teamRequest && snapshot.setup) return Response.json({ setup: false, localSetupRequired: true, user: null })
+        return Response.json(snapshot)
+      }
       if (path === '/api/download/cli') {
         check(access.snapshot(req).user, '请先登录。', 401)
         check(existsSync(cli), '尚未构建本机客户端。', 404)
@@ -141,13 +161,17 @@ export function createServer({
     check(/^application\/json(?:;|$)/i.test(req.headers.get('content-type') ?? ''), '请提交 JSON 数据。', 415)
     const body = await req.json().catch(() => null)
     check(body && typeof body === 'object' && !Array.isArray(body), '无效的 JSON 请求。')
-    const handled = await access.auth(req, path, body)
+    const authenticate = () => access.auth(req, path, body, publicWeb ?? origin)
+    const login = ['/api/login', '/api/invitations/accept', '/api/account/reset', '/api/account/password']
+    const handled = teamRequest && login.includes(path)
+      ? await signIn(server.requestIP(req)?.address, authenticate) : await authenticate()
     if (handled) {
-      if (path === '/api/logout' || path === '/api/teams' || path.endsWith('/grants')) events.recheck()
+      if (login.includes(path) || ['/api/logout', '/api/account/revoke', '/api/teams'].includes(path) ||
+          path.startsWith('/api/users/') || path.endsWith('/grants')) events.recheck()
       return handled
     }
     const event = {}
-    const result = mutate.immediate(req, path, body, origin, event)
+    const result = mutate.immediate(req, path, body, teamRequest ? 'http://127.0.0.1:' + localPort : origin, event)
     if (event.project) events.notify(event.project, event.action)
     return Response.json(result)
   }
@@ -163,15 +187,21 @@ export function createServer({
       }
     },
   })
-  let server, devices, direct, remote
+  let server, devices, direct, remote, teamServer, publicWeb, localPort
   try {
     server = listen(port, false)
+    localPort = server.port
     if (clientPort != null) devices = listen(clientPort, true)
     if (endpoint) {
       direct = listen(endpoint.port, true, endpoint)
       remote = { url: endpoint.origin(direct.port), pin: endpoint.pin }
     }
+    if (team) {
+      teamServer = listen(team.port, false, team)
+      publicWeb = team.origin(teamServer.port)
+    }
   } catch (error) {
+    teamServer?.stop(true)
     direct?.stop(true)
     devices?.stop(true)
     server?.stop(true)
@@ -180,9 +210,10 @@ export function createServer({
   }
   return {
     url: 'http://127.0.0.1:' + server.port,
+    teamUrl: publicWeb ?? null,
     clientUrl: remote?.url ?? (devices ? 'http://127.0.0.1:' + devices.port : null),
     async stop() {
-      await Promise.all([server.stop(true), devices?.stop(true), direct?.stop(true)])
+      await Promise.all([server.stop(true), devices?.stop(true), direct?.stop(true), teamServer?.stop(true)])
       db.close()
     },
   }
@@ -191,6 +222,7 @@ export function createServer({
 if (import.meta.main) {
   const app = createServer()
   console.log('Dubhive · 枢巢  ' + app.url)
+  if (app.teamUrl) console.log('Dubhive · Team Web  ' + app.teamUrl)
   if (app.clientUrl) console.log('Dubhive · Client API  ' + app.clientUrl)
   const stop = () => app.stop().then(() => process.exit(0))
   process.once('SIGTERM', stop)

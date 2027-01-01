@@ -326,3 +326,28 @@ test('text workflows resume only the configured step of this run and recheck the
     expect(await poll()).toBeNull()
   }
 })
+
+test('one ticket can move from a person to an agent and back without revealing prior deliveries or revising history', async () => {
+  await using f = await fixture()
+  const { send, ref, poll, begin, board } = f
+  await send('submit', { summary: '首轮内部交付', source: '受限报告路径' })
+  await send('review', { decision: 'rework', note: '补充边界情况' })
+  const work = await send('dispatch', ref)
+  const job = await poll()
+  expect(job.prompt).toContain('补充边界情况')
+  expect(job.prompt).not.toContain('首轮内部交付')
+  expect(job.prompt).not.toContain('受限报告路径')
+  await (await begin(job, 'mixed-native'))('已验证空文件')
+  await send('review', { decision: 'rework', note: '需补充说明' })
+  expect((await board()).assignments[1].canContinue).toBe(true)
+  await send('edit', { acceptance: '包含大文件复现步骤' })
+  await send('continue', { assignmentId: work.id, instruction: '补充' }, 409)
+  const later = await send('submit', { summary: '人工补交完成' })
+  expect(later).toMatchObject({ kind: 'human', generation: 3, requirements: { acceptance: '包含大文件复现步骤' } })
+  await send('review', { decision: 'accept' })
+  const history = (await board()).assignments
+  expect(history[1].requirements.acceptance).toBe('支持空文件')
+  expect(history.map(r => r.decision)).toEqual(['rework', 'rework', 'accept'])
+  expect(history.some(r => r.canContinue)).toBe(false)
+  expect(await poll()).toBeNull()
+})

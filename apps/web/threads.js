@@ -46,6 +46,7 @@ function feedback(item, render) {
 
 function conversation(ticket, items, phases, render) {
   const first = items[0].item
+  ticket = first.requirements ?? ticket
   const task = message("human", "tasks", "工单任务", stage(first)?.name, first.createdAt,
     ticket.description && h("p", "prose", ticket.description),
     h("p", "prose", "验收标准　" + ticket.acceptance),
@@ -121,6 +122,7 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
   const state = form.threads = previous?.threads?.scope === scope ? previous.threads : { scope, open: false, drafts: new Map() }
   const groups = new Map()
   for (const [index, item] of history.entries()) {
+    if (item.kind === "human") continue
     const id = threadId(item)
     const before = history[index - 1]
     const source = item.workflow && before?.workflow?.runId === item.workflow.runId && threadId(before) !== id ? before : null
@@ -141,7 +143,8 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
     else url.searchParams.delete("thread")
     if (url.href !== location.href) window.history.replaceState(window.history.state, "", url)
   }
-  const latest = history.at(-1)
+  if (!groups.size) return
+  const latest = history.findLast(item => item.kind !== "human")
   const target = ctx.can("dispatch") && history.find(item => item.canContinue)
   const current = threadId(target || latest)
   const content = form.querySelector(".issue-fields")

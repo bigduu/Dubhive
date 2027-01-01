@@ -89,6 +89,7 @@ test('three devices hand off one workflow exactly once across a restart, then wa
   expect(handed.assignments).toHaveLength(2)
   const [prior, second] = handed.assignments
   expect(prior).toMatchObject({ id: first.id, status: 'handed_off', summary: artifact })
+  expect(second.requirements).toEqual(first.requirements)
   expect(second).toMatchObject({ status: 'queued', botId: checker.bot.id, generation: first.generation + 1,
     workflow: { ...workflow, index: 1, steps: plan.steps } })
   expect(handed.tickets[0]).toMatchObject({ assignmentId: second.id, status: 'queued' })

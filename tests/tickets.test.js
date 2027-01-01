@@ -1,0 +1,143 @@
+import { expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer } from '../apps/server/index.js'
+import { connection } from './http.js'
+
+function space() {
+  const home = mkdtempSync(join(tmpdir(), 'dubhive-tickets-'))
+  let app = createServer({ home, port: 0 })
+  return {
+    get url() { return app.url },
+    async restart() {
+      await app.stop()
+      app = createServer({ home, port: 0 })
+    },
+    async [Symbol.asyncDispose]() {
+      await app.stop()
+      rmSync(home, { recursive: true, force: true })
+    },
+  }
+}
+
+const credentials = name => ({ name, password: 'p0-ticket-fixture' })
+const call = (actor, project) => (path, data, status) =>
+  actor.project(project, path, { operationId: crypto.randomUUID(), ...data }, status)
+const route = (t, action) => 'tickets/' + t.id + '/' + action
+
+async function fixture(server) {
+  const owner = connection(server)
+  const admin = await owner.request('setup', credentials('管理员'))
+  const project = await owner.request('projects', { name: '产品' })
+  const post = call(owner, project)
+  const people = {}
+  for (const role of ['dispatcher', 'reviewer', 'viewer']) {
+    const { id } = await owner.request('users', credentials(role))
+    const actor = connection(server)
+    await actor.request('login', credentials(role))
+    people[role] = { id, post: call(actor, project), board: () => actor.board(project) }
+    if (role !== 'dispatcher') await post('grants', { subjectType: 'user', subjectId: id, role })
+  }
+  const team = await owner.request('teams', { name: '执行团队', memberIds: [people.dispatcher.id] })
+  await post('grants', { subjectType: 'team', subjectId: team.id, role: 'dispatcher' })
+  return { owner, admin, project, board: () => owner.board(project), post, team, ...people }
+}
+
+test('manual delivery with role checks, concurrent edits, immutable evidence and a second round survives restart', async () => {
+  await using server = space()
+  const { post, board, dispatcher, reviewer, viewer } = await fixture(server)
+  const draft = await post('tickets', { title: '整理标准' })
+  await post(route(draft, 'submit'), { version: 1, summary: '草稿' }, 409)
+  await post(route(draft, 'dispatch'), { version: 1 }, 409)
+  const edit = { operationId: 'edit', assigneeId: dispatcher.id, acceptance: '附测试', priority: 'urgent',
+    version: 1, dueDate: '2028-02-29', description: '跨年测试' }
+  const updated = await post(route(draft, 'edit'), edit)
+  expect(updated).toMatchObject({ version: 2, assigneeName: 'dispatcher', dueDate: edit.dueDate })
+  expect(await post(route(draft, 'edit'), edit)).toEqual(updated)
+  await post(route(draft, 'edit'), { version: 1, title: '过时' }, 409)
+  await post(route(draft, 'edit'), { ...edit, version: 2 }, 409)
+  const comment = { body: '先给出用例', version: 2, operationId: 'comment' }
+  await viewer.post(route(draft, 'comment'), comment, 403)
+  await viewer.post(route(draft, 'edit'), edit, 403)
+  await reviewer.post(route(draft, 'comment'), comment)
+  await reviewer.post(route(draft, 'comment'), comment)
+  const input = { version: 2, summary: '首轮正文', source: 'commit abc123', operationId: 'deliver' }
+  await post(route(draft, 'submit'), input, 403)
+  await reviewer.post(route(draft, 'submit'), input, 403)
+  const delivery = await dispatcher.post(route(draft, 'submit'), input)
+  expect(delivery).toMatchObject({ kind: 'human', submitterId: dispatcher.id, generation: 1, status: 'review',
+    requirements: { acceptance: edit.acceptance, version: 2 } })
+  expect(await dispatcher.post(route(draft, 'submit'), input)).toEqual(delivery)
+  expect((await reviewer.board()).reviews[0]).toMatchObject({ kind: 'human', botName: 'dispatcher' })
+  await post(route(draft, 'edit'), { version: 3, title: '中途改动' }, 409)
+  await dispatcher.post(route(draft, 'review'), { version: 3, decision: 'accept' }, 403)
+  await reviewer.post(route(draft, 'review'), { version: 3, decision: 'rework', note: '缺少复现方式' })
+  await dispatcher.post(route(draft, 'edit'), { version: 4, acceptance: '附测试和复现命令' })
+  await dispatcher.post(route(draft, 'submit'), { version: 5, summary: '复测通过' })
+  await reviewer.post(route(draft, 'review'), { version: 3, decision: 'accept' }, 409)
+  await reviewer.post(route(draft, 'review'), { version: 6, decision: 'accept' })
+  await server.restart()
+  const done = await board()
+  expect(done.assignments).toMatchObject([
+    { summary: input.summary, source: input.source, requirements: { acceptance: '附测试' }, decision: 'rework' },
+    { generation: 2, requirements: { acceptance: '附测试和复现命令' }, decision: 'accept' },
+  ])
+  expect(done.activity.map(e => e.kind)).toEqual(['created', 'edited', 'comment', 'edited'])
+  expect(done.ticketActions[draft.id].canEdit).toBe(false)
+  expect(done.tickets[0].status).toBe('accepted')
+  expect(done.devices).toEqual([])
+})
+
+test('dependencies are acyclic and project scoped, and block both execution paths until accepted', async () => {
+  await using server = space()
+  const { owner, post, board, reviewer, project, viewer } = await fixture(server)
+  const other = await owner.request('projects', { name: '其它' })
+  const foreign = await call(owner, other)('tickets', { title: '隔离' })
+  const goal = await call(owner, other)('goals', { title: '其它目标' })
+  const a = await post('tickets', { title: '规格', acceptance: '清单' })
+  const b = await post('tickets', { title: '实现', acceptance: '测试', dependencyIds: [a.id] })
+  const c = await post('tickets', { title: '验收', dependencyIds: [b.id] })
+  await post(route(a, 'edit'), { version: 1, dependencyIds: [a.id] }, 409)
+  await post(route(a, 'edit'), { version: 1, dependencyIds: [c.id] }, 409)
+  await post(route(a, 'edit'), { version: 1, dependencyIds: [foreign.id] }, 404)
+  await post(route(a, 'edit'), { version: 1, goalId: goal.id }, 404)
+  await post(route(a, 'comment'), { version: 1, body: '内部讨论' })
+  await post(route(a, 'submit'), { version: 1, summary: '人工清单内容' })
+  expect((await board()).ticketActions[b.id].blockedBy).toEqual([a.id])
+  await post(route(b, 'submit'), { version: 1, summary: '跳过前置' }, 409)
+  const { code } = await post('pair', {})
+  const { deviceId, token } = await connection(server).client('register', { code, name: '开发', workspace: '工程', harness: 'ACP' })
+  const bot = await post('bots', { name: '开发', deviceId, instructions: '按当前工单执行' })
+  const start = { version: 1, botId: bot.id, botRevision: 1 }
+  await post(route(b, 'dispatch'), start, 409)
+  await reviewer.post(route(a, 'review'), { version: 2, decision: 'accept' })
+  expect((await board()).ticketActions[b.id].blockedBy).toEqual([])
+  const assigned = await post(route(b, 'dispatch'), start)
+  expect(assigned.requirements).toMatchObject({ version: 1, acceptance: '测试', dependencyIds: [a.id] })
+  const { job } = await connection(server, token).client('poll')
+  expect(job.prompt).not.toContain('人工清单内容')
+  expect(job.prompt).not.toContain('内部讨论')
+  expect(JSON.stringify(await owner.board(other))).not.toContain('内部讨论')
+  expect((await viewer.board()).ticketActions[a.id].canComment).toBe(false)
+  expect((await owner.board(project)).activity.some(row => row.actorName === '管理员')).toBe(true)
+})
+
+test('assignees require live project access and losing the last access path releases open work', async () => {
+  await using server = space()
+  const { owner, admin, team, post, board, dispatcher, reviewer, viewer } = await fixture(server)
+  const t = await post('tickets', { title: '编写说明', assigneeId: dispatcher.id })
+  for (const assigneeId of [viewer.id, reviewer.id, 'unknown']) await post('tickets', { title: '无权限', assigneeId }, 409)
+  for (const data of [{ dueDate: '2027-02-29' }, { priority: 'surprise' }, { dependencyIds: [t.id, t.id] }])
+    await post('tickets', { title: '无效', ...data }, 400)
+  expect((await dispatcher.board()).members.map(m => m.id).sort()).toEqual([admin.id, dispatcher.id].sort())
+  await post('grants', { subjectId: dispatcher.id, subjectType: 'user', role: 'dispatcher' })
+  await owner.request('teams', { ...team, memberIds: [] })
+  expect((await board()).tickets[0].assigneeId).toBe(dispatcher.id)
+  await post('grants', { subjectId: dispatcher.id, subjectType: 'user', role: null })
+  expect((await board()).tickets[0]).toMatchObject({ assigneeId: null, version: 2 })
+  expect((await board()).activity.at(-1).actorId).toBeNull()
+  await owner.request('teams', team)
+  expect((await dispatcher.board()).tickets[0].assigneeId).toBeNull()
+  await post(route(t, 'edit'), { version: 1, assigneeId: dispatcher.id }, 409)
+})

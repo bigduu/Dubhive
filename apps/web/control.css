@@ -1,0 +1,19 @@
+#topbar .intake-paused { color: var(--amber); width: auto; gap: 3px; padding: 0 6px; font-size: 12px; white-space: nowrap; }
+#topbar .intake-paused .icon { width: 15px; }
+.run-controls, .control-entry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.run-controls #run-interrupt { color: var(--red); }
+.control-entry { color: var(--muted); font-size: 12px; }
+.control-entry strong { color: var(--copy); font-weight: 500; }
+.control-entry p { margin: 0; width: 100%; font-size: 13px; overflow-wrap: anywhere; }
+.control-entry time { margin-left: auto; }
+.control-history { display: grid; border-left: 2px solid var(--border); padding-left: 12px; gap: 12px; }
+.control-history p { margin: 0; }
+#modal .eyebrow { overflow-wrap: anywhere; }
+.event-stream .activity small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-label + .nav-link.needs-check, .nav-link.needs-check .counter { color: var(--amber); }
+.work-deadline.late { color: var(--red); }
+.work-deadline.soon { color: var(--amber); }
+@media(max-width: 960px) {
+  #topbar .intake-paused span { display: none; }
+  #topbar .intake-paused { background-color: color-mix(in srgb, var(--amber) 13%, transparent); }
+}

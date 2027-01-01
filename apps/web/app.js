@@ -1,4 +1,5 @@
-import { button, field, h, hint, icon, submit, tool } from "./ui.js"
+import { accountForm, readAccountLink } from "./account.js"
+import { button, h, hint, icon, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
 import { activity, directory, inbox, overview, properties } from "./projects.js"
 import { projectForm } from "./onboarding.js"
@@ -149,7 +150,7 @@ async function mutate(command, error, fields) {
   if (saving) return
   const { path, data, success, after } = command
   const scoped = path.startsWith("/") ? path : "/projects/" + encodeURIComponent(projectId) + "/" + path
-  const auth = ["/logout", "/login", "/setup"].includes(path)
+  const auth = ["/logout", "/login", "/setup", "/invitations/accept", "/account/reset", "/account/revoke"].includes(path)
   clearTimeout(timer)
   ++serial
   saving = true
@@ -196,24 +197,8 @@ function brand() {
   return h("div", "brand", icon("logo"), h("strong", "", "Dubhive"), h("span", "", "枢巢"))
 }
 
-function login(setup) {
-  const title = setup ? "初始化工作空间" : "登录枢巢"
-  const fail = h("p", { className: "error", role: "alert", hidden: true })
-  const fields = h("fieldset", "",
-    h("h1", "", title),
-    hint(setup ? "创建首个管理员账号，用于管理本空间的成员和团队。" : "使用工作空间分配的账号继续。"),
-    field("用户名", "name", { placeholder: "输入用户名", autocomplete: "username", autofocus: true }),
-    field("密码", "password", { type: "password", minLength: 8, maxLength: 128,
-      placeholder: setup ? "至少 8 位字符" : "输入密码", autocomplete: setup ? "new-password" : "current-password" }),
-    setup && field("确认密码", "confirm", { type: "password", autocomplete: "new-password", placeholder: "再次输入密码" }),
-    fail, submit(setup ? "创建并进入" : "登录", "arrow"))
-  const form = h("form", { id: "login" }, fields)
-  form.onsubmit = event => {
-    event.preventDefault()
-    const { name, password, confirm } = Object.fromEntries(new FormData(form))
-    if (setup && password !== confirm) return message(fail, "两次输入的密码不一致。")
-    mutate({ path: setup ? "/setup" : "/login", data: { name, password } }, fail, fields)
-  }
+function login(setup, link, existing) {
+  const form = accountForm({ setup, link, existing, localSetupRequired: board?.localSetupRequired, mutate })
   session.replaceChildren(h("div", "login-layout",
     h("div", "login-cover", brand(), h("div", "cover-art", icon("hive")),
       h("div", "cover-copy", h("h2", "", "管理项目，协同智能体。"),
@@ -512,14 +497,24 @@ function display() {
   }
   const content = ticket ? [ticketPage(ctx, ticket)] : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
-    : ["issues", "running", "scheduled"].includes(tab) ? workList(ctx)
+    : ["issues", "mine", "checks", "running", "scheduled"].includes(tab) ? workList(ctx)
     : ["board", "goals"].includes(tab) ? renderWork(ctx) : renderSettings(ctx)
   page.dataset.view = tab
   if (page.firstChild !== content[0] || content.length !== 1) page.replaceChildren(...content)
   $("main > .properties")?.remove()
   if (showPanel) $("main").append(ticket ? ticketProperties(ctx, ticket) : projectAside(ctx))
   const lanes = page.querySelector(".lanes")
-  if (scroll && lanes) lanes.scrollLeft = scroll
+  if (lanes && scroll != null) lanes.scrollLeft = scroll
+  else if (lanes && tab === "board") {
+    // Keep a board whose active columns are off screen from looking empty.
+    // Only position on entry. Live refreshes preserve intentional scrolling.
+    const first = lanes.querySelector("[data-ticket]")?.closest(".lane")
+    if (first) {
+      const box = first.getBoundingClientRect()
+      const track = lanes.getBoundingClientRect()
+      if (box.right > track.right) lanes.scrollLeft = box.left - track.left
+    }
+  }
   const search = $("main input[type=search]")
   if (search && lastSearch?.name === search.name) {
     if (tab === "knowledge") {
@@ -547,14 +542,15 @@ async function refresh(force = false) {
   try {
     const next = await api("/board" + (projectId ? "?project=" + encodeURIComponent(projectId) : ""))
     if (serial !== mine) return
-    if (!next.user) {
-      const expired = board?.user
+    const link = readAccountLink()
+    if (!next.user || link) {
+      const expired = board?.user && !next.user
       const destination = tab
       reset()
       if (expired || next.setup) chooseProject(null)
       else tab = destination
-      board = next
-      login(next.setup)
+      board = link && next.user ? { user: null } : next
+      login(next.setup, link, next.user)
       if (expired) toast("登录已失效，请重新登录。")
       return
     }
@@ -564,9 +560,13 @@ async function refresh(force = false) {
       return refresh()
     }
     if (projectId && projectId !== next.projectId) throw Object.assign(new Error(), { status: 403 })
+    for (const ticket of next.tickets) Object.assign(ticket, next.ticketActions?.[ticket.id])
     const changedRole = board?.user && signature(next.permissions) !== signature(board.permissions)
     if (changedRole) { closeModal(); cancelDrag() }
     if (!force && !changedRole && (isDragging() || busyEditing() || $(".properties .pop-body:not([hidden])"))) return
+    // Refresh relative due dates after local midnight, even when the server
+    // snapshot is unchanged and a background tab has just woken up.
+    next.calendarDay = new Date().toDateString()
     const changed = force || signature(next) !== signature(board)
     board = next
     subscribe(() => board, refresh)
@@ -607,4 +607,7 @@ async function refresh(force = false) {
   }
 }
 
+window.addEventListener("hashchange", () => {
+  if (/^#(invite|reset)=/.test(location.hash)) refresh()
+})
 refresh()

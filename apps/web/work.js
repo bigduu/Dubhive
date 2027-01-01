@@ -6,16 +6,18 @@ import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
 import { bindings } from "./harnesses.js"
 import { sessionLabel, ticketThreads } from "./threads.js"
+import { attributes, code as number, editTicket, humanDelivery, receipt } from "./ticket-edit.js"
+import { runControls, intakeControls, runNotes } from "./control.js"
 
 export const phases = {
   handed_off: "已交接", returned: "自动打回", continued: "已继续", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
   review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
+  stopped: "已停止", resolved: "已核对",
 }
 const lanes = [
   ["待办", "backlog"], ["待执行", "queued", "scheduled"], ["进行中", "running", "unknown"],
   ["待验收", "review"], ["已验收", "accepted"],
 ]
-const number = item => "D-" + String(item.number).padStart(3, "0")
 const find = (list, id) => list.find(item => item.id === id)
 const label = (b, ticket) => find(b.goals, ticket.goalId)?.title ?? "未归类"
 const latest = (b, ticket) => b.assignments.findLast(a => a.ticketId === ticket.id)
@@ -25,17 +27,6 @@ export function ticketState(board, ticket) {
   return find(board.boardColumns, ticket.columnId ?? "backlog")?.name ?? phases.backlog
 }
 const source = a => [a.botName + " v" + a.botRevision, a.deviceName, a.harness].join(" · ")
-
-// Retries in the same dialog reuse an operation ID only for an unchanged command.
-function receipt() {
-  let payload, operationId
-  return (path, data) => {
-    const key = JSON.stringify([path, data])
-    if (key !== payload) operationId = crypto.randomUUID()
-    payload = key
-    return { path, data: { ...data, operationId } }
-  }
-}
 
 export function createGoal({ dialog, filters }) {
   dialog({
@@ -47,30 +38,7 @@ export function createGoal({ dialog, filters }) {
   })
 }
 
-export function createTicket({ board, dialog, filters }, goalId, columnId) {
-  const command = receipt()
-  const manual = (board.boardColumns ?? []).filter(c => c.stage === "backlog" && !c.hidden)
-  dialog({
-    title: "新建工单", wide: true,
-    fields: [
-      field("工单标题", "title", { maxLength: 160, placeholder: "写下可独立交付的一件事" }),
-      manual.length > 0 && select("放入列", "columnId", manual.map(c => [c.id, c.name]), columnId ?? "backlog"),
-      select("所属目标", "goalId", [["", "未归类"], ...board.goals.map(g => [g.id, g.title])],
-        goalId ?? filters.goalId, false),
-      field("任务描述", "description", { rows: 4, maxLength: 4000, optional: true, placeholder: "补充背景和工作范围" }),
-      field("验收标准", "acceptance", { rows: 3, maxLength: 2000, placeholder: "说明要交付什么，以及如何验证" }),
-    ],
-    actions: [submit("创建工单")],
-    onSubmit: values => ({
-      ...command("tickets", { ...Object.fromEntries(values), goalId: values.get("goalId") || null }),
-      success: "工单已创建", after: item => {
-        if (filters.goalId !== item.goalId) filters.goalId = ""
-        filters.status = ""
-        filters.query = ""
-      },
-    }),
-  })
-}
+export const createTicket = (ctx, goalId, columnId) => editTicket(ctx, null, { goalId, columnId })
 
 function goals(ctx) {
   const { board: b, can, filters, navigate } = ctx
@@ -158,22 +126,33 @@ function prose(text) {
 }
 
 function evidence(item) {
-  const ids = h("details", "ids", h("summary", "", "执行记录"),
-    h("code", "", "派工 ID　" + item.id),
+  const human = item.kind === "human"
+  const snapshot = item.requirements
+  const ids = h("details", "ids", h("summary", "", human ? "提交记录" : "执行记录"),
+    h("code", "", (human ? "交付 ID　" : "派工 ID　") + item.id),
     item.sessionId && h("code", "", "会话 ID　" + item.sessionId),
-    h("code", "", "设备 ID　" + item.deviceId),
-    hint("派工时间　" + stamp(item.createdAt)),
+    item.deviceId && h("code", "", "设备 ID　" + item.deviceId),
+    hint((human ? "提交时间　" : "派工时间　") + stamp(item.createdAt)),
     item.runAt && hint("预约时间　" + stamp(item.runAt)))
-  return h("article", "evidence",
+  return h("article", { className: "evidence", "data-assignment": item.id, tabIndex: -1 },
     h("div", "row", h("h3", "grow", item.workflow ? stepLabel(item.workflow) + " · 交付记录" : "第 " + item.generation + " 轮"), status(item.status)),
-    h("p", "byline", [source(item), sessionLabel(item)].filter(Boolean).join(" · "), executionLocation(item)), resources(item),
+    human ? h("p", "byline", "人工交付 · " + item.submitterName + " · " + stamp(item.createdAt))
+      : h("p", "byline", [source(item), sessionLabel(item)].filter(Boolean).join(" · "), executionLocation(item)),
+    resources(item),
     item.instruction && h("div", "decision", h("strong", "", "追加消息"), h("p", "prose", item.instruction)),
     item.notice && warning(item.notice), gitRecord(item), execution(item),
+    !human && runNotes(item),
     item.summary && h("div", "delivery prose", delivery(item.summary)),
+    human && item.source && h("div", "decision", h("strong", "", "交付依据"), h("p", "prose", item.source)),
     item.decision && h("div", "decision",
       h("strong", "", item.decision === "accept" ? "验收通过" : "退回返工"),
       h("span", "hint", " · " + item.reviewer + " · " + stamp(item.reviewedAt)),
       item.note && h("p", "prose", item.note)),
+    snapshot && h("details", "ticket-snapshot", h("summary", "", "当时的工单要求 · v" + snapshot.version),
+      h("strong", "", snapshot.title), snapshot.assigneeName && hint("负责人　" + snapshot.assigneeName),
+      snapshot.dueDate && hint("截止日期　" + snapshot.dueDate),
+      snapshot.description && h("p", "prose", snapshot.description),
+      h("p", "prose", "验收标准　" + snapshot.acceptance)),
     ids)
 }
 
@@ -194,9 +173,16 @@ function prepare(ctx, previous, ticket, move) {
   }), "quiet", "dispatch-agent")
   if (!bots.size) {
     const target = devices.length ? "bots" : "devices"
+    const configure = button(devices.length ? "配置智能体" : "注册设备", "arrow", () => navigate(target), "light")
+    if (!move && ticket.canSubmit) return {
+      fields: [h("div", "agent-empty", h("span", "hint grow", "可直接提交人工交付。" +
+        (can("manage") ? "如需智能体执行，请先完成绑定。" : "项目暂无可用的智能体。")),
+        can("manage") && configure, makeAgent)],
+      actions: [],
+    }
     return {
       fields: [warning(can("manage") ? "派工前需要将智能体绑定到可用的执行端。" : "请联系项目管理员绑定可用的执行端。"), makeAgent],
-      actions: can("manage") ? [button(devices.length ? "配置智能体" : "注册设备", "arrow", () => navigate(target), "primary")] : [],
+      actions: can("manage") ? [configure] : [],
     }
   }
   const direct = [...bots.values()].filter(bot => !bot.device.git)
@@ -298,19 +284,42 @@ export function ticketActions(ctx, id, move) {
   const current = ticket.status
   const waiting = ["scheduled", "queued"].includes(current)
   const device = last && find(b.devices, last.deviceId)
-  const fields = [h("div", "row", badge(ticketState(b, ticket), current), h("span", "hint", label(b, ticket))),
+  const preconditions = (ticket.dependencyIds ?? []).map(id => find(b.tickets, id)).filter(Boolean)
+  const blocked = !!ticket.blockedBy?.length
+  const ready = ticket.acceptance?.trim() && !blocked
+  const fields = [h("div", "row issue-labels", badge(ticketState(b, ticket), current), h("span", "hint grow", label(b, ticket)),
+    !move && ticket.canEdit && button("编辑工单", "edit", () => editTicket(ctx, ticket), "quiet", "edit-ticket")),
+    attributes(ticket),
     ticket.description && h("p", "prose", ticket.description),
-    h("div", "requirements", h("h3", "", "验收标准"), h("p", "prose", ticket.acceptance))]
+    preconditions.length > 0 && h("div", "prerequisites", h("h3", "", "前置工单"),
+      preconditions.map(t => button([h("code", "", number(t)), h("span", "truncate grow", t.title), ticketState(b, t)],
+        t.status === "accepted" ? "accept" : "lock", event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "board", event), "quiet"))),
+    h("div", "requirements", h("h3", "", "验收标准"), ticket.acceptance
+      ? h("p", "prose", ticket.acceptance) : hint("待补充。派工或提交人工交付前需填写验收标准。"))]
+  if (blocked) fields.push(warning("还有 " + ticket.blockedBy.length + " 张前置工单未通过验收，暂不能派工或交付。"))
+  if (b.intake?.paused && (waiting || current === "backlog")) {
+    fields.push(warning("项目已暂停接单。新派工仍会排队，恢复接单前设备不会领取，排队时限不变。"))
+  }
   if (waiting) fields.push(hint((last.runAt ? "预约 " + stamp(last.runAt) : "等待设备接单") +
     (device?.online ? "" : " · 设备离线") + (last.expiresAt ? " · 最晚开始 " + stamp(last.expiresAt) : "")))
   if (current === "unknown") fields.push(warning("请在原执行端核对任务状态。确认前不会重复派工。"))
   if (last?.workflow) fields.push(runTimeline(last, older.filter(sameRun), evidence, phases))
   if (last) fields.push(evidence(last))
   if (move?.columnId) fields.push(hint("确认后移至「" + move.label + "」。"))
-  if (move?.action === "dispatch") fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
+  if (move?.action === "dispatch" && ready) fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
   const actions = []
-  const prepareWork = current === "backlog" && can("dispatch")
+  const prepareWork = current === "backlog" && can("dispatch") && !!ready
   const config = prepareWork && prepare(ctx, history.find(a => a.status === "rework"), ticket, move)
+  if (!move && ["running", "unknown"].includes(current)) {
+    const control = runControls(ctx, ticket, last)
+    if (control) actions.push(control)
+  }
+  if (!move && ticket.canSubmit) {
+    const send = button("提交人工交付", "person", () => humanDelivery(ctx, ticket), config.payload ? "light" : "primary", "submit-human")
+    send.disabled = !ready
+    actions.push(send)
+  } else if (!move && current === "backlog" && can("dispatch") && ticket.assigneeName && ticket.assigneeId !== b.user.id)
+    fields.push(hint("人工交付由负责人「" + ticket.assigneeName + "」提交。"))
   if (prepareWork) {
     fields.push(...config.fields)
     actions.push(...config.actions)
@@ -335,20 +344,26 @@ export function ticketActions(ctx, id, move) {
   if (prior.length) fields.push(h("details", "history", h("summary", "", "更早的交付记录 · " + prior.length),
     prior.map(evidence)))
   const command = receipt()
+  const agentHistory = history.filter(a => a.kind !== "human")
   return {
     title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
-    threads: last && ((form, previous) => ticketThreads(ctx, ticket, form, previous, history.toReversed(), phases, delivery)),
-    watch: next => [find(next.tickets, id)?.version, latest(next, ticket),
+    threads: agentHistory.length ? (form, previous) => ticketThreads(ctx, ticket, form, previous, agentHistory.toReversed(), phases, delivery) : null,
+    watch: next => [find(next.tickets, id), latest(next, ticket),
+      preconditions.map(row => find(next.tickets, row.id)?.version),
       next.assignments.find(a => a.ticketId === id && a.canContinue)?.id,
       prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
         next.devices.map(item => [item.id, item.revoked, item.defaultHarnessId, item.harnesses])],
-      waiting && find(next.devices, last.deviceId)?.online, (move?.columnId || current === "backlog") && next.boardColumns],
+      (waiting || current === "running") && find(next.devices, last.deviceId)?.online,
+      (waiting || current === "backlog") && next.intake?.revision, (move?.columnId || current === "backlog") && next.boardColumns],
     live: !move && (waiting || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
     onSubmit: (data, action) => {
       if (!action || (move && action !== move.action)) return
       const values = { version: ticket.version }
       if (move?.columnId && (action === "cancel" || action === "rework")) values.columnId = move.columnId
-      if (action === "dispatch") Object.assign(values, config.payload(data))
+      if (action === "dispatch") {
+        if (!config.payload) return
+        Object.assign(values, config.payload(data))
+      }
       if (action === "accept" || action === "rework") {
         values.note = data.get("note").trim()
         if (!values.note && action === "rework") throw new Error("请说明退回返工的原因。")
@@ -365,18 +380,20 @@ function ticketCard(ctx, item) {
   const { board: b } = ctx
   const last = latest(b, item)
   const goal = find(b.goals, item.goalId)
-  const issue = last && ["rework", "failed", "unknown", "cancelled"].includes(last.status)
+  const issue = last && ["rework", "failed", "unknown", "cancelled", "stopped", "resolved"].includes(last.status)
   return h("button", { className: "ticket", type: "button", "data-ticket": item.id,
     onclick: event => ctx.openTicket({ id: item.id, projectId: b.projectId }, "board", event) },
     h("div", "ticket-top", h("code", "", number(item)), badge(ticketState(b, item), item.status)),
     h("strong", "", item.title),
+    attributes(item),
     last?.workflow && h("div", "tag run-tag", icon("workflow"), h("span", "truncate", last.workflow.name + " · " + stepLabel(last.workflow))),
     goal && h("div", "tag", icon("flag"), h("span", "truncate", goal.title)),
     issue && h("div", "alert-text", [phases[last.status], last.notice || last.note].filter(Boolean).join(" · ")),
     item.status === "scheduled" && h("div", "attachment", icon("clock"), stamp(item.runAt)),
     last?.status === "running" && liveCard(last),
-    h("div", "ticket-meta", icon(last ? "bot" : "clock"),
-      h("span", "truncate", last ? [last.botName, last.harnessId && last.harness].filter(Boolean).join(" · ") : stamp(item.createdAt)),
+    h("div", "ticket-meta", icon(last?.kind === "human" ? "person" : last ? "bot" : "clock"),
+      h("span", "truncate", last?.kind === "human" && last.submitterId === item.assigneeId ? "人工交付" :
+        last ? [last.botName, last.harnessId && last.harness].filter(Boolean).join(" · ") : stamp(item.createdAt)),
       last && !last.workflow && h("span", "", "第 " + last.generation + " 轮")))
 }
 
@@ -398,6 +415,8 @@ function boardView(ctx) {
   const reset = tool("清除筛选", "cross", clear)
   const options = popup(filter, h("div", "project-filters", input, goal, phase), "filter-pop")
   ctx.boardControls.append(options, reset)
+  const intake = intakeControls(ctx)
+  if (intake) ctx.boardControls.append(intake)
 
   function draw() {
     const term = input.value.toLocaleLowerCase().trim()
@@ -408,7 +427,7 @@ function boardView(ctx) {
     const matchingIds = selected && new Set(b.ticketOrder[selected.id].ids)
     const items = [...b.tickets].reverse().filter(t =>
       (!goal.value || (t.goalId || "none") === goal.value) && (!phase.value || phase.value === t.status || matchingIds?.has(t.id)) &&
-      (!term || (number(t) + " " + t.title + " " + t.description).toLocaleLowerCase().includes(term)))
+      (!term || [number(t), t.title, t.description, t.assigneeName].join(" ").toLocaleLowerCase().includes(term)))
     if (!items.length && (b.tickets.length || filters.mode === "list" || !reset.hidden)) {
       wrap.replaceChildren(empty("search", "没有匹配的工单", null, button("清除筛选", "refresh", clear)))
       return

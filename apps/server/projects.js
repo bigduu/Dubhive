@@ -1,10 +1,10 @@
 import { check, current, field, now } from './data.js'
 
 const statuses = ['planned', 'in_progress', 'paused', 'completed', 'cancelled']
-const priorities = ['urgent', 'high', 'medium', 'low', 'none']
+export const priorities = ['urgent', 'high', 'medium', 'low', 'none']
 const defaults = { overview: '', status: 'planned', priority: 'none', startDate: null, targetDate: null }
 
-function date(value) {
+export function date(value) {
   if (value === null) return null
   const valid = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') &&
     Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value

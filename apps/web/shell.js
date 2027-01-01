@@ -1,8 +1,11 @@
-import { avatar, button, empty, h, hint, icon, stamp, submit, tool } from "./ui.js"
+import { deadline } from "./deadline.js"
+import { accountDialog } from "./account.js"
+import { avatar, button, empty, h, hint, icon, stamp, tool } from "./ui.js"
 import { phases } from "./work.js"
 
 export const workspace = {
   projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
+  mine: ["我的工作", "person"], checks: ["待核对", "warning"],
   running: ["运行中", "bot"], scheduled: ["已预约", "clock"], teams: ["成员与团队", "group"],
 }
 const code = row => "D-" + String(row.number).padStart(3, "0")
@@ -24,14 +27,14 @@ export function findWork(ctx, initial = "") {
   const { board: b, dialog, activate } = ctx
   const names = projectNames(b)
   const results = h("div", "results")
-  const input = h("input", { type: "search", placeholder: "按项目、工单标题、编号或智能体搜索",
+  const input = h("input", { type: "search", placeholder: "按项目、工单、负责人或智能体搜索",
     "aria-label": "搜索工作空间", value: initial })
   const open = fn => event => { ctx.closeModal(); fn(event) }
   function draw() {
     const term = input.value.trim().toLocaleLowerCase()
     const matches = text => text.toLocaleLowerCase().includes(term)
     const projects = b.projects.filter(p => matches(p.name))
-    const tickets = b.workIndex.filter(r => matches([code(r), r.title, r.botName, names.get(r.projectId)].join(" ")))
+    const tickets = b.workIndex.filter(r => matches([code(r), r.title, r.botName, r.assigneeName, names.get(r.projectId)].join(" ")))
     results.replaceChildren()
     if (projects.length) results.append(h("small", "", "项目"), ...projects.map(p =>
       button(h("span", "truncate", p.name), "folder", open(() => activate(p.id)), "result")))
@@ -62,17 +65,26 @@ export function findWork(ctx, initial = "") {
 export function workList(ctx) {
   const { board: b, tab, openTicket } = ctx
   const names = projectNames(b)
-  const rows = b.workIndex.filter(r => tab === "issues" || r.status === tab)
+  const rows = b.workIndex.filter(r => tab === "mine" ? r.assigneeId === b.user.id && r.status !== "accepted" :
+    tab === "checks" ? r.needsCheck : tab === "issues" || r.status === tab)
+  if (tab === "mine") rows.sort((a, b) => (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999"))
   if (tab === "scheduled") rows.sort((a, b) => a.runAt.localeCompare(b.runAt))
   if (!rows.length) return [empty(workspace[tab][1], {
+    mine: "没有指派给我的未完成工单", checks: "没有待核对的执行",
     issues: "暂无工单", scheduled: "没有已预约的工单", running: "没有正在执行的工单",
   }[tab], null, b.projects.some(p => b.projectActions[p.id].dispatch) &&
     button("新建工单", "plus", ctx.newTicket, "light"))]
+  function time(row) {
+    const due = deadline(row.dueDate, row.status)
+    if (tab === "mine" && due) return h("time", { className: "work-deadline " + due.tone, title: row.dueDate, dateTime: row.dueDate }, due.label)
+    if (tab === "checks") return h("small", "alert-text", row.stopRequestedAt ? "等待停止" : row.status === "unknown" ? "结果不明" : "设备离线")
+    return h("time", "", stamp(tab === "scheduled" ? row.runAt : row.updatedAt))
+  }
   return [h("div", "work-index", rows.map(row => h("button", {
     type: "button", className: "index-row", onclick: event => openTicket(row, tab, event),
   }, h("code", "", code(row)), h("span", "work-state", point(row), phases[row.status]),
   h("span", "truncate grow", row.title), h("span", "truncate", names.get(row.projectId)),
-  h("span", "truncate", row.botName || "未派工"), h("time", "", stamp(tab === "scheduled" ? row.runAt : row.updatedAt)))))]
+  h("span", "truncate", (row.status === "backlog" ? row.assigneeName : row.botName || row.assigneeName) || "未指派"), time(row))))]
 }
 
 function tree(ctx, project) {
@@ -102,13 +114,9 @@ function tree(ctx, project) {
 }
 
 function dock(ctx) {
-  const { board: b, tab, dialog, navigate, newTicket } = ctx
+  const { board: b, tab, navigate, newTicket } = ctx
   const dark = document.documentElement.dataset.theme === "dark"
-  const account = () => dialog({
-    title: b.user.name, fields: [hint(b.user.admin ? "空间管理员" : "空间成员"),
-      hint("退出当前会话后，已开始的任务会继续执行。")],
-    actions: [submit("退出登录", "exit")], onSubmit: () => ({ path: "/logout", data: {} }),
-  })
+  const account = () => accountDialog(ctx)
   const profile = button(avatar(b.user), null, account, "tool", "account")
   profile.title = b.user.name + " · 账户"
   profile.setAttribute("aria-label", profile.title)
@@ -140,6 +148,10 @@ export function renderShell(ctx, project) {
   const rail = document.querySelector("#rail")
   const scroll = rail.scrollTop
   const inbox = nav("inbox")
+  const checks = nav("checks")
+  checks.classList.add("needs-check")
+  const pending = b.workIndex.filter(row => row.needsCheck).length
+  if (pending) checks.append(h("span", "counter", pending))
   if (b.reviews.length) inbox.append(h("span", "counter", b.reviews.length))
   rail.replaceChildren(
     h("div", "rail-head", h("strong", "", "工作"), tool("收起导航", "panel", () => menu(false))),
@@ -147,8 +159,9 @@ export function renderShell(ctx, project) {
     inbox,
     ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), h("span", "truncate", row.title)],
       null, event => ctx.openReview(row, event), "nav-link preview-item")),
+    checks,
     h("div", "rail-label", "视图", tool("新建工单", "plus", ctx.newTicket)),
-    h("nav", { "aria-label": "空间视图" }, ...["projects", "issues", "running", "scheduled"].map(nav)),
+    h("nav", { "aria-label": "空间视图" }, ...["projects", "issues", "mine", "running", "scheduled"].map(nav)),
     h("div", "rail-label", "项目", tool("新建项目", "plus", newProject, "new-project")),
     h("nav", { id: "projects", "aria-label": "切换项目" }, tree(ctx, project),
       button("新建项目", "plus", newProject, "nav-link add-project")))

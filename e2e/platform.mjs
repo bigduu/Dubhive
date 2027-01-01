@@ -288,7 +288,9 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   await page.locator('#login [name=name]').fill('Owner');
   await page.locator('#login [name=password]').fill(password);
   await page.locator('#login button[type=submit]').click();
-  await page.locator('.project-activity .activity').filter({ hasText: 'Review changes' }).waitFor();
+  const changes = page.locator('.project-activity .activity').filter({ hasText: 'Review changes' });
+  await changes.filter({ hasText: 'Owner' }).filter({ hasText: '创建了工单' }).waitFor();
+  await changes.filter({ hasText: 'Editor' }).filter({ hasText: '验收通过' }).waitFor();
   assert.equal(page.url(), bookmarked);
   assert.deepEqual(errors, []);
 });

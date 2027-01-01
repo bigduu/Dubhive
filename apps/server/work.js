@@ -1,3 +1,4 @@
+import { createTickets } from './tickets.js'
 import { evidence } from './git.js'
 import { harnessChanged } from './harnesses.js'
 import { check, current, field, id, now, requireRole } from './data.js'
@@ -5,6 +6,7 @@ import { createDispatch } from './dispatch.js'
 import { bindSession, retainSession, threadFor } from './threads.js'
 import { createColumns, manualColumn } from './columns.js'
 import { progressSnapshot } from './progress.js'
+import { createControls } from './controls.js'
 
 const pending = ['scheduled', 'queued']
 const active = ['running', 'unknown']
@@ -16,6 +18,8 @@ const publicAssignment = ({ prompt, claimId, actor, sessions, nativeSessions, se
 export function createWork(db, store, access, workflows) {
   const dispatch = createDispatch(db, store, access, workflows)
   const columns = createColumns(store)
+  const planning = createTickets(db, store)
+  const controls = createControls(db, store, update)
   const openWork = db.query(`SELECT body FROM entities WHERE project=?1 AND kind='assignment'
     AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')
     AND (?2 IS NULL OR json_extract(body,'$.deviceId')=?2) ORDER BY rowid`)
@@ -71,13 +75,14 @@ export function createWork(db, store, access, workflows) {
 
   function recheck(projectId) {
     if (projectId) return reconcile(projectId)
+    planning.clearDeparted()
     for (const { project } of db.query(`SELECT DISTINCT project FROM entities WHERE kind='assignment'
       AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')`).all()) {
       reconcile(project)
     }
   }
 
-  function snapshot(p, canDispatch) {
+  function snapshot(p, canDispatch, scope) {
     if (p) reconcile(p)
     const tickets = store.all(p, 'ticket')
     const assignments = store.all(p, 'assignment')
@@ -93,7 +98,8 @@ export function createWork(db, store, access, workflows) {
         if (selected) selected.source.canContinue = true
       }
     }
-    return { goals: store.all(p, 'goal'), tickets, assignments: assignments.map(publicAssignment) }
+    return { ...(scope && planning.snapshot(scope, tickets)), intake: controls.intake(p),
+      goals: store.all(p, 'goal'), tickets, assignments: assignments.map(publicAssignment) }
   }
 
   // Match the partial busy index so a live refresh skips the project's history.
@@ -110,8 +116,10 @@ export function createWork(db, store, access, workflows) {
   const indexed = db.query(`SELECT t.project projectId,t.id, json_extract(t.body,'$.title') title,
     json_extract(t.body,'$.number') number, json_extract(t.body,'$.status') status,
     json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
-    json_extract(a.body,'$.botName') botName,
-    json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
+    json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
+    json_extract(t.body,'$.assigneeId') assigneeId, json_extract(t.body,'$.assigneeName') assigneeName,
+    json_extract(t.body,'$.dueDate') dueDate, json_extract(a.body,'$.stopRequest.at') stopRequestedAt,
+    json_extract(a.body,'$.deviceId') deviceId, json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
     FROM entities t LEFT JOIN entities a ON t.project=a.project AND a.kind='assignment'
     AND a.id=json_extract(t.body,'$.assignmentId')
     WHERE t.project=? AND t.kind='ticket'`)
@@ -125,15 +133,20 @@ export function createWork(db, store, access, workflows) {
       }
       const canReview = access.allowed(user.id, id, 'review')
       const rows = indexed.all(id)
+      const online = new Set(db.query('SELECT device FROM devices WHERE project=? AND seen>?')
+        .all(id, Date.now() - 20000).map(r => r.device))
       const counts = { total: rows.length, accepted: 0, review: 0, running: 0 }
-      for (const { generation, completedAt, ...item } of rows) {
-        workIndex.push(item)
+      for (const { generation, completedAt, kind, assigneeId, assigneeName, dueDate, stopRequestedAt, deviceId, ...item } of rows) {
+        const human = kind === 'human' ? { kind } : {}
+        const checking = item.status === 'unknown' || (item.status === 'running' && (stopRequestedAt || !online.has(deviceId)))
+        workIndex.push({ ...item, ...human, ...(checking && { needsCheck: true }), ...(assigneeId && { assigneeId, assigneeName }), ...(dueDate && { dueDate }),
+          ...(stopRequestedAt && item.status === 'running' && { stopRequestedAt }) })
         if (item.status === 'accepted') counts.accepted++
         if (item.status === 'running') counts.running++
         if (item.status === 'review') {
           counts.review++
           if (canReview && completedAt) reviews.push({ projectId: id, id: item.id, title: item.title,
-            number: item.number, botName: item.botName, generation, completedAt })
+            number: item.number, ...human, botName: item.botName, generation, completedAt })
         }
       }
       stats[id] = counts
@@ -143,39 +156,40 @@ export function createWork(db, store, access, workflows) {
     return { stats, reviews, workIndex, projectActions }
   }
 
-  function createTicket(p, b, columnId) {
-    const goal = b.goalId ? store.get(p, 'goal', b.goalId) : null
-    const createdAt = now()
-    return store.put(p, 'ticket', {
-      id: id(), number: db.query("SELECT COUNT(*) AS n FROM entities WHERE project=? AND kind='ticket'").get(p).n + 1,
-      goalId: goal?.id ?? null, columnId, title: field(b.title, '工单标题', 160),
-      description: field(b.description, '任务描述', 4000, true), acceptance: field(b.acceptance, '验收标准', 2000),
-      version: 1, status: 'backlog', createdAt, updatedAt: createdAt,
-    })
-  }
-
   function command(board, path, input) {
     const { projectId: p, permissions, user } = board
-    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop)$/.exec(path)
+    if (path === 'tickets/intake') {
+      requireRole(permissions, 'manage')
+      return store.once(p, user.id, path, input, () => controls.changeIntake(p, user, input))
+    }
+    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop|edit|comment|submit|interrupt|resolve)$/.exec(path)
     check(match || path === 'goals' || path === 'tickets', '操作不存在。', 404)
-    requireRole(permissions, match?.[2] === 'review' ? 'review' : 'dispatch')
+    const action = match?.[2]
+    const review = action === 'review' || (action === 'comment' && permissions.includes('review'))
+    requireRole(permissions, action === 'resolve' ? 'manage' : review ? 'review' : 'dispatch')
     if (path === 'goals') return store.put(p, 'goal', { id: id(), title: field(input.title, '目标', 160) })
     return store.once(p, user.id, path, input, () => {
-      if (path === 'tickets') return createTicket(p, input, manualColumn(board.boardColumns, input.columnId))
+      if (path === 'tickets') return planning.save(p, user, input, null, manualColumn(board.boardColumns, input.columnId))
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
-      if (match[2] === 'dispatch') return publicAssignment(dispatch.start(p, t, input, user.id, board))
-      if (match[2] === 'continue') check(t.assignmentId, '此工单还没有可继续的派工。', 409)
+      if (action === 'edit') return planning.save(p, user, input, t)
+      if (action === 'comment') return planning.comment(p, t, user, input)
+      if (action === 'submit') return planning.submit(p, t, user, input)
+      if (action === 'dispatch' || action === 'continue') planning.ready(p, t)
+      if (action === 'dispatch') return publicAssignment(dispatch.start(p, t, input, user.id, board))
+      if (action === 'continue') check(t.assignmentId, '此工单还没有可继续的派工。', 409)
       const a = store.get(p, 'assignment', t.assignmentId)
-      if (match[2] === 'continue') return publicAssignment(dispatch.followUp(p, t, a, input, user.id))
-      if (match[2] === 'stop') {
+      if (action === 'interrupt') return controls.requestStop(p, a, user, input)
+      if (action === 'resolve') return controls.resolve(p, a, user, input)
+      if (action === 'continue') return publicAssignment(dispatch.followUp(p, t, a, input, user.id))
+      if (action === 'stop') {
         check(a.workflow && active.includes(a.status) && !a.handoffStopped &&
           hasRoute(a.workflow), '当前没有可停止的后续交接。', 409)
         a.handoffStopped = true
         a.notice = '已停止后续交接。当前步骤仍可能在执行，交付后请人工核对。'
         return update(p, a, a.status)
       }
-      if (match[2] === 'cancel') {
+      if (action === 'cancel') {
         check(pending.includes(a.status), '已开始或已结束，不能取消预约。', 409)
         return update(p, a, 'cancelled', 'backlog', manualColumn(board.boardColumns, input.columnId))
       }
@@ -204,9 +218,10 @@ export function createWork(db, store, access, workflows) {
     const eligible = a => (advertised || !a.harnessId || a.harnessId === device.defaultHarnessId) &&
       (sessions || !a.sessions) && (native || !requiresNative(a))
     const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued' && eligible(x))
-    if (!a || !eligible(a)) return { job: null }
-    const revoked = !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || launchBlocked(p, a, device)
+    if (!a || !eligible(a) || (a.status === 'queued' && controls.intake(p).paused)) return { job: null }
+    const revoked = !!a.stopRequest || !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || launchBlocked(p, a, device)
     return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
+      ...(a.stopRequest && { stopRequested: true }),
       ...(!revoked && sessions && (!a.claimId || a.sessions) && {
         thread: a.thread ?? threadFor(a), retainSession: retainSession(a.workflow),
         ...(native && (!a.claimId || a.nativeSessions) && { nativeSessions: true }),
@@ -219,7 +234,20 @@ export function createWork(db, store, access, workflows) {
   function client(operation, { project: p, device }, b) {
     const sessions = b.sessions === true
     const native = sessions && b.nativeSessions === true
-    if (operation === 'poll') return poll(p, device, !!b.harnesses, sessions, native)
+    if (operation === 'poll') {
+      // A human may have closed an orphan while the Client was offline.
+      // Tell that process to stop as well, even after this queue has moved on.
+      if (b.executing) {
+        const currentRun = store.get(p, 'assignment', b.executing.id)
+        check(currentRun.deviceId === device.id, '没有此派工。', 404)
+        current(currentRun.generation, b.executing.generation)
+        if (currentRun.status === 'resolved') return { job: {
+          id: currentRun.id, projectId: p, generation: currentRun.generation,
+          started: true, revoked: true, stopRequested: true, prompt: '', skills: [], mcp: [],
+        } }
+      }
+      return poll(p, device, !!b.harnesses, sessions, native)
+    }
     check(['start', 'progress', 'report'].includes(operation), '操作不存在。', 404)
     const a = store.get(p, 'assignment', b.id)
     check(a.deviceId === device.id, '没有此派工。', 404)
@@ -241,6 +269,7 @@ export function createWork(db, store, access, workflows) {
     }
 
     if (operation === 'start') {
+      check(!a.stopRequest, '本轮已请求停止。', 409)
       check(native || !requiresNative(a), '请使用支持原生续接的客户端。', 409)
       check(!launchBlocked(p, a, device), '执行端已变化，请重新确认。', 409)
       if (a.status === 'running' && a.claimId === claimId) {
@@ -263,12 +292,16 @@ export function createWork(db, store, access, workflows) {
       return { ok: true }
     }
 
+    if (a.status === 'resolved') return controls.lateReceipt(p, a, b)
+    if (b.status === 'stopped' || (a.stopRequest && b.status === 'not_started' && !a.sessionId)) {
+      return controls.stopped(p, a, b)
+    }
     if (b.status === 'not_started') {
       if (a.status === 'failed' && a.claimId === claimId) return { ok: true }
       // A revoked poll redacts the protocol along with the thread. The
       // original, already verified claim can still confirm it never launched.
       check(a.claimId || native || !requiresNative(a), '原生会话需要新版客户端确认。', 409)
-      check((['queued', 'running'].includes(a.status) || a.authorityLost) && !a.sessionId,
+      check((['queued', 'running'].includes(a.status) || (a.status === 'unknown' && a.authorityLost)) && !a.sessionId,
         '已绑定原执行，无法释放。', 409)
       a.claimId = claimId
       a.notice = field(b.notice, '未启动原因', 2000)
@@ -288,7 +321,7 @@ export function createWork(db, store, access, workflows) {
     const sessionId = field(b.sessionId, '会话编号', 160)
     current(b.sessionId, sessionId)
     if (b.status === 'running') {
-      check(a.status === 'running' && !device.revoked && access.allowed(a.actor, p, 'dispatch'),
+      check(a.status === 'running' && !a.stopRequest && !device.revoked && access.allowed(a.actor, p, 'dispatch'),
         '当前派工已停止接收启动请求。', 409)
       check(!launchBlocked(p, a, device), '执行端已变化，请重新确认。', 409)
       bindSession(store, p, a, b)
@@ -309,6 +342,7 @@ export function createWork(db, store, access, workflows) {
     a.summary = summary
     a.completedAt = now()
     if (!a.handoffStopped) delete a.notice
+    if (a.stopRequest) a.notice = '原设备已交付。停止请求未中断本轮，请人工核对。'
     if (!dispatch.advance(p, a, device)) update(p, a, 'review')
     return { ok: true }
   }
