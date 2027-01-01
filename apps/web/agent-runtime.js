@@ -140,14 +140,14 @@ export function chooseRuntime(ctx, options) {
       h("div", "studio-title", h("h2", "grow", "这个智能体在哪里运行？"), devices.length>0 && connectButton),
       hint(ctx.workspace ? "创建在工作空间，按需授权给项目。" : "创建在工作空间，并自动授权给当前项目。"),
       restore(ctx),
-      !!drafts.length && h("section","studio-section",h("h3","","继续配置草稿 · "+drafts.length),
+      !!drafts.length && h("section","studio-section",h("h3","","已保存 · 暂未绑定运行时 · "+drafts.length),
         h("div","studio-card runtime-drafts",drafts.map(bot=>button([
           h("span","grow truncate",bot.name), h("small","","继续配置"), icon("right")
         ],"bot",()=>resume(ctx,bot,selection),"row","resume-"+bot.id)))),
       devices.length ? h("label", "runtime-search", icon("search"), search) : null,
       list, empty,
     ],
-    actions: [status, button(editing ? "暂不绑定" : "先创建草稿", null, () => configure(ctx, {}), devices.length ? "quiet" : "light", "agent-draft"),
+    actions: [status, button(editing ? "暂不绑定" : "稍后绑定，先填写配置", null, () => configure(ctx, {}), devices.length ? "quiet" : "light", "agent-draft"),
       !!devices.length && next],
     watch: b => [active(b).map(d => [d.id, d.online, d.harnesses, d.sharedProjects]),
       resume && b.bots.filter(bot=>!bot.deviceId).map(bot=>[bot.id,bot.revision,bot.canEdit])],

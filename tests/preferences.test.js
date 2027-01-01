@@ -93,3 +93,60 @@ test('private ticket drafts require current dispatch access and reject stale sav
   await member.request('workspace/tickets/'+ticket.id+'/pin',{pinned:true})
   expect((await member.request('board?scope=workspace')).workIndex.find(t=>t.id===ticket.id).pinned).toBe(true)
 })
+
+test('personal agent drafts are scoped, versioned and cannot carry authorizations',async()=>{
+  await using f=await hub()
+  const {admin,owner,member,person,project,guest,visitor}=f
+  const draftId=crypto.randomUUID()
+  const call=(actor,data,status=200)=>actor.request('account/agent-drafts',
+    {userId:owner.id,projectId:null,action:'list',draftId,...data},status)
+  const body={name:'用例检查官',instructions:'仅我可见的配置草稿',description:'',avatar:'🦊',starters:[{label:'说明',prompt:''}]}
+  const save={action:'save',revision:null,body}
+  const {revision}=await call(admin,save)
+  expect((await call(admin,{})).drafts[0]).toMatchObject({name:body.name,id:draftId,revision})
+  expect((await call(admin,{action:'read'})).body).toEqual(body)
+  await call(admin,save,409)
+  await call(admin,{action:'delete',revision:null},409)
+  await call(member,{},403)
+  await call(member,{userId:person.id,action:'read'},404)
+  await call(guest,{userId:visitor.id},403)
+  expect((await call(admin,{projectId:project.id})).drafts).toEqual([])
+  await call(admin,{...save,projectId:project.id})
+  await admin.project(project,'grants',{subjectType:'user',subjectId:person.id,role:'dispatcher'})
+  await call(member,{...save,userId:person.id,projectId:project.id},403)
+  for (const extra of [{access:{}},{deviceId:project.id},{skills:[]},{mcp:[]},{history:[]},
+      {avatar:'https://example.org/avatar'},{name:'超'.repeat(121)}])
+    await call(admin,{...save,revision,body:{...body,...extra}},400)
+  const bot=await admin.request('library/bots',{name:'说明整理',instructions:'列出不一致之处。'})
+  await call(admin,{...save,botId:bot.id})
+  expect((await call(admin,{sourceId:bot.id})).drafts).toEqual([])
+  await call(member,{userId:person.id,botId:bot.id},403)
+  await call(admin,{botId:bot.id,projectId:project.id},403)
+  expect(JSON.stringify(await admin.request('board?library=1'))).not.toContain(body.instructions)
+  expect(JSON.stringify(await admin.board(project))).not.toContain(body.instructions)
+  await call(admin,{action:'delete',revision})
+  expect((await call(admin,{})).drafts).toEqual([])
+  expect((await call(admin,{projectId:project.id})).drafts.length).toBe(1)
+})
+
+test('a restarted server can reopen an unfinished profile with no project or runtime',async()=>{
+  const home=mkdtempSync(join(tmpdir(),'dubhive-personal-agent-'))
+  let server=createServer({home,port:0})
+  try {
+    const author=credentials('编辑者')
+    const first=connection(server)
+    const {id:userId}=await first.request('setup',author)
+    const key={userId,projectId:null,draftId:crypto.randomUUID()}
+    const body={name:'说明检查',description:'',instructions:'',starters:[],avatar:null}
+    const {revision}=await first.request('account/agent-drafts',{...key,action:'save',revision:null,body})
+    await server.stop()
+    server=createServer({home,port:0})
+    const next=connection(server)
+    await next.request('login',author)
+    expect(await next.request('account/agent-drafts',{...key,action:'read'})).toEqual({revision,body})
+    expect((await next.request('board?library=1')).library.bots).toEqual([])
+  } finally {
+    await server.stop()
+    rmSync(home,{recursive:true,force:true})
+  }
+})

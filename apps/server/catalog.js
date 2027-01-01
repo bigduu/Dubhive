@@ -272,7 +272,7 @@ export function createCatalog(db, store, access) {
 
 // No remote image fetching. Only a single emoji or a tiny normalized
 // WebP thumbnail is copied into the authorized directory.
-function agentAvatar(value) {
+export function agentAvatar(value) {
   if (!value) return {}
   check(typeof value === 'string' && value.length <= 16384, '头像无效或过大。')
   if (/^\p{Extended_Pictographic}\uFE0F?$/u.test(value)) return {avatar:value}

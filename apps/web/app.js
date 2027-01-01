@@ -94,7 +94,7 @@ async function api(path, data) {
   const response = await fetch("/api" + path, {
     method: data ? "POST" : "GET", body: data && JSON.stringify(data),
     headers: data && { "Content-Type": "application/json" },
-    keepalive: path === "/account/ticket-drafts", signal: AbortSignal.timeout(12000), cache: "no-store",
+    keepalive: path === "/account/ticket-drafts" || path === "/account/agent-drafts", signal: AbortSignal.timeout(12000), cache: "no-store",
   })
   const result = await response.json().catch(() => null)
   if (!response.ok || !result) {

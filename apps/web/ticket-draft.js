@@ -1,14 +1,5 @@
 import { button, h, hint, tool } from "./ui.js"
-
-// Serialize writes and subsequent opens of the same editor, including Escape
-// followed immediately by New. Nothing is kept in browser storage.
-const pending = new Map()
-function enqueue(key, task) {
-  const done = (pending.get(key) ?? Promise.resolve()).then(task)
-  pending.set(key,done)
-  done.finally(() => { if (pending.get(key) === done) pending.delete(key) })
-  return done
-}
+import { enqueue } from "./draft-queue.js"
 
 export function ticketDraft(ctx, text, defaults, children) {
   const fields = Object.fromEntries(Object.entries(text).map(([key,el]) => [key, el.lastChild]))

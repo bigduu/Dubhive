@@ -250,7 +250,11 @@ Only connect trusted projects and workspaces. A job can modify files, use tools,
 
 If service installation fails, the registration remains available. Check `$DUBHIVE_CLIENT_HOME/autostart/service.log` on macOS or the user journal for the unit shown by `service status` on Linux. The earlier `setup` command remains available for registration alone.
 
-As project administrator, choose **智能体 → 新建智能体**. Enter the agent name and instructions, choose a device, and select its registered Skills and MCP connections. You can also create an agent with the plus button beside **项目资源** or directly in the ticket's dispatch form. Save a draft without a device and use **绑定设备** later. Each device runs one assignment at a time.
+Open **智能体 → 新建智能体** from the workspace, with or without a project. Select a runtime and Harness, or choose **稍后绑定，先填写配置**. You can connect a new Client here and return to the same form. Each device runs one assignment at a time. Add up to three conversation starters. Clicking one fills an empty chat composer and leaves sending to the user.
+
+**私人草稿** automatically saves your name, avatar, description, instructions and conversation starters on the server. Reopen the same entry point and choose **继续编辑**. Drafts are private to the account and scope. Creating, copying and editing have separate drafts. A concurrent change creates a separate copy. Review the runtime, model, Skills, MCP and access settings when resuming. The draft grants no access and cannot receive work.
+
+Saving the agent explicitly creates a workspace resource, even if its runtime is still unbound. A project manager creating it from a project also grants it to that project. Agent owners can select colleagues by exact username without sharing a project. Project grants remain independent.
 
 When a provider depends on your login shell and fails to authenticate in the background, append `--login-shell` to `connect`, or run `./dubhive service install --login-shell` for an existing device. Use this only if you trust your shell startup scripts. The service definition stores fixed startup arguments without embedding shell credentials. Repeat the option on reinstall.
 

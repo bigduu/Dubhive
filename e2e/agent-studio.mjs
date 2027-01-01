@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
 
-test("choose an execution environment, recover a local draft, create, duplicate and edit an agent", { timeout: 90000 }, async t => {
+test("choose an execution environment, recover a personal draft, create, duplicate and edit an agent", { timeout: 90000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-studio-"))
   const server = spawn("bun", ["apps/server/index.js"], {
     env: { HOME: home, PATH: process.env.PATH, DUBHIVE_HOME: home, DUBHIVE_PORT: "0" },

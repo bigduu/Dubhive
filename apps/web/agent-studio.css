@@ -101,7 +101,12 @@
 }
 .runtime-empty { display: grid; place-items: center; text-align: center; gap: 8px; padding: 60px 22px; }
 .runtime-empty > .icon { color: var(--muted); width: 26px; height: 26px; margin-bottom: 6px; }
-.studio-draft { display: flex; gap: 10px; align-items: center; padding: 12px 14px; background: var(--wash); border-radius: 9px; }
+.studio-copies { display: grid; gap: 1px; border: 1px solid var(--line); border-radius: 10px; background: var(--line); max-height: 166px; overflow: auto; }
+.studio-copies-title { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.studio-copies-title .hint { font-weight: 400; }
+.studio-draft .grow strong { display: block; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+.studio-draft .row { flex-shrink: 0; gap: 5px; }
+.studio-draft { display: flex; gap: 10px; align-items: center; padding: 10px 14px; background: var(--panel); }
 .studio-draft > .icon { color: var(--accent); }
 .studio-section { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; margin-top: 7px; }
 .studio-section h3 { font-size: 14px; font-weight: 550; }
