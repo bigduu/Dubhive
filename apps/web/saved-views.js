@@ -271,7 +271,7 @@ export function allViews(ctx,topbar) {
         button(h("span","truncate",r.name),glyph(r),()=>go(ctx,r),"saved-title"),
         h("span",{className:"truncate",title:name},name),
         h("span","",r.builtIn?"内置":r.sharedProjects?"共同项目成员":r.visibility==="workspace"?"工作空间成员":r.visibility==="shared"?"项目成员":"仅自己"),
-        h("span","",!r.builtIn && (r.ownerId===ctx.board.user.id ? "我" : "项目成员")),
+        h("span","",!r.builtIn && (r.ownerId===ctx.board.user.id ? "我" : r.projectId ? "项目成员" : "工作空间成员")),
         h("div","saved-controls",
           !r.builtIn && tool("复制链接","copy",()=>copyLink(ctx,r)),
           !r.builtIn && tool("复制视图","stack",()=>saveView(ctx,r,"copy")),

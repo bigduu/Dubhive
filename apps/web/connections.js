@@ -101,7 +101,7 @@ export function usagePage(ctx){
           const ticket=b.tickets.find(t=>t.id===a.ticketId)
           return button(ticket.title+" · "+(a.notice||a.outcome||a.status),"right",()=>ctx.openTicket({...ticket,projectId:b.projectId}),"quiet")
         }))
-      }),hint("括号内为 Token 上报轮数与总轮数。费用仅汇总执行端提供的金额，私聊不计入。"))
+      }),hint("平均耗时只计已完成的执行。括号内为 Token 上报轮数与总轮数。费用仅汇总执行端上报金额，私聊不计入。"))
   }
   days.lastChild.onchange=by.lastChild.onchange=render
   render()

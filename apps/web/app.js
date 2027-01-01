@@ -440,6 +440,7 @@ function navigate(name, push = true) {
   if (hubKey(tab)) return selectInHub(null,hubKey(tab),null)
   const scope = name === "triage" ? filters.triageScope?.project : null
   const target = name === "triage" ? (scope && scope !== "without" ? scope : null) : routeProject(name,projectId)
+  if (target !== projectId && !board.user.guest) return activate(target, name, push)
   chooseProject(target, push)
   if (tab==="rules" || (needsLibrary(tab) && !board.library) || board.projectId !== projectId ||
       (tab === "ticket" && !board.tickets.some(t => t.id === ticketId))) return refresh(true)
