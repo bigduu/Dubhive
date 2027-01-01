@@ -1,3 +1,4 @@
+import { workspaceUse } from './workspace-use.js'
 import { check, id, now } from './data.js'
 
 // One database = one Workspace. No project foreign key, hidden project, or owner
@@ -79,5 +80,5 @@ export function workspaceStore(db) {
     }
     return saved
   }
-  return {read, save, link, addDevice, attach, binding}
+  return {read, save, link, addDevice, attach, binding, use:workspaceUse(db,{read})}
 }

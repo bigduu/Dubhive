@@ -102,8 +102,9 @@ export function createProjectSkills(db, store) {
 
 export function resolveProjectSkills(db, project, pins = [], owner) {
   if (project === WORKSPACE_SCOPE) return validatePins(pins, pin => {
-    const row = owner && db.query("SELECT body FROM workspace_resources WHERE id=? AND owner=? AND kind='skill'")
-      .get(pin.id,owner)
+    const row = owner && db.query(`SELECT body FROM workspace_resources WHERE id=? AND kind='skill' AND
+      (owner=? OR EXISTS (SELECT 1 FROM workspace_use WHERE resource=workspace_resources.id AND member=? AND revision=?))`)
+      .get(pin.id,owner,owner,pin.revision)
     const doc = row && JSON.parse(row.body)
     const version = doc && !doc.revoked && doc.versions.find(v=>v.revision===pin.revision)
     check(version,'已绑定的工作空间 Skill 版本不可用。',409)

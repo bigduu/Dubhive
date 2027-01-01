@@ -1,7 +1,7 @@
 import { h, hint, tool } from "./ui.js"
 
 export function lengthOf(version) {
-  return [...(version?.text ?? "")].length + (version?.files ?? []).reduce((n,f)=>n+[...f.path].length+[...f.text].length,0)
+  return version?.length ?? [...(version?.text ?? "")].length + (version?.files ?? []).reduce((n,f)=>n+[...f.path].length+[...f.text].length,0)
 }
 
 export function packageFiles(source) {

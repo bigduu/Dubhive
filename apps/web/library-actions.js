@@ -63,7 +63,7 @@ export function libraryCreate(ctx,kind,item) {
   const {library}=ctx.board
   if (!library?.canCreate) return
   const scope=workspaceEditor(ctx)
-  if (item && !library.items.some(row=>row.resourceId===item.resourceId && row.canEdit &&
+  if (item && !library.items.some(row=>row.resourceId===item.resourceId && (row.canEdit || kind==="bot" && row.kind==="runtime" && row.borrowed) &&
       row.kind===item.kind && row.revision===item.revision && row.sharingRevision===item.sharingRevision)) return ctx.toast("资源或权限已变化，请重新打开。")
   if (kind==="bot") {
     const bot=item?.kind==="bot" ? library.bots.find(b=>b.id===item.id) : undefined

@@ -12,7 +12,7 @@ export function workspaceExecution(db, records) {
   const agents = `SELECT b.body,b.owner,u.name ownerName,u.disabled,c.binding,d.id device,
       json_extract(d.body,'$.sharedProjects') isolated, json_extract(d.body,'$.revoked') revoked
     FROM workspace_resources b JOIN access_users u ON u.id=b.owner
-    LEFT JOIN workspace_resources d ON d.id=json_extract(b.body,'$.deviceId') AND d.owner=b.owner AND d.kind='runtime'
+    LEFT JOIN workspace_resources d ON d.id=json_extract(b.body,'$.deviceId') AND (d.owner=b.owner OR json_type(b.body,'$.useReceipts')='array') AND d.kind='runtime'
     LEFT JOIN workspace_chat_bindings c ON c.device=d.id AND c.owner=d.owner
     WHERE b.kind='bot'`
   const devices = `SELECT c.binding,d.body,u.disabled
@@ -22,11 +22,13 @@ export function workspaceExecution(db, records) {
   function agent(row) {
     const bot = JSON.parse(row.body)
     const shared = bot.workspaceShared === true
+    const authorized=resources.use.active(bot,row.owner)
+    const {useReceipts,...config}=bot
     const binding = row.binding ?? (row.isolated ? resources.binding(row.device) : null)
-    return {...bot, ownerId:row.owner, ownerName:row.ownerName, deviceId:binding, workspaceShared:shared,
+    return {...config, ownerId:row.owner, ownerName:row.ownerName, deviceId:binding, workspaceShared:shared,
       access:shared || bot.allowChat ? bot.access : {mode:'private', memberIds:[]},
       missingBinding:!!(bot.missingBinding || row.disabled || !binding || !row.isolated ||
-        row.revoked || bot.projectSkills?.some(pin=>!pinned.get(pin.id,row.owner)))}
+        row.revoked || !authorized || (!useReceipts && bot.projectSkills?.some(pin=>!pinned.get(pin.id,row.owner))))}
   }
   function runtime(row) {
     const d = JSON.parse(row.body)
@@ -74,9 +76,11 @@ export function workspaceExecution(db, records) {
         delete item.sharingRevision
         delete item.chatRevision
       } else for (const pin of bot.projectSkills ?? []) {
-        const doc = resources.read(pin.id).body
-        projectSkills.set(doc.id,{id:doc.id,name:doc.name,revision:doc.revision,
-          versions:doc.versions.map(({name,revision})=>({name,revision}))})
+        const {body:doc,owner}=resources.read(pin.id)
+        const versions=owner===bot.ownerId ? doc.versions : doc.versions.filter(v=>v.revision===pin.revision)
+        const {name,revision}=versions.at(-1)
+        projectSkills.set(doc.id,{id:doc.id,name,revision,
+          versions:versions.map(({name,revision})=>({name,revision}))})
       }
       bots.push(item)
       if (devices.has(bot.deviceId)) continue

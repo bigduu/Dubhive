@@ -141,11 +141,11 @@ function completed(ctx, id, connect, open) {
       h("h2", "", saved.name + (saved.deviceId ? " 已创建" : " 已保存为草稿")),
       hint(binding ? [binding.harness.name, device.name, device.online ? "设备在线" : "离线排队"].join(" · ")
         : saved.deviceId ? "执行端暂不可用，请检查绑定。" : ctx.workspace ? "绑定运行时后，可将智能体授权给项目。" : "绑定一个执行端后，即可在项目中派工。"),
-      ctx.workspace && binding && hint(saved.workspaceShared ?
+      ctx.workspace && binding && hint(saved.useReceipts ? "此智能体使用他人授权的能力，仅限自己调用。" : saved.workspaceShared ?
         "已按调用范围开放工作空间派工。项目使用需要单独授权。" :
         "工作空间中仅你可以派工。项目使用需要单独授权。"),
       h("div", "studio-next-steps",
-        ctx.workspace && binding && action("授权到项目", "folder", () => ctx.showResource("bot",id,true), "agent-next-grant"),
+        ctx.workspace && binding && !saved.useReceipts && action("授权到项目", "folder", () => ctx.showResource("bot",id,true), "agent-next-grant"),
         ready && ctx.createTicketForAgent && action("指派首张工单", "new", () => ctx.createTicketForAgent(id), "agent-first-ticket"),
         !ctx.workspace && device?.git && action("配置 Git 工作流", "workflow", () => workflowLibrary(ctx), "agent-next-workflow"),
         !binding && !board.devices.some(d => !d.revoked) && action("连接执行设备", "device", () => connect(ctx, id), "agent-next-device"),
@@ -178,6 +178,8 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
   function configure(current, state) {
     const { board, dialog } = current
     const fields = identity(board, bot, text, draft)
+    const borrowed = () => current.workspace && (board.devices.some(d=>d.id===state.deviceId && d.borrowed) ||
+      board.projectSkills.some(s=>s.borrowed && pins.has(s.id)))
     const model = field("ACP 模型 ID","modelId",{optional:true,maxLength:120,value:modelId,placeholder:"默认使用执行端设置"})
     model.oninput = e=>{ modelId=e.target.value.trim() }
     const shared = projectGrants(current, pins)
@@ -190,6 +192,10 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
       text = fields.read()
       selectRuntime(current, runtime.selection())
     }, "quiet", "agent-change-runtime")
+    const limited = hint("使用他人授权的资源，仅限自己调用。保存后不能授权给成员或项目。")
+    const updateScope=()=>{access.field.hidden=!!borrowed(); limited.hidden=!borrowed()}
+    shared.field.addEventListener("change",updateScope)
+    updateScope()
     const affected = bot && board.workflows.filter(flow => !flow.disabled && flow.steps.some(step => step.botId === bot.id))
     const routing = bot && (board.triageSettings?.botId === bot.id || board.triageSettings?.targets?.some(item => item.kind === "bot" && item.id === bot.id))
     dialog({
@@ -207,7 +213,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         h("section", "studio-section", h("h3", "", "职责与行为"), fields.behavior),
         h("section", "studio-section", h("div", "row", h("h3", "grow", "运行环境与能力"), change),
           h("div", "studio-card", runtime.fields, model, hint("指定模型需要新版 Client 和支持 session/set_model 的执行端。不可用时停止派工，不会改用其他模型。"), shared.field)),
-        access.field,
+        access.field,limited,
         hint(current.workspace ? "仅你可编辑配置。保存后可按项目授权，设备凭据保留在执行机器上。" : "由项目管理员维护配置，设备凭据保留在执行机器上。"),
       ],
       actions: [fields.status, save],
@@ -217,13 +223,13 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp])],
       sync: fresh => runtime.sync(fresh.board),
       onSubmit: data => {
-        const policy = access.payload()
+        const policy = borrowed() ? {mode:"private",memberIds:[]} : access.payload()
         if (!policy) return
         const target = runtime.payload(data)
         let savedId
         return {
           path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...fields.read(), modelId, ...target,
-            projectSkills: shared.payload(), access: policy, ...(current.workspace && {workspaceShared:access.workspaceShared,allowChat:access.allowChat,sharingRevision:bot?.sharingRevision ?? 0}) },
+            projectSkills: shared.payload(), access: policy, ...(current.workspace && {workspaceShared:!borrowed() && access.workspaceShared,allowChat:!borrowed() && access.allowChat,sharingRevision:bot?.sharingRevision ?? 0}) },
           success: target.deviceId ? "智能体已保存" : current.workspace ? "草稿已保存至工作空间" : "已保存项目草稿，绑定执行设备后即可派工",
           after: result => { savedId = result.id; draft.write(null) },
           reopen: fresh => {

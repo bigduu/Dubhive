@@ -25,7 +25,8 @@ export function describe(resource, read) {
     mcp:(r.mcp??[]).map(m=>d?.mcp.find(x=>x.id===m.id)?.name).filter(Boolean)})
   const dependent = kind==='bot' && (r.missingBinding || read(r.deviceId)?.owner!==resource.owner ||
     r.projectSkills?.some(pin=>read(pin.id)?.owner!==resource.owner))
-  const problem = reason || (dependent ? '请先选择自己管理的运行时和 Skill。' : '')
+  const problem = r.useReceipts ? '使用他人授权的资源，仅限本人使用，不能再授权。' :
+    reason || (dependent ? '请先选择自己管理的运行时和 Skill。' : '')
   return {...item,...(localOnly && {localOnly:true}),canShare:!problem,...(problem && {problem})}
 }
 
@@ -65,6 +66,11 @@ export function directory(db,store,access,{projects,user,users}) {
     else if (row.kind==='bot') result.bots.push(body)
     resources.set(row.id,{...row,body})
   }
+  for (const [key,r] of store.resources.use.forMember(user.id)) {
+    resources.set(key,r)
+    if (r.kind==='runtime') result.devices.push({...r.body,borrowed:true})
+    if (r.kind==='skill') result.projectSkills.push({...r.body,borrowed:true})
+  }
   // The editor must preserve existing settings without exposing a directory
   // of unrelated people. Resolve only existing allowlist entries and the
   // accounts already visible to this user.
@@ -80,6 +86,9 @@ export function directory(db,store,access,{projects,user,users}) {
   for (const r of resources.values()) {
     if (['localSkill','mcp'].includes(r.kind) && !resources.has(r.body.deviceId)) continue
     const item={...describe(r,k=>resources.get(k)),ownerName:user.name,grants:[]}
+    if (r.owner!==user.id) Object.assign(item,{canShare:false,canEdit:false,borrowed:true,ownerName:r.ownerName,
+      problem:'已获个人使用权。可绑定自己的智能体，不能编辑或再授权。'})
+    else if (r.kind!=='bot') item.recipients=store.resources.use.recipients(r.id)
     result.items.push(item)
     rows.set(r.id,item)
   }

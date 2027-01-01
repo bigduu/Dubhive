@@ -164,6 +164,40 @@ function configuration(ctx,item,device) {
   if (text) return h("details","lib-preview",h("summary","",bot ? "工作指令":"指引正文"),h("pre","",text))
 }
 
+function memberAccess(ctx,item) {
+  if (!item.recipients) return
+  const {board}=ctx
+  const runtime=prerequisite(board,item)
+  const options=board.library.members.filter(u=>u.id!==board.user.id && !u.disabled &&
+    !item.recipients.some(r=>r.member===u.id) && (!runtime || runtime.recipients.some(r=>r.member===u.id)))
+  function change(grant) {
+    const save=receipt()
+    const member=!grant && picker("工作空间成员","member",[["","选择成员"],...options.map(u=>[u.id,u.name])],"",options.length>6)
+    const confirm=submit(grant?"撤销使用权":"确认授权","check","",grant?"danger":"primary")
+    if (member) {
+      confirm.disabled=true
+      member.onchange=()=>{confirm.disabled=!member.lastChild.value}
+    }
+    ctx.dialog({title:grant?"撤销使用权":"授予成员使用权",eyebrow:kinds[item.kind][0],
+      fields:[h("strong","",item.name),member,grant ? hint("「"+grant.name+"」依赖此项的智能体将停止运行，已授权的项目不受影响。"+
+        (item.kind==="runtime"?"此成员在该运行时的本地 Skill 和 MCP 使用权也会撤销。":"")) :
+        h("div","lib-scope",icon("lock"),h("div","",
+          h("p","","成员可以将它绑定到自己的智能体，不能编辑或转授给其他人或项目。"),
+          hint(item.kind==="runtime"?"成员可以在此机器上运行任务。请确认本机工具、账号和模型可用范围。本地 Skill 和 MCP 需分别授权。":
+            item.kind==="skill"?"仅允许使用当前版本 v"+item.revision+"，后续更新不会自动同步。":
+            item.kind==="mcp"?"授权整组工具，请确认其可访问的服务和数据。":"仅授权当前运行时上的指定版本。")))],
+      actions:[confirm],watch:next=>watchEntry(next,item),
+      onSubmit:()=>({...save(grant?"/library/unuse":"/library/use",{resourceId:item.resourceId,revision:item.revision,
+        member:grant?grant.member:member.lastChild.value,...(grant && {grantId:grant.id})}),
+        success:grant?"已撤销成员使用权":"已授予成员使用权",reopen:fresh=>showResource(fresh,item.kind,item.id)})})
+  }
+  return h("section","lib-grants",h("div","row",h("h3","grow","成员使用权"),
+    !!options.length && !item.localOnly && item.canShare && button("授予使用权","plus",()=>change(),"light","library-member-use")),
+    item.recipients.map(r=>h("div","lib-project",icon("person"),h("span","grow",r.name),
+      item.kind==="skill" && hint("固定 v"+r.revision),button("撤销使用权",null,()=>change(r),"quiet"))),
+    !options.length && !item.recipients.length && hint(runtime?"请先为成员授权此运行时。":"暂无其他可授权成员。"))
+}
+
 function detail(ctx,item) {
   const board=ctx.board
   const eligible=item.canShare
@@ -199,17 +233,17 @@ function detail(ctx,item) {
       button("编辑","edit",()=>ctx.libraryCreate(item.kind,item),"light","library-edit"),
     item.canInvoke && !item.fromQueue && board.scope==="workspace" && ctx.can("dispatch") &&
       button("新建工单","plus",()=>ctx.createTicketForAgent(item.id),"primary","library-create-ticket"),
-    device && !device.revoked && button("新建智能体","bot",()=>ctx.libraryCreate("bot",item),"light","library-bot"),
+    (device && !device.revoked || item.borrowed && item.kind==="runtime") && button("新建智能体","bot",()=>ctx.libraryCreate("bot",item),"light","library-bot"),
     needsRuntime && button("授权运行时","device",()=>authorize(ctx,runtime),"light","library-prerequisite"),
     eligible && !board.projects.length && button("新建项目","plus",ctx.newProject,"primary"),
     available && button("授权到项目","plus",()=>authorize(ctx,item),"primary","library-grant"),
   ].filter(Boolean)
   ctx.dialog({title:kinds[item.kind][0]+"详情",eyebrow:"工作空间",drawer:true,className:"lib-modal",
-    fields:[summary(board,item),item.canEdit && configuration(ctx,item,device),
+    fields:[summary(board,item),item.canEdit && configuration(ctx,item,device),memberAccess(ctx,item),
       item.canInvoke && h("div","lib-scope",icon("lock"),
         hint(item.ownerId===board.user.id ? "前往团队智能体管理配置与项目授权。" :
           "你可以在工作空间派工。智能体的配置和共享设置由所有者管理。")),
-      (!item.canInvoke || projectRows.length>0) && h("section","lib-grants",h("h3","",item.canInvoke ? "可见的项目授权" : "项目授权"),projectRows.length ? projectRows :
+      (!item.canInvoke && !item.borrowed || projectRows.length>0) && h("section","lib-grants",h("h3","",item.canInvoke ? "可见的项目授权" : "项目授权"),projectRows.length ? projectRows :
         hint("尚未授权。创建资源不会自动开放给项目。")),
       item.problem ? hint(item.problem) : eligible && board.projects.length>0 && !board.library.managers.length ?
         hint("有可管理的项目后，即可在这里授权。") :
@@ -239,7 +273,7 @@ function columns(board,kind) {
     skill:[["来源",item=>item.kind==="localSkill" ? item.deviceName : "工作空间"],["版本",version]],
     mcp:[["运行时",item=>item.deviceName],["工具",item=>item.tools?.join("、")]],
   }
-  return [name,...extras[kind],[kind==="bot" ? "使用范围" : "授权项目",item=>item.workspaceShared || item.allowChat ? h("span","lib-origin",item.workspaceShared ? "工作空间" : "个人对话",
+  return [name,...extras[kind],[kind==="bot" ? "使用范围" : "授权项目",item=>item.borrowed ? "已获使用权" : item.workspaceShared || item.allowChat ? h("span","lib-origin",item.workspaceShared ? "工作空间" : "个人对话",
     grants(item).length>0 && h("small","", "+" + grants(item).length + " 项目")) : grants(item).length ? h("span","lib-origin",
     h("span","truncate",projectName(board,item.grants[0].projectId)),
     item.grants.length>1 && h("small","","+"+(item.grants.length-1))) : h("span","hint",kind==="bot" ? "仅自己" : "尚未授权")]]

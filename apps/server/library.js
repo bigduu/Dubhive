@@ -47,10 +47,10 @@ export function createLibrary(db, store, access, catalog, recheck) {
     // serialize with concurrent edits (including an off/on round trip).
     const sharingRevision=prior?.sharingRevision ?? 0
     if (prior) current(sharingRevision,data.sharingRevision ?? 0)
-    const device=data.deviceId==null ? null : own(user,data.deviceId,'runtime').body
+    const {device,receipts,skill}=resources.use.bind(user.id,data)
     const members={allowed:key=>!!enabled.get(key)}
     const bot=defineBot(members,{user},prior,data,device,pins=>validatePins(pins,pin=>{
-      const doc=own(user,pin.id,'skill').body
+      const doc=skill(pin)
       const version=doc.versions.find(v=>v.revision===pin.revision)
       check(version,'找不到指定的 Skill 版本。',409)
       return {id:doc.id,...version}
@@ -60,6 +60,11 @@ export function createLibrary(db, store, access, catalog, recheck) {
     check(typeof bot.workspaceShared==='boolean','请选择是否允许工作空间成员使用。')
     bot.allowChat=data.allowChat===undefined ? prior?.allowChat ?? false : data.allowChat
     check(typeof bot.allowChat==='boolean','请选择是否允许个人对话。')
+    if (receipts.length) {
+      check(!bot.workspaceShared && !bot.allowChat,'使用他人授权资源的智能体仅限本人调用。',403)
+      bot.access={mode:'private',memberIds:[]}
+      bot.useReceipts=receipts.sort()
+    }
     if (bot.workspaceShared || bot.allowChat) {
       check(bot.access.mode!=='private','仅自己可用的智能体不能共享到工作空间。')
       check(device?.sharedProjects,'请先绑定支持隔离工作目录的 Client。',409)
@@ -89,6 +94,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
 
   function disable(device,event) {
     resources.save('runtime',device.owner,{...device.body,revoked:true,revokedAt:now()})
+    resources.use.invalidate()
     event.projects=rules.revokeAll(rules.byDevice.all(device.id))
     recheck(WORKSPACE_SCOPE)
     return {ok:true}
@@ -109,6 +115,12 @@ export function createLibrary(db, store, access, catalog, recheck) {
       resource=own(user,data.resourceId)
     }
     const run=()=>{
+      if (action==='use' || action==='unuse') {
+        const result=resources.use.change(action,own(user,data.resourceId),data)
+        event.project=WORKSPACE_SCOPE
+        if (action==='unuse') recheck(WORKSPACE_SCOPE)
+        return result
+      }
       if (action==='grant') {
         event.projects=[data.targetId]
         return rules.grant(user,resource,data.targetId,data.revision)
@@ -174,6 +186,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
     return saved
   }
   function invalidate() {
+    resources.use.invalidate()
     const dead=db.query(`SELECT g.* FROM resource_grants g JOIN workspace_resources r ON g.resourceId=r.id
       JOIN access_users u ON u.id=r.owner WHERE g.revokedAt IS NULL AND u.disabled`).all()
     const invalid=db.query('SELECT * FROM resource_grants WHERE direct=0 AND revokedAt IS NULL').all()
