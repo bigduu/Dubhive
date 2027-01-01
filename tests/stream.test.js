@@ -111,6 +111,11 @@ test('each stream projects only its running jobs and reconnects at the latest co
   {
     using stream = await subscribe(server, project, cookie)
     expect(await stream.next()).toEqual(empty)
+    const edit = { revision: 1, field: 'priority', value: 'urgent' }
+    await owner.project(hidden, 'profile-field', edit)
+    await owner.project(project, 'profile-field', edit)
+    expect(await stream.next()).toEqual(change)
+    await owner.project(project, 'profile-field', edit, 409)
     await other.start()
     await other.progress(1, '另一个项目的内容')
     await mine.start()

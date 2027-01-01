@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
 
-test("suggest a triage owner, apply with confirmation, respect takeover and auto-assign the next ticket", { timeout: 90000 }, async t => {
+test("suggest, take over and auto-assign tickets, bypassing Triage for explicit dispatch", { timeout: 90000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-routing-"))
   const server = spawn("bun", ["apps/server/index.js"], {
     env: { HOME: home, PATH: process.env.PATH, DUBHIVE_HOME: home, DUBHIVE_PORT: "0" },
@@ -161,5 +161,68 @@ test("suggest a triage owner, apply with confirmation, respect takeover and auto
   await automatic.row.waitFor({ state: "detached" })
   await verify(automatic.id, "applied", member.id)
   await verify(taken.id, "manual", null)
+
+  // Explicit dispatch must bypass automatic Triage, even with a default workflow.
+  const author = await post(base + "bots", { deviceId, name: "发布编辑", instructions: "核对发布说明" })
+  const repo = await client("register", {
+    code: (await post(base + "pair", {})).code, name: "构建设备", workspace: "阅读器", harness: "Codex",
+    git: { repository: "reader", base: "1".repeat(40), check: "回归测试" },
+  })
+  const dev = await post(base + "bots", { deviceId: repo.deviceId, name: "研发", instructions: "按验收标准交付" })
+  const flow = await post(base + "workflows", { operationId: crypto.randomUUID(), name: "研发与测试",
+    steps: ["write", "test"].map(mode => ({ name: mode, mode, botId: dev.id, botRevision: dev.revision })) })
+  await post(base + "workflows/default", { operationId: crypto.randomUUID(), defaultId: flow.id, revision: 0 })
+  await page.goto(projectURL + "&view=board")
+  const owner = modal.locator("select[name=assigneeId]")
+  const plan = modal.locator("#create-dispatch-plan")
+  const confirm = modal.locator("#confirm-create-dispatch")
+  const acceptance = modal.locator("[name=acceptance]")
+  const save = modal.locator("#save-ticket")
+  for (const [selection, title] of [["bot:" + author.id, "整理发布说明"], ["workflow:" + flow.id, "修复阅读器"]]) {
+    const workflow = selection.startsWith("workflow:")
+    if (workflow) await page.setViewportSize({ width: 360, height: 740 })
+    await page.locator("#new-ticket").click()
+    await modal.locator("input[name=title]").fill(title)
+    assert.equal(await owner.inputValue(), "")
+    assert.equal(await owner.locator('option[value="bot:' + dev.id + '"]').count(), 0)
+    await owner.selectOption("bot:" + author.id)
+    assert.ok(await modal.locator(".routing-notice").isHidden())
+    assert.match(await plan.innerText(), /测试设备/)
+    assert.ok(await acceptance.evaluate(el => el.required))
+    assert.ok(await save.isDisabled())
+    if (!workflow) {
+      await modal.locator(".dependency-picker summary").click()
+      const dependency = modal.locator('[name=dependencyIds][value="' + taken.id + '"]')
+      await dependency.check()
+      assert.ok(await confirm.isDisabled())
+      assert.match(await plan.innerText(), /前置工单/)
+      await dependency.uncheck()
+    }
+    await confirm.check()
+    await save.click()
+    assert.ok(await acceptance.evaluate(el => !el.validity.valid))
+    if (workflow) {
+      await owner.selectOption(member.id)
+      assert.ok(await plan.isHidden())
+      assert.ok(await acceptance.evaluate(el => !el.required))
+      await owner.selectOption(selection)
+      assert.equal(await confirm.isChecked(), false)
+      assert.match(await plan.innerText(), /回归测试/)
+      assert.equal(await plan.locator(".run-stage").count(), 3)
+      assert.ok(await modal.evaluate(fits))
+      await confirm.check()
+    }
+    await acceptance.fill("附复核结果")
+    await save.click()
+    await modal.waitFor({ state: "hidden" })
+    const state = await board()
+    const ticket = state.tickets.find(row => row.title === title)
+    assert.equal(ticket.status, "queued")
+    assert.equal(ticket.assigneeId, null)
+    assert.equal(state.routing[ticket.id], undefined)
+    const job = state.assignments.find(row => row.id === ticket.assignmentId)
+    assert.equal(job.botId, workflow ? dev.id : author.id)
+    assert.equal(job.workflow?.id, workflow ? flow.id : undefined)
+  }
   assert.deepEqual(errors, [])
 })

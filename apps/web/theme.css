@@ -98,7 +98,7 @@ input[type=checkbox] { accent-color: var(--control); }
 :root[data-theme=dark] .project-mark { filter: brightness(1.24) saturate(.82); }
 
 /* Cards, rows and project activity */
-.panel, .lane .ticket, .portfolio-lanes .project-row {
+.panel, .lane .ticket {
   background: var(--panel); border-color: var(--line); border-radius: 8px; box-shadow: var(--shadow);
 }
 .lanes .lane, .install, .project-columns, .time-heading { background: var(--layer); }
@@ -110,7 +110,7 @@ input[type=checkbox] { accent-color: var(--control); }
 .project-columns { color: var(--muted); }
 :is(.project-row,.inbox-row,.goal-line,.activity,.resource,.time-row):hover { background: var(--hover); }
 .ticket-list .ticket:hover { background: var(--hover); box-shadow: none; border-color: var(--line); }
-.lane .ticket:hover, .portfolio-lanes .project-row:hover, .project-card:hover {
+.lane .ticket:hover {
   background: var(--hover); border-color: var(--border); box-shadow: none;
 }
 .phase.in_progress i, .metric.running i { color: var(--accent); }

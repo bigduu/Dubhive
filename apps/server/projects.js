@@ -87,9 +87,20 @@ export function createProjectProfiles(db) {
     return revision + 1
   }
 
+  function updateField(projectId, data) {
+    const { revision, field: key, value } = data
+    check(Object.keys(data).length === 3 && ['revision', 'field', 'value'].every(k => Object.hasOwn(data, k)),
+      '请提交项目版本、要更新的字段和新值。')
+    check(['status', 'priority', 'leadId', 'targetDate'].includes(key), '不支持单独修改该项目字段。')
+    // Merge inside the profile write transaction. Cards never need the overview.
+    const saved = db.query('SELECT overview,status,priority,startDate,targetDate,leadId FROM project_profiles WHERE projectId=?')
+      .get(projectId)
+    return replace(projectId, { ...saved, revision, [key]: value })
+  }
+
   function renamed(projectId) {
     db.query('UPDATE project_profiles SET revision=revision+1,updatedAt=? WHERE projectId=?').run(now(), projectId)
   }
 
-  return { list, details, create, replace, renamed, clearDepartedLeads }
+  return { list, details, create, replace, updateField, renamed, clearDepartedLeads }
 }

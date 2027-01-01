@@ -61,6 +61,41 @@
 .ticket-board .lane-empty { display: block; padding-block: 28px; color: var(--muted); }
 .ticket-board .ticket-list { margin: 4px; }
 
+/* Status columns share one scroll surface and one track size across rows. */
+.ticket-board .lanes.swimlanes { display: block; overflow: auto; }
+.swim-track { width: max-content; padding-bottom: 8px; min-width: 100%; }
+.swim-grid { display: grid; grid-auto-flow: column; grid-auto-columns: min(280px,88cqi); gap: 16px; }
+.swim-head { position: sticky; top: 0; z-index: 3; padding-bottom: 8px; background: var(--surface); }
+.ticket-board .swim-head .lane { padding-bottom: 0; }
+.swim-head .lane-head { height: 40px; position: static; }
+.swim-track section + section { margin-top: 12px; }
+.swim-toggle {
+  position: sticky; left: 0; display: flex; align-items: center; gap: 8px; max-width: 96cqi;
+  height: 30px; padding: 0 8px; margin-bottom: 8px; color: var(--ink); font-size: 13px; border-radius: 6px;
+}
+.swim-toggle:hover, .swim-grid .lane > .tool:hover { background: var(--hover); }
+.swim-toggle .icon { width: 15px; height: 15px; color: var(--muted); flex: none; }
+.swim-toggle .icon:first-child { width: 13px; stroke-width: 2.5; }
+.swim-toggle[aria-expanded=true] .icon:first-child { transform: rotate(90deg); }
+.swim-toggle .hint { font-size: 12px; font-variant-numeric: tabular-nums; }
+.ticket-board .swimlanes section .lane {
+  display: flex; flex-direction: column; min-height: 120px; padding: 12px 12px 8px; overflow: visible;
+}
+.swim-grid .lane > .tool { width: 100%; height: 28px; margin-top: auto; }
+.ticket-board .swim-grid .lane-empty { margin: 0; padding-block: 24px; }
+.swim-group { display: flex; align-items: center; gap: 4px; position: relative; color: var(--muted); }
+.swim-group .icon { position: absolute; left: 7px; width: 15px; pointer-events: none; }
+.swim-group select { width: 154px; height: 30px; font-size: 12px; padding: 0 4px 0 26px; background: transparent; }
+@media (max-width: 1199px) {
+  .swim-group select { appearance: none; border: 0; width: 30px; color: transparent; padding: 0; }
+  .swim-group option { color: var(--ink); background: var(--panel); }
+  .swim-group:hover { background: var(--hover); border-radius: 6px; }
+}
+@media (max-width: 410px) {
+  #topbar:has(.swim-group) :is(#project-more, .board-tools .tool, .swim-group select) { width: 27px; }
+  #topbar:has(.swim-group) #tabs { margin-inline: 1px; }
+}
+
 /* The board's overview slides over the work without changing column widths. */
 main { position: relative; }
 main > .properties.sheet {

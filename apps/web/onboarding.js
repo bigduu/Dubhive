@@ -1,10 +1,10 @@
 import { button, h, icon, select, submit, tool } from "./ui.js"
 import { states, priorities } from "./project-profile.js"
 
-export function projectForm(ctx, create = false) {
+export function projectForm(ctx, create = false, initial = {}) {
   const { board: b, dialog } = ctx
   const project = b.projects.find(x => x.id === b.projectId)
-  const profile = create ? {} : b.profiles[project.id]
+  const profile = create ? initial : b.profiles[project.id]
   const start = h("input", { type: "date", name: "startDate", value: profile.startDate })
   const end = h("input", { type: "date", name: "targetDate", value: profile.targetDate })
   start.oninput = () => { end.min = start.value }

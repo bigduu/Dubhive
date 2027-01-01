@@ -275,7 +275,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
   }
 
   async function auth(request, path, data, origin = new URL(request.url).origin) {
-    const route = /^\/api\/projects\/([^/]+)\/(grants|rename|profile)$/.exec(path);
+    const route = /^\/api\/projects\/([^/]+)\/(grants|rename|profile|profile-field)$/.exec(path);
     if (!route && !routes.has(path)) return membership.handle(request, path, data, origin);
     if (!data || typeof data !== "object" || Array.isArray(data)) fail(400, "请提交 JSON 对象");
     if (path === "/api/logout") {
@@ -299,6 +299,11 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       if (!rights.length) fail(404, "未找到项目");
       if (!rights.includes("manage")) fail(403, "仅项目管理员可以修改项目或授权");
       if (action === "grants") return Response.json(grant(user, id, data));
+      if (action === "profile-field") {
+        const revision = projectProfiles.updateField(id, data);
+        record(user, "project.updated", id, { revision, field: data.field });
+        return Response.json({ id, revision });
+      }
       const name = nameOf(data.name);
       db.query("UPDATE access_projects SET name=? WHERE id=?").run(name, id);
       if (action === "profile") {

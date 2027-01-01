@@ -168,6 +168,8 @@ export function createServer({
     if (handled) {
       if (login.includes(path) || ['/api/logout', '/api/account/revoke', '/api/teams'].includes(path) ||
           path.startsWith('/api/users/') || path.endsWith('/grants')) events.recheck()
+      const edit = /^\/api\/projects\/([^/]+)\/profile-field$/.exec(path)
+      if (edit) events.notify(edit[1], 'profile-field')
       return handled
     }
     const event = {}

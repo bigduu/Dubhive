@@ -53,6 +53,7 @@ function position(source, target, index) {
 async function apply(ctx, source, move, confirm) {
   if (saving || !move) return
   if (move.error) return ctx.toast(move.error)
+  if (move.confirm) return move.confirm()
   if (move.action) return confirm(move)
   const item = source.cards[source.index]
   const path = "tickets/" + encodeURIComponent(item.id) + "/order"
@@ -133,6 +134,7 @@ function track(event, ctx, columns, column, wrap, card, confirm) {
   const source = wrap.closest("[data-lane]")
   const board = source.closest(".lanes")
   const page = board.closest("#page")
+  const vertical = column.changeRow ? board : page
   const others = [...source.querySelectorAll(".ticket-wrap")].filter(el => el !== wrap)
   const { pointerId, clientX: startX, clientY: startY } = event
   const bounds = card.getBoundingClientRect()
@@ -171,9 +173,14 @@ function track(event, ctx, columns, column, wrap, card, confirm) {
     ghost.style.transform = "translate3d(" + (bounds.left + x - startX) + "px," + (bounds.top + y - startY) + "px,0) rotate(1deg)"
     target = document.elementFromPoint(x, y)?.closest("[data-lane]")
     if (!target || !board.contains(target)) return
+    if (column.changeRow && !target.dataset.row) return
     const to = columns.find(c => c.id === target.dataset.lane)
     if (!to) return
-    const allowed = destination(ctx, column, to)
+    let allowed
+    if (column.changeRow && target.dataset.row !== source.dataset.row) {
+      allowed = column.id === to.id ? column.changeRow(column.cards[column.index], target.dataset.row)
+        : { error: "请先在同一列调整分组，再切换工单状态。" }
+    } else allowed = destination(ctx, column, to)
     if (allowed.sort) {
       const cards = target === source ? others : [...target.querySelectorAll(".ticket-wrap")]
       const index = slot(cards, target === source ? column.index : -1, y)
@@ -204,10 +211,10 @@ function track(event, ctx, columns, column, wrap, card, confirm) {
     if (!wrap.isConnected) return cancelDrag()
     const rect = board.getBoundingClientRect()
     const area = page.getBoundingClientRect()
-    const left = board.scrollLeft, top = page.scrollTop
+    const left = board.scrollLeft, top = vertical.scrollTop
     if (y >= area.top && y <= area.bottom) board.scrollLeft += scrollAtEdge(x, rect.left, rect.right)
-    if (x >= rect.left && x <= rect.right) page.scrollTop += scrollAtEdge(y, area.top, area.bottom)
-    if (left !== board.scrollLeft || top !== page.scrollTop) paint()
+    if (x >= rect.left && x <= rect.right) vertical.scrollTop += scrollAtEdge(y, area.top, area.bottom)
+    if (left !== board.scrollLeft || top !== vertical.scrollTop) paint()
     frame = requestAnimationFrame(scroll)
   }
 

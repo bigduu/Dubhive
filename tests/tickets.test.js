@@ -252,3 +252,70 @@ test('assignment, dispatch and human delivery consume a deferral and return unow
   await post(triage, { version: 12, decision: 'return' }, 409)
   expect(await queue()).toEqual([])
 })
+
+test('description-only tickets use the entire trimmed short line as their title', async () => {
+  await using server = space()
+  const { post, board } = await fixture(server)
+  const description = '看板切换项目后筛选条件丢失'
+  const ticket = await post('tickets', { description: '  ' + description + '  ' })
+  expect(ticket).toMatchObject({ title: description, description })
+  expect((await board()).tickets[0]).toMatchObject({ id: ticket.id, title: description, description })
+  const short = '看板筛选丢失。切换项目后可以复现。'
+  expect(await post('tickets', { description: short })).toMatchObject({ title: short, description: short })
+})
+
+test('long and multiline descriptions use the first sentence of the first line and retain all details', async () => {
+  await using server = space()
+  const { post } = await fixture(server)
+  for (const details of ['切换项目后筛选条件被重置。'.repeat(6), '列表正常。\n  第二行保留缩进\n第三行']) {
+    const description = '看板筛选丢失。' + details
+    const ticket = await post('tickets', { description: '  ' + description + '  ' })
+    expect(ticket.title).toMatch(/^看板筛选丢失。?$/)
+    expect(ticket.description).toBe(description)
+  }
+  const description = '切换项目后保留筛选条件\r\n  列表也需要保留。'
+  expect(await post('tickets', { title: '   ', description })).toMatchObject({
+    title: '切换项目后保留筛选条件', description })
+})
+
+test('automatic titles count 60 Unicode code points without splitting an emoji', async () => {
+  await using server = space()
+  const { post } = await fixture(server)
+  const exact = '甲'.repeat(58) + '。🚀'
+  expect(await post('tickets', { description: exact })).toMatchObject({ title: exact, description: exact })
+  const title = '甲'.repeat(59) + '🚀'
+  const description = title + '乙'
+  const ticket = await post('tickets', { description })
+  expect(ticket).toMatchObject({ title, description })
+  expect(Array.from(ticket.title)).toHaveLength(60)
+})
+
+test('explicit titles take precedence and title-only tickets remain valid', async () => {
+  await using server = space()
+  const { post, dispatcher } = await fixture(server)
+  const title = '恢复筛选设置'
+  const description = '看板切换项目后筛选条件丢失。\n请保留已选条件。'
+  const acceptance = '切换项目后筛选条件不变'
+  const ticket = await post('tickets', { title: '  ' + title + '  ', description, acceptance, assigneeId: dispatcher.id })
+  expect(ticket).toMatchObject({ title, description, acceptance, assigneeId: dispatcher.id })
+  expect(await post('tickets', { title })).toMatchObject({ title })
+})
+
+test('blank tickets are rejected and editing cannot clear or regenerate an existing title', async () => {
+  await using server = space()
+  const { post, board } = await fixture(server)
+  await post('tickets', {}, 400)
+  await post('tickets', { title: '  ', description: ' \n\t ' }, 400)
+  await post('tickets', { description: '   ' }, 400)
+  const title = '手填标题'
+  const description = '已有描述'
+  const ticket = await post('tickets', { title, description })
+  const path = route(ticket, 'edit')
+  await post(path, { version: ticket.version, title: '   ' }, 400)
+  await post(path, { version: ticket.version, title: '', description: '替换描述' }, 400)
+  expect((await board()).tickets).toMatchObject([
+    { id: ticket.id, version: ticket.version, title, description },
+  ])
+  const updated = await post(path, { version: ticket.version, description: '更新后的描述' })
+  expect(updated).toMatchObject({ title, description: '更新后的描述', version: ticket.version + 1 })
+})

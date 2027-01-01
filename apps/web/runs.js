@@ -7,6 +7,33 @@ const bound = (bots, step) => {
   return bot?.revision === step.botRevision ? bot : null
 }
 
+export function dispatchable(bots, flow) {
+  return !flow.disabled && flow.steps.every(step => !!bound(bots, step))
+}
+
+export function resources(data) {
+  const lines = [
+    ["Skill 指引", data.skills?.map(s => s.id + " v" + s.version)],
+    ["MCP 连接", data.mcp?.map(m => m.id + "（" + m.tools.join("、") + "）")],
+    ["附加知识", data.knowledge?.map(k => k.title + " v" + k.revision)],
+    ["项目概述", data.overviewRevision ? ["v" + data.overviewRevision] : []],
+  ]
+  return lines.filter(([, items]) => items?.length)
+    .map(([name, items]) => h("p", "hint", name + "　" + items.join("、")))
+}
+
+export function agentPreview(bot, previous) {
+  const { device } = bot
+  return h("div", "preview",
+    h("div", "row", h("strong", "grow", bot.name + " · v" + bot.revision),
+      device.online ? badge("在线", "green") : badge("离线排队", "amber")),
+    hint([bot.harness.name, device.name, device.workspace].join(" / ")),
+    executionLocation(device), ...resources(bot),
+    h("details", "", h("summary", "", "查看智能体指引"), h("p", "prose", bot.instructions)),
+    previous && hint("将附带第 " + previous.generation + " 轮退回意见，不含该轮交付正文。"),
+    hint("工单、指引和所选资料将发送至该设备。执行可能修改文件、调用模型并产生费用。"))
+}
+
 export function workflowPicker(ctx, bots) {
   const { board: b } = ctx
   const flows = b.workflows.filter(flow => !flow.disabled)
@@ -17,7 +44,7 @@ export function workflowPicker(ctx, bots) {
   const manage = button("工作流库", "workflow", () => workflowLibrary(ctx), "quiet", "dispatch-library")
   return {
     selector, selected, manage, field: flows.length ? selector : null,
-    valid: flow => flow.steps.every(step => !!bound(bots, step)),
+    valid: flow => dispatchable(bots, flow),
   }
 }
 
@@ -25,7 +52,7 @@ function marker(index, complete) {
   return h("span", "run-marker", complete ? icon("check") : String(index + 1))
 }
 
-export function planPreview(bots, flow, resources) {
+export function planPreview(bots, flow) {
   const route = flow.steps.map(step => bound(bots, step))
   const steps = flow.steps.map((step, index) => {
     const binding = route[index]

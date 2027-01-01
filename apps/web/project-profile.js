@@ -85,7 +85,7 @@ export function projectText(ctx, key, heading = "h1") {
   return box
 }
 
-function calendar(key, profile, label, set) {
+export function calendar(key, profile, label, set) {
   const start = key === "startDate"
   const input = h("input", { type: "date", name: key, "aria-label": label, value: profile[key],
     min: (!start && profile.startDate) || "0001-01-01", max: (start && profile.targetDate) || "9999-12-31" })
@@ -97,7 +97,7 @@ function calendar(key, profile, label, set) {
     button("清除", null, () => set(null), "quiet"), button("应用", null, apply, "primary")))
 }
 
-function choices(key, profile, candidates, set) {
+export function choices(key, profile, candidates, set) {
   const people = key === "leadId"
   const entries = people ? [[null, "未指定"], ...candidates.map(p => [p.id, p.name])]
     : Object.entries(key === "status" ? states : priorities)

@@ -140,6 +140,135 @@ test('auto mode routes to a person, an agent and a full workflow without countin
   }
 })
 
+test('a dispatcher can create and dispatch once to a named agent or workflow without automatic triage', async () => {
+  await using f = await fixture()
+  await f.configure()
+  const bot = { botId: f.author.id, botRevision: f.author.revision }
+  const flow = { workflowId: f.workflow.id, workflowRevision: f.workflow.revision }
+  const input = { operationId: operation(), title: '校对', acceptance: '无错别字', assigneeId: null, dispatch: bot }
+  const send = () => f.request('tickets', input)
+  const [ticket, retry] = await Promise.all([send(), send()])
+  expect(ticket).toMatchObject({ version: 2, status: 'queued', assigneeId: null })
+  expect(retry).toEqual(ticket)
+  await f.request('tickets', { ...input, dispatch: flow }, 409)
+  const second = await f.create({ dispatch: flow })
+  const board = await f.board()
+  expect(board.tickets).toEqual([ticket, second])
+  expect(board.routing).toEqual({})
+  expect(board.triage).toEqual([])
+  expect(board.assignments).toHaveLength(2)
+  expect(board.assignments[0]).toMatchObject({ id: ticket.assignmentId, ticketId: ticket.id, ...bot })
+  expect(board.assignments[1]).toMatchObject({ id: second.assignmentId, ticketId: second.id, workflow: { id: flow.workflowId } })
+  expect(board.activity.map(e => [e.kind, e.actorId])).toEqual([
+    ['created', f.person.id], ['dispatched', f.person.id], ['created', f.admin.id], ['dispatched', f.admin.id],
+  ])
+  expect(board.activity[1].body).toContain(f.author.name)
+  expect(board.activity[3].body).toContain(f.workflow.name)
+  await f.action(ticket, 'cancel', {})
+  await f.restart()
+  expect(await send()).toEqual(ticket)
+  expect((await f.ticket(ticket)).status).toBe('backlog')
+  expect((await f.poll()).id).toBe(second.assignmentId)
+  await f.grant('reviewer')
+  await f.request('tickets', input, 403)
+})
+
+test('invalid or blocked create-and-dispatch requests leave no ticket, activity or receipt', async () => {
+  await using f = await fixture()
+  await f.configure()
+  const previous = await f.create({ assigneeId: f.admin.id })
+  const bot = { botId: f.author.id, botRevision: 1 }
+  const flow = { workflowId: f.workflow.id, workflowRevision: 1 }
+  const input = { operationId: operation(), title: '校对', acceptance: '无错别字', dispatch: bot }
+  const reject = (patch, status = 400) => f.post('tickets', { ...input, ...patch }, status)
+  for (const dispatch of [null, false, [], {}, { botId: bot.botId }, { workflowId: flow.workflowId },
+    { ...bot, botId: '' }, { ...flow, workflowId: ' ' + flow.workflowId }, { botId: bot.botId, workflowRevision: 1 },
+    { ...bot, botRevision: '1' }, { ...flow, workflowRevision: 0 }, { ...bot, ...flow },
+    { ...bot, runAt: null }, { ...flow, knowledgeIds: [] }, { ...bot, actor: f.person.id }]) {
+    await reject({ dispatch })
+  }
+  await reject({ assigneeId: f.admin.id })
+  await reject({ runAt: '2031-01-01T00:00:00Z' })
+  await reject({ dispatch: { ...bot, botRevision: 2 } }, 409)
+  await reject({ dispatch: { ...flow, workflowRevision: 2 } }, 409)
+  await reject({ acceptance: '' }, 409)
+  await reject({ dependencyIds: [previous.id] }, 409)
+  const other = await f.owner.request('projects', { name: '其他' })
+  await f.owner.project(other, 'tickets', input, 404)
+  expect((await f.owner.board(other)).tickets).toEqual([])
+  const pause = (paused, revision) => f.post('tickets/intake', { paused, revision, reason: '维护' })
+  await pause(true, 0)
+  await reject({}, 409)
+  const board = await f.board()
+  expect(board.tickets).toEqual([previous])
+  expect(board.assignments).toEqual([])
+  expect(board.activity).toHaveLength(1)
+  expect(board.routing).toEqual({})
+  await pause(false, 1)
+  expect(await f.post('tickets', input)).toMatchObject({ number: 2, status: 'queued' })
+})
+
+test('auto routing to a Git workflow returns failed QA to the original development session before acceptance', async () => {
+  await using f = await fixture()
+  const base = 'a'.repeat(40)
+  const clients = {}
+  const steps = []
+  for (const mode of ['write', 'read', 'test']) {
+    const { code } = await f.post('pair')
+    const { token, deviceId } = await connection(f.server).client('register', {
+      code, name: mode, workspace: mode, harness: 'ACP',
+      git: { repository: 'math', base, ...(mode === 'test' && { check: 'bun test' }) },
+    })
+    clients[mode] = connection(f.server, token).client
+    const bot = await f.post('bots', { name: mode, deviceId, instructions: mode })
+    steps.push({ name: mode, mode, botId: bot.id, botRevision: bot.revision, onFailure: mode === 'write' ? null : 0 })
+  }
+  const flow = await f.post('workflows', { name: 'Git 研发', steps, maxReworks: 1 })
+  await f.configure({ targets: [{ kind: 'workflow', id: flow.id, revision: flow.revision }] })
+  const t = await f.create({ title: '修复加法', acceptance: '回归测试通过' })
+  const native = { sessions: true, nativeSessions: true }
+  await (await f.claim(await f.poll(native), true)).finish('T1')
+  expect(await f.state(t)).toMatchObject({ status: 'applied', target: { kind: 'workflow', id: flow.id } })
+
+  async function deliver(mode, input, sourceId, { head = input, resume, check } = {}) {
+    const client = clients[mode]
+    const { job } = await client('poll', native)
+    expect(job).toMatchObject({ nativeSessions: true, git: { mode, input, sourceId } })
+    const key = { id: job.id, generation: job.generation, claimId: operation() }
+    await client('start', { ...key, ...native })
+    const sessionId = resume?.sessionId ?? operation()
+    const running = { ...key, status: 'running', sessionId, sessionMode: resume ? 'loaded' : 'new', resumable: true }
+    if (resume) {
+      expect(job.thread).toEqual({ ...resume.thread, previousId: resume.id })
+      expect(job.prompt).toContain('addition regression R-07')
+      await client('report', { ...running, sessionId: operation() }, 409)
+    }
+    await client('report', running)
+    const ref = mode === 'write' ? 'refs/heads/dubhive/' + job.git.runId + '/' + job.id : null
+    // A positive summary must never mask a non-zero exit code.
+    await client('report', { ...key, sessionId, status: 'completed', git: { head, ref, check }, summary: '核对通过' })
+    return { id: job.id, thread: job.thread, sessionId }
+  }
+  const qa = (exitCode, output) => ({ check: { name: 'bun test', durationMs: 9, exitCode, output } })
+  const red = 'b'.repeat(40), green = 'c'.repeat(40)
+  const first = await deliver('write', base, null, { head: red })
+  await deliver('read', red, first.id)
+  await deliver('test', red, first.id, qa(1, 'addition regression R-07'))
+  await f.action(await f.ticket(t), 'review', { decision: 'accept' }, 409)
+  await f.restart()
+
+  const repair = await deliver('write', red, first.id, { head: green, resume: first })
+  await deliver('read', green, repair.id)
+  await deliver('test', green, repair.id, qa(0, '1 pass'))
+  await f.action(await f.ticket(t), 'review', { decision: 'accept' })
+  const { assignments, tickets } = await f.board()
+  expect(assignments.map(a => a.status)).toEqual([
+    'handed_off', 'handed_off', 'returned', 'handed_off', 'handed_off', 'accepted',
+  ])
+  expect(assignments[3]).toMatchObject({ sessionMode: 'loaded', resumable: true, workflow: { reworks: 1 } })
+  expect(tickets[0].status).toBe('accepted')
+})
+
 test('retry is fenced by both the observed suggestion state and the confirmed project mode', async () => {
   await using f = await fixture()
   await f.configure({ mode: 'suggest' })

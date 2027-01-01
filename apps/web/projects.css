@@ -63,18 +63,7 @@
 .target-date .icon { width: 15px; color: #898da4; }
 .completion { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .completion progress { display: block; width: 70px; max-width: 60%; height: 5px; appearance: none; accent-color: var(--accent); }
-.portfolio-lanes .lane { padding-bottom: 10px; }
-.portfolio-lanes .project-row {
-  display: flex; flex-wrap: wrap; gap: 12px; padding: 13px; border: 1px solid var(--line);
-  margin-bottom: 8px; border-radius: 9px; background: white; box-shadow: var(--shadow);
-}
-.portfolio-lanes .project-row:hover { border-color: #bbbef0; }
-.portfolio-lanes .project-name { width: 100%; gap: 4px; }
-.portfolio-lanes .project-row .phase { display: none; }
-.portfolio-lanes .lead { flex: 1; }
-.portfolio-lanes .target-date { font-size: 12px; color: var(--muted); }
-.portfolio-lanes .completion { flex-basis: 100%; }
-.portfolio-lanes .completion progress, .properties .completion progress { flex: 1; max-width: none; }
+.properties .completion progress { flex: 1; max-width: none; }
 .review-list { padding-top: 14px; }
 .inbox-row { display: flex; gap: 18px; padding: 14px 8px; width: 100%; text-align: left; border-bottom: 1px solid var(--line); border-radius: 0; }
 .inbox-row .project-name { width: 180px; }

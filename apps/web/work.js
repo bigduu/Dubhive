@@ -1,7 +1,8 @@
 import { badge, block, button, choice, empty, executionLocation, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
-import { gitRecord, requiresRework, planPreview, runTimeline, stepLabel, workflowPicker } from "./runs.js"
+import { agentPreview, gitRecord, requiresRework, planPreview, resources, runTimeline, stepLabel, workflowPicker } from "./runs.js"
 import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"
+import { swimBoard, swimControl } from "./swimlanes.js"
 import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
 import { bindings } from "./harnesses.js"
@@ -64,17 +65,6 @@ function goals(ctx) {
           button("查看工单", "arrow", open, "link")))
     })) : empty("target", "还没有项目目标", "可以先整理目标，也可以直接创建一张未归类工单。"),
   ]
-}
-
-function resources(data) {
-  const lines = [
-    ["Skill 指引", data.skills?.map(s => s.id + " v" + s.version)],
-    ["MCP 连接", data.mcp?.map(m => m.id + "（" + m.tools.join("、") + "）")],
-    ["附加知识", data.knowledge?.map(k => k.title + " v" + k.revision)],
-    ["项目概述", data.overviewRevision ? ["v" + data.overviewRevision] : []],
-  ]
-  return lines.filter(([, items]) => items?.length)
-    .map(([name, items]) => h("p", "hint", name + "　" + items.join("、")))
 }
 
 function bodyText(text) {
@@ -211,7 +201,7 @@ function prepare(ctx, previous, ticket, move) {
     send.replaceChildren(icon(later ? "clock" : "send"), flow ? title + " · " + flow.steps.length + " 步" : title)
     info.replaceChildren()
     if (flow) {
-      info.append(planPreview(bots, flow, resources))
+      info.append(planPreview(bots, flow))
       if (previous) info.append(hint("本次仅附带上次退回意见，不转发上次交付。"))
       return
     }
@@ -220,14 +210,7 @@ function prepare(ctx, previous, ticket, move) {
         info.append(hint("本项目只有 Git 设备。请从工作流库配置 Git 流程，或选择已绑定的 Git 工作流。"))
       return
     }
-    const { device } = bot
-    info.append(h("div", "preview",
-      h("div", "row", h("strong", "grow", bot.harness.name + " / " + device.name + " / " + device.workspace),
-        device.online ? badge("在线", "green") : badge("离线排队", "amber")),
-      executionLocation(device), ...resources(bot),
-      h("details", "", h("summary", "", "查看智能体指引"), h("p", "prose", bot.instructions)),
-      previous && hint("将附带第 " + previous.generation + " 轮退回意见，不含该轮交付正文。"),
-      hint("工单、指引和勾选的资料将发送至该设备。真实执行可能修改文件、调用模型并产生费用。")))
+    info.append(agentPreview(bot, previous))
   }
   scheduled.onchange = target.onchange = picker.selector.onchange = update
   update()
@@ -421,6 +404,7 @@ function boardView(ctx) {
   const clear = () => { input.value = goal.value = phase.value = ""; draw() }
   const reset = tool("清除筛选", "cross", clear)
   const options = popup(filter, h("div", "project-filters", input, goal, phase), "filter-pop")
+  if (filters.mode === "swimlane") ctx.boardControls.append(swimControl(ctx, draw))
   ctx.boardControls.append(options, reset)
   const intake = intakeControls(ctx)
   if (intake) ctx.boardControls.append(intake)
@@ -453,14 +437,6 @@ function boardView(ctx) {
           (t.status !== "backlog" || (t.columnId ?? "backlog") === column.id))
       return { ...column, cards }
     })
-    const grid = h("div", visible.length === 1 ? "lanes single" : "lanes", visible.map(column => {
-      const { id, name, cards, stage } = column
-      return h("section", { className: "lane " + stage, "data-lane": id },
-        h("div", "lane-head", h("span", "dot"), h("h3", "", name), h("span", "count", String(cards.length)),
-          dispatch && stage === "backlog" && tool("添加工单", "plus", () => createTicket(ctx, undefined, id))),
-        cards.length ? cards.map((item, index) => movable(ctx, ticketCard(ctx, item), visible, column, index,
-          move => detail(ctx, item.id, move))) : h("p", "lane-empty", "暂无工单"))
-    }))
     if (!visible.length) {
       wrap.replaceChildren(empty("board", "对应的看板列已隐藏", null, button("切换到列表", "list", () => {
         filters.mode = "list"
@@ -468,6 +444,18 @@ function boardView(ctx) {
       })))
       return
     }
+    const heading = ({ id, name, cards, stage }) =>
+      h("div", "lane-head", h("span", "dot"), h("h3", "", name), h("span", "count", String(cards.length)),
+        dispatch && stage === "backlog" && tool("添加工单", "plus", () => createTicket(ctx, undefined, id)))
+    const cards = (row, column) => column.cards.map((item, index) =>
+      movable(ctx, ticketCard(ctx, item), row, column, index, move => detail(ctx, item.id, move)))
+    if (filters.mode === "swimlane") {
+      wrap.replaceChildren(swimBoard(ctx, visible, heading, cards))
+      return
+    }
+    const grid = h("div", visible.length === 1 ? "lanes single" : "lanes", visible.map(column =>
+      h("section", { className: "lane " + column.stage, "data-lane": column.id }, heading(column),
+        column.cards.length ? cards(visible, column) : h("p", "lane-empty", "暂无工单"))))
     laneControls(ctx, grid)
     wrap.replaceChildren(grid)
   }

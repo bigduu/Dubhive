@@ -99,6 +99,48 @@ test('profile writes validate the whole document and share a revision with renam
   expect(current.overview).toBe(fields.overview)
 })
 
+test('project card edits change one authorized field and share the full profile revision', async () => {
+  await using server = workspace()
+  const spaceAdmin = connection(server)
+  const admin = await spaceAdmin.request('setup', credentials('空间管理员'))
+  const member = await spaceAdmin.request('users', credentials('项目管理员'))
+  const owner = connection(server)
+  await owner.request('login', credentials(member.name))
+  const project = await owner.request('projects', fields)
+  const edit = (revision, field, value, status) =>
+    owner.project(project, 'profile-field', { revision, field, value }, status)
+  const change = { revision: 1, field: 'priority', value: 'urgent' }
+  await spaceAdmin.project(project, 'profile-field', change, 404)
+  await edit(1, 'leadId', admin.id, 400)
+  await owner.project(project, 'grants', { subjectType: 'user', subjectId: admin.id, role: 'viewer' })
+  await spaceAdmin.project(project, 'profile-field', change, 403)
+  const before = await owner.board(project)
+  for (const data of [
+    { field: 'name' }, { field: 'overview' }, { field: 'startDate', value: null }, { field: 'leadName' },
+    { overview: '额外字段' }, { value: undefined }, { value: 'top' }, { revision: '1' },
+    { field: 'status', value: 'active' }, { field: 'targetDate', value: '2028-02-28' },
+    { field: 'targetDate', value: '2028-02-30' },
+  ]) await owner.project(project, 'profile-field', { ...change, ...data }, 400)
+  expect(await owner.board(project)).toEqual(before)
+
+  expect(await edit(1, 'leadId', admin.id)).toEqual({ id: project.id, revision: 2 })
+  await edit(1, 'status', 'planned', 409)
+  await owner.project(project, 'profile', { ...fields, name: '旧页面', revision: 1, leadId: null }, 409)
+  await edit(2, 'status', 'completed')
+  await edit(3, 'priority', 'urgent')
+  await edit(4, 'targetDate', '2028-03-21')
+  const board = await owner.board(project)
+  expect(board.projects).toEqual([project])
+  expect(board.overview).toBe(fields.overview)
+  expect(board.profiles[project.id]).toMatchObject({ revision: 5, status: 'completed', priority: 'urgent',
+    startDate: fields.startDate, targetDate: '2028-03-21', leadId: admin.id, leadName: admin.name })
+  await edit(5, 'leadId', null)
+  await edit(6, 'targetDate', null)
+  expect((await owner.board(project)).profiles[project.id]).toMatchObject({
+    revision: 7, leadId: null, leadName: null, targetDate: null,
+  })
+})
+
 test('a project lead loses the assignment only when the final view grant disappears', async () => {
   await using server = workspace()
   const owner = connection(server)

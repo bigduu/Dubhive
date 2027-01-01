@@ -4,6 +4,16 @@ import { date, priorities } from './projects.js'
 const labels = { title: '标题', description: '说明', acceptance: '验收标准', goalId: '目标',
   assigneeId: '负责人', priority: '优先级', dueDate: '截止日期', dependencyIds: '前置工单' }
 const defaults = { assigneeId: null, assigneeName: null, dueDate: null, dependencyIds: [], priority: 'none' }
+const titleLimit = 160
+
+function titleFromDescription(description) {
+  const [line] = description.split(/[\r\n\u2028\u2029]/, 1)
+  const points = Array.from(line)
+  if (line === description && points.length <= 60) return line
+  const sentence = line.match(/^.*?[。！？.!?]/u)?.[0]
+  if (sentence && sentence.length <= titleLimit) return sentence
+  return points.slice(0, 60).join('').trimEnd()
+}
 
 // Existing unassigned tickets join automatically. Deferral ends at the next
 // assignment so cancellation or rework can bring the ticket back.
@@ -97,8 +107,10 @@ export function createTickets(db, store) {
     check(assignee !== undefined, '请选择当前项目中有派工权限的成员。', 409)
     check(priorities.includes(data.priority), '请选择有效的优先级。')
     const goal = data.goalId == null ? null : store.get(p, 'goal', data.goalId)
-    const values = { title: field(data.title, '工单标题', 160),
-      description: field(data.description, '任务描述', 4000, true), acceptance: field(data.acceptance, '验收标准', 2000, true),
+    const description = field(data.description, '任务描述', 4000, true)
+    const canInferTitle = !previous && !!description
+    const title = field(data.title, '工单标题', titleLimit, canInferTitle) || titleFromDescription(description)
+    const values = { title, description, acceptance: field(data.acceptance, '验收标准', 2000, true),
       priority: data.priority, dueDate: date(data.dueDate), goalId: goal?.id ?? null, assigneeId: data.assigneeId,
       assigneeName: assignee?.name ?? null, dependencyIds: dependencies(p, ticketId, data.dependencyIds) }
     let ticket

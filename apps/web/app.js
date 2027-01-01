@@ -43,7 +43,8 @@ let tab = Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) 
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
 if (projectId && ticketId) tab = "ticket"
-let filters = {}
+const initialLayout = new URL(location.href).searchParams.get("layout")
+let filters = tab === "board" && ["list", "swimlane"].includes(initialLayout) ? { mode: initialLayout } : {}
 let serial = 0, saving = false
 
 function message(target, text = "") {
@@ -130,6 +131,10 @@ function chooseProject(id) {
   else url.searchParams.delete("project")
   if (tab === "projects") url.searchParams.delete("view")
   else url.searchParams.set("view", tab)
+  if (tab === "board" && ["list", "swimlane"].includes(filters.mode)) url.searchParams.set("layout", filters.mode)
+  else if (tab === "projects" && filters.directory?.mode && filters.directory.mode !== "list")
+    url.searchParams.set("layout", filters.directory.mode)
+  else if (tab !== "projects" || filters.directory) url.searchParams.delete("layout")
   if (url.href !== location.href) history.replaceState({}, "", url)
 }
 function reset() {
@@ -181,6 +186,7 @@ async function mutate(command, error, fields) {
     if (path === "/login") {
       // Resolve a bookmarked project under the new session's actual permissions.
       tab = destination
+      if (tab === "board" && ["list", "swimlane"].includes(initialLayout)) filters.mode = initialLayout
       chooseProject(projectId)
     } else {
       if (!auth) tab = "overview"
@@ -360,14 +366,14 @@ function guardEditor() {
   return true
 }
 
-async function scopedSave(command) {
+async function scopedSave(command, target = projectId) {
   if (!board?.user || saving) return false
   const previous = projectId
   clearTimeout(timer)
   ++serial
   saving = true
   try {
-    const data = await api("/projects/" + encodeURIComponent(projectId) + "/" + command.path, command.data)
+    const data = await api("/projects/" + encodeURIComponent(target) + "/" + command.path, command.data)
     saving = false
     if (command.success) toast(command.success)
     command.after?.(data)
@@ -388,6 +394,7 @@ function context() {
     newProject, newTicket, scope, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
     newAgent: after => configureAgent(context(), typeof after === "function" ? after : null),
     submitCommand: mutate,
+    projectPeople: async id => (await api("/board?project=" + encodeURIComponent(id))).leadCandidates,
     reorder: async (path, data) => {
       if (saving) throw new Error("请等待当前操作完成。")
       try { await api("/projects/" + encodeURIComponent(projectId) + "/" + path, data) }
@@ -402,14 +409,14 @@ function projectTabs(manage, ctx) {
   for (const [key, [label, glyph]] of Object.entries(tabs)) {
     if (key === "access" && !manage) continue
     const pin = primary.includes(key) || tab === key
-    const text = key === "board" ? (filters.mode === "list" ? "工单列表" : "工单看板") : label
+    const text = key === "board" ? ({ list: "工单列表", swimlane: "工单泳道" }[filters.mode] ?? "工单看板") : label
     const el = navigation(text, pin ? null : glyph, () => navigate(key), tab === key)
     el.dataset.tab = key
     if (key === "board" && tab === "board") {
       el.append(icon("chevron"))
       const modes = h("div", "view-choices")
-      for (const [value, title, shape] of [["board", "工单看板", "board"], ["list", "工单列表", "list"]]) {
-        const action = navigation(title, shape, () => { filters.mode = value; display() }, (filters.mode ?? "board") === value)
+      for (const [value, title, shape] of [["board", "工单看板", "board"], ["list", "工单列表", "list"], ["swimlane", "工单泳道", "swimlane"]]) {
+        const action = navigation(title, shape, () => { filters.mode = value; chooseProject(projectId); display() }, (filters.mode ?? "board") === value)
         action.value = value
         modes.append(action)
       }
@@ -582,7 +589,7 @@ async function refresh(force = false) {
     for (const ticket of next.tickets) Object.assign(ticket, next.ticketActions?.[ticket.id])
     const changedRole = board?.user && signature(next.permissions) !== signature(board.permissions)
     if (changedRole) { closeModal(); cancelDrag() }
-    if (!force && !changedRole && (isDragging() || busyEditing() || $(".properties .pop-body:not([hidden])"))) return
+    if (!force && !changedRole && (isDragging() || busyEditing() || $(".properties .pop-body:not([hidden]), .project-tile.dragging, .project-pop:popover-open"))) return
     // Refresh relative due dates after local midnight, even when the server
     // snapshot is unchanged and a background tab has just woken up.
     next.calendarDay = new Date().toDateString()

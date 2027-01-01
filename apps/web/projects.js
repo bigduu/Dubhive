@@ -4,10 +4,12 @@ import { createGoal } from "./work.js"
 import { projectForm, welcome } from "./onboarding.js"
 import { dismiss, popup } from "./popup.js"
 import { timeline } from "./timeline.js"
+import { projectBoard } from "./portfolio.js"
 import { states, priorities, phase, priority, lead, projectText, projectField } from "./project-profile.js"
 
 const date = value => value ? value.replace(/-/g, ".") : "未设置"
 const code = row => "D-" + String(row.number).padStart(3, "0")
+const layouts = { list: "项目列表", board: "项目看板", swimlane: "项目泳道", timeline: "项目时间线" }
 const progress = ({ accepted, total }) => h("div", "completion",
   h("progress", { value: accepted, max: total || 1, "aria-label": "工单验收进度" }),
   h("span", "", accepted + " / " + total))
@@ -34,7 +36,9 @@ function filtersFor(b, query, redraw) {
 
 export function directory(ctx, topbar) {
   const { board: b, activate, filters, newProject } = ctx
-  const query = filters.directory ??= {}
+  const params = new URL(location.href).searchParams
+  const query = filters.directory ??= { mode: ["board", "swimlane", "timeline"].includes(params.get("layout")) ? params.get("layout") : "list" }
+  const defaultRows = new Set(Object.values(b.profiles).map(p => p.leadId)).size > 1 ? "leadId" : "priority"
   const layout = h("div", "layout-choices")
   const results = h("div", "directory")
   const filter = tool("筛选项目", "filter", null, "filter-projects")
@@ -42,7 +46,7 @@ export function directory(ctx, topbar) {
   const display = tool("显示方式", "display", null, "display")
   const { search, menu } = filtersFor(b, query, draw)
   function clear() {
-    filters.directory = { mode: query.mode }
+    filters.directory = { mode: query.mode, group: query.group, rows: query.rows }
     ctx.redraw()
   }
   const reset = button("清除筛选", "cross", clear, "clear-query")
@@ -66,12 +70,17 @@ export function directory(ctx, topbar) {
       return (!term || item.name.toLocaleLowerCase().includes(term)) && (!query.status || query.status === p.status) &&
         (!query.priority || query.priority === p.priority) && (!query.lead || query.lead === p.leadId)
     })
-    for (const el of layout.children) el.setAttribute("aria-pressed", String(el.value === (query.mode ?? "list")))
+    for (const el of layout.querySelectorAll("button")) el.setAttribute("aria-pressed", String(el.value === (query.mode ?? "list")))
+    display.replaceChildren(icon(query.mode || "list"), h("span", "", layouts[query.mode || "list"]), icon("chevron"))
     const filtered = !!(query.status || query.priority || query.lead)
     filter.classList.toggle("applied", filtered)
     find.classList.toggle("applied", !!term)
     reset.hidden = !term && !filtered
-    results.classList.toggle("padded", !!query.mode && query.mode !== "list")
+    group.hidden = query.mode !== "board"
+    rows.hidden = query.mode !== "swimlane"
+    if (!rows.hidden) query.rows ??= defaultRows
+    results.classList.toggle("padded", query.mode === "timeline")
+    results.classList.toggle("board-directory", ["board", "swimlane"].includes(query.mode))
     if (!b.projects.length && reset.hidden && !results.classList.contains("padded")) {
       results.replaceChildren(welcome(ctx))
     } else if (!items.length) {
@@ -80,23 +89,35 @@ export function directory(ctx, topbar) {
         : empty("folder", "还没有项目", null, button("新建项目", "plus", newProject, "primary", "first-project")))
     } else if (query.mode === "timeline") {
       results.replaceChildren(timeline(items, b.profiles, activate, mark))
-    } else if (query.mode === "board") {
-      results.replaceChildren(h("div", "lanes portfolio-lanes", Object.keys(states)
-        .filter(key => !query.status || key === query.status).map(key => {
-          const lines = items.filter(x => b.profiles[x.id].status === key)
-          return h("section", "lane", h("div", "lane-head", phase(key), h("span", "count", String(lines.length))), lines.map(row))
-        })))
+    } else if (query.mode === "board" || query.mode === "swimlane") {
+      results.replaceChildren(projectBoard(ctx, items, query, mark))
     } else {
       results.replaceChildren(h("div", "project-table",
         h("div", "project-columns", ["名称", "优先级", "状态", "进度", "负责人", "工单数", "目标日期"].map(x => h("span", "", x))),
         items.map(row)))
     }
   }
-  for (const [key, label] of [["list", "项目列表"], ["board", "项目看板"], ["timeline", "项目时间线"]]) {
-    const btn = button(label, key, () => { query.mode = key; dismiss(); draw(); display.focus() }, "nav-link")
+  for (const [key, label] of Object.entries(layouts)) {
+    const btn = button(label, key, () => {
+      query.mode = key
+      const url = new URL(location.href)
+      if (key === "list") url.searchParams.delete("layout")
+      else url.searchParams.set("layout", key)
+      history.replaceState({}, "", url)
+      dismiss()
+      draw()
+      display.focus()
+    }, "nav-link")
     btn.value = key
     layout.append(btn)
   }
+  const group = select("看板分组", "projectGroup", [["status", "按状态"], ["priority", "按优先级"], ["leadId", "按负责人"]], query.group ?? "status")
+  group.classList.add("portfolio-group")
+  group.lastChild.onchange = () => { query.group = group.lastChild.value; dismiss(); draw(); display.focus() }
+  const rows = select("泳道分组", "projectRows", [["leadId", "按负责人"], ["priority", "按优先级"]], query.rows ?? defaultRows)
+  rows.classList.add("portfolio-group")
+  rows.lastChild.onchange = () => { query.rows = rows.lastChild.value; dismiss(); draw(); display.focus() }
+  layout.append(group, rows)
   draw()
   return [results]
 }

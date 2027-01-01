@@ -23,7 +23,9 @@ Expand a project in the sidebar to see its tickets. **全部工单** lists ticke
 
 ## Coordinate human work and agent execution
 
-- Save a draft with a title. While it is in a planning column, change its goal, assignee, priority, deadline, dependencies and acceptance criteria. **我的工作** lists unfinished tickets assigned to you, earliest deadlines first. Date labels follow the browser's local calendar.
+- Type a description and click **创建工单** or press ⌘ / Ctrl + Enter. An explicit title takes precedence and a title alone is also enough. For description-only tickets, the server keeps the description and derives a title locally. It takes a short single line as supplied, otherwise the first sentence of the first line or a 60-code-point prefix. Edits never regenerate titles.
+- Leave the assignee blank or select a member, agent or workflow. To dispatch immediately, supply acceptance criteria, inspect the agent or workflow and confirm **创建并派工**. This skips Triage. The server validates the target revision, intake and dependencies and commits creation and dispatch in one transaction.
+- While a ticket is in a planning column, change its goal, assignee, priority, deadline, dependencies and acceptance criteria. **我的工作** lists unfinished tickets assigned to you, earliest deadlines first. Date labels follow the browser's local calendar.
 - Leave the assignee blank to send a ticket to **待分配 · Triage**. The inbox groups tickets by project and orders them by priority and deadline. It shows only projects where you can dispatch. Use J and K to move between tickets and Enter to open one.
 - Use **指派给我** to claim work or **分配** to choose a member, agent or workflow. **留在待办** clears the inbox entry while keeping the ticket unassigned in its existing board column. Reopen it with **送回待分配** in ticket details. Removing an assignee, cancelling a dispatch or returning a delivery for changes puts unassigned work back in the inbox.
 - Select an assignee from project dispatchers or administrators. Assignment grants no additional permissions. If a person loses their last dispatch grant, open tickets return to unassigned. Members with dispatch or review access can comment.
@@ -52,6 +54,9 @@ Open **待核对** to inspect an offline run, an unknown outcome or a pending st
 If the Client cannot confirm, a project administrator can check the original process, checkout and Git receipts, then record the reason in **核对并结束本轮**. This releases the queue and returns the ticket to planning. Late receipts are recorded separately. Redispatch requires a new decision.
 
 ## Project workflow and board
+
+- In **全部项目**, switch between list, board, swimlanes and timeline. Group board columns by status, priority or lead. Managers can update individual fields on a card, including its target date, or drag between columns. Project swimlanes at `/?layout=swimlane` use status columns and lead or priority rows. Move along one axis at a time.
+- Choose **工单泳道** from the project board menu or visit `/?project=<id>&view=board&layout=swimlane`. Visible board columns align across collapsible rows grouped by assignee, agent, priority or goal. Column moves keep board dispatch and review checks. Confirm row changes for editable backlog tickets within the same column. Assigning a different agent requires dispatch.
 
 - Open **项目属性 → 工作流** on the overview or **… → 工作流** in the project header. Each row explains who handles a stage. In ticket properties, click the workflow name to see the current stage. Click a column in the overview progress section to filter tickets. Switch between board and list in **工单看板**.
 - Project administrators can rename, hide, and reorder columns under **工作流 → 自定义列**. They can also add and remove manual columns for that project. Removal uses **待办** when visible, then the first visible manual column. With every manual column hidden, tickets remain accessible in **待办** through the list. Built-in columns cannot be deleted. The list includes hidden columns.

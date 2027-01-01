@@ -1,0 +1,100 @@
+/* Keep project metadata on one line, independently of the table's columns. */
+.directory.board-directory { height: 100%; padding: 8px; }
+.portfolio-lanes.lanes {
+  --column: min(280px, 88cqi);
+  --gap: 12px;
+  --well: #1a1a1c;
+  --tile: #161618;
+  --edge: #2b2b30;
+  display: flex; gap: var(--gap); overflow: auto; padding: 0; height: 100%;
+  overscroll-behavior: contain; scroll-snap-type: x proximity;
+}
+[data-theme=light] .portfolio-lanes { --well: #f5f5f7; --tile: #fff; --edge: #e3e3e8; }
+.portfolio-column {
+  background: var(--well); flex: 0 0 var(--column); padding: 0 10px 12px; border-radius: 11px;
+  overflow-y: auto; scrollbar-width: thin; min-width: 0; scroll-snap-align: start;
+}
+.portfolio-head {
+  display: flex; align-items: center; gap: 8px; min-width: 0; height: 42px;
+  font-size: 13px; font-weight: 530; padding: 0 5px;
+  position: sticky; top: 0; z-index: 1; background: var(--well);
+}
+.tile-total { font-size: 12px; font-weight: 450; color: var(--muted); font-variant-numeric: tabular-nums; }
+.portfolio-head .tool { width: 24px; height: 24px; margin-left: auto; margin-right: -5px; }
+.portfolio-head .tool .icon { width: 15px; height: 15px; }
+.portfolio-head .phase i, .tile-status .phase i { width: 12px; height: 12px; }
+.portfolio-empty { font-size: 12px; color: var(--muted); text-align: center; padding: 30px 0; }
+.project-tile {
+  display: flex; flex-direction: column; gap: 10px; position: relative;
+  padding: 11px 12px 10px; border-radius: 7px; background: var(--tile); border: 1px solid var(--edge);
+  transition: background-color .12s, border-color .12s; box-shadow: var(--shadow);
+}
+.project-tile + .project-tile { margin-top: 8px; }
+.project-tile:hover, .project-tile:focus-within { background: var(--hover); border-color: var(--border); }
+.project-tile.dragging { opacity: .35; }
+.portfolio-column.over { background: var(--wash); box-shadow: inset 0 0 0 1.5px var(--focus); }
+.tile-heading, .tile-open, .tile-meta, .tile-field { display: flex; align-items: center; min-width: 0; }
+.tile-heading { gap: 4px; }
+.tile-open {
+  flex: 1; justify-content: flex-start; align-items: flex-start; gap: 8px; text-align: left;
+  font-size: 13px; line-height: 19px; color: var(--ink); padding: 0; border-radius: 4px;
+}
+.tile-open::after { position: absolute; inset: 0; content: ""; border-radius: 7px; }
+.tile-open strong { font-weight: 540; overflow-wrap: anywhere; white-space: normal; }
+.tile-open .project-mark { width: 17px; height: 19px; flex: none; }
+.tile-open .project-mark .icon { width: 17px; height: 17px; }
+.tile-issues.tool { width: 21px; height: 21px; margin: -1px -4px -1px 0; opacity: 0; position: relative; }
+.tile-issues .icon { width: 14px; height: 14px; }
+.tile-progress { width: 100%; height: 4px; appearance: none; border-radius: 8px; overflow: hidden; }
+.tile-progress::-webkit-progress-value { background: var(--accent); }
+.tile-progress::-webkit-progress-bar { background: var(--active); }
+.tile-meta { font-size: 12px; gap: 7px; color: var(--muted); line-height: 18px; }
+.tile-field { border-radius: 4px; font-size: inherit; gap: 4px; color: inherit; font-weight: 450; padding: 2px; min-height: 22px; }
+.tile-field .icon { width: 14px; height: 14px; }
+button.tile-field { position: relative; }
+button.tile-field:hover, .tile-field[aria-expanded=true], .tile-issues.tool:hover { background: var(--active); color: var(--ink); }
+.tile-status { margin-left: -3px; }
+.tile-status .phase { font-size: 12px; gap: 5px; }
+.tile-priority .priority i { height: 12px; gap: 1.5px; }
+.tile-priority .priority b { width: 2.5px; }
+.tile-leadId .avatar, .portfolio-toggle .avatar, .portfolio-head .avatar { width: 18px; height: 18px; font-size: 10px; }
+.tile-targetDate { margin-left: auto; white-space: nowrap; }
+.tile-count { font-variant-numeric: tabular-nums; }
+.tile-targetDate:not(:has(time)) { opacity: 0; }
+span.tile-targetDate:not(:has(time)) { display: none; }
+.project-tile:is(:hover,:focus-within) :is(.tile-issues,button.tile-targetDate) { opacity: 1; }
+.project-pop {
+  position: fixed; inset: auto; margin: 0; max-height: min(270px, 44dvh); overflow-y: auto;
+  width: 190px; padding: 5px; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--border); border-radius: 9px; box-shadow: 0 5px 24px #0003;
+}
+.project-pop.date-picker { padding: 9px; }
+.portfolio-group { border-top: 1px solid var(--line); padding: 8px 4px 3px; font-size: 12px; }
+.portfolio-group select { width: 100%; height: 30px; padding: 3px 6px; }
+#topbar #display {
+  width: auto; padding: 0 8px; gap: 6px; color: var(--copy); font-size: 13px; font-weight: 480;
+}
+#topbar #display .icon { width: 15px; height: 15px; }
+#topbar #display .icon:last-child { width: 12px; transform: rotate(90deg); }
+@media (max-width: 480px) {
+  #topbar #display { width: 30px; padding: 0; }
+  #display :is(span,.icon:last-child) { display: none; }
+}
+.portfolio-lanes.portfolio-matrix { display: block; scroll-snap-type: none; }
+.portfolio-grid {
+  display: grid; grid-template-columns: repeat(var(--columns),var(--column)); gap: var(--gap); width: max-content;
+}
+.portfolio-grid.grid-head { position: sticky; z-index: 2; top: 0; background: var(--canvas); }
+.grid-head .portfolio-head { border-radius: 9px; padding: 0 14px; }
+.portfolio-swimlane { width: max-content; min-width: 100%; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.portfolio-toggle {
+  height: 38px; position: sticky; left: 0; gap: 8px; font-size: 13px; padding: 0 6px;
+  max-width: min(280px,85cqi); text-align: left;
+}
+.portfolio-toggle > .icon { width: 13px; color: var(--muted); }
+.portfolio-toggle[aria-expanded=true] > .icon { transform: rotate(90deg); }
+.portfolio-grid .portfolio-column { border-radius: 9px; min-height: 94px; overflow: visible; padding: 9px; }
+@media (hover: none) {
+  .tile-issues.tool, .project-tile button.tile-targetDate { opacity: 1; }
+  .tile-field { padding: 4px; }
+}

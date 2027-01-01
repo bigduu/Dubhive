@@ -1,3 +1,30 @@
+.ticket-compose .dialog-head { padding-block: 12px; }
+.ticket-compose .dialog-head h2 { font-size: 15px; }
+.ticket-compose .dialog-body { padding-block: 16px; gap: 12px; }
+.ticket-compose .field { min-width: 0; gap: 5px; color: var(--copy); font-size: 12px; }
+.ticket-compose .ticket-edit-grid { gap: 11px 14px; }
+.ticket-compose :is(input, select, textarea) { padding-block: 7px; }
+.ticket-compose select { text-overflow: ellipsis; }
+.ticket-compose .field:has([name=acceptance]:required) small { color: var(--accent); }
+#create-dispatch-plan { min-width: 0; overflow-wrap: anywhere; }
+#create-dispatch-plan .choice { padding: 12px 2px 0; }
+#create-dispatch-plan .choice small { margin-top: 3px; }
+#create-dispatch-plan .warning { margin-top: 10px; }
+#create-dispatch-plan .preview { padding: 12px; border: 1px solid var(--line); }
+#create-dispatch-plan .preview .prose { max-height: 22dvh; overflow: auto; margin-top: 6px; }
+.ticket-compose .dialog-foot { padding-block: 12px max(12px, env(safe-area-inset-bottom)); }
+.ticket-compose kbd {
+  font-family: inherit; font-size: 11px; line-height: 1.4;
+  opacity: .78; padding: 0 4px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); border-radius: 4px;
+}
+@media (pointer: coarse), (max-width: 560px) {
+  .ticket-compose kbd { display: none; }
+}
+@media (min-width: 360px) and (max-width: 560px) {
+  .ticket-compose .ticket-edit-grid { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; }
+  .ticket-compose .ticket-edit-grid :is(input,select) { padding-inline: 5px; }
+}
+
 .ticket-edit-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

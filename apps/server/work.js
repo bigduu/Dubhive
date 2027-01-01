@@ -17,6 +17,24 @@ const hasRoute = flow => flow.index + 1 < flow.steps.length || flow.steps[flow.i
 const publicAssignment = ({ prompt, claimId, actor, sessions, nativeSessions, sessionId, ...visible }) =>
   !sessions && sessionId ? { ...visible, sessionId } : visible
 
+// Creation can authorize one exact target, never schedules or context attachments.
+const createAndDispatchFields = new Set(['operationId', 'title', 'description', 'acceptance', 'goalId', 'priority',
+  'dueDate', 'dependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
+
+function initialDispatch(input) {
+  if (!Object.hasOwn(input, 'dispatch')) return null
+  check(Object.keys(input).every(k => createAndDispatchFields.has(k)), '创建并派工包含不支持的字段。')
+  check(input.assigneeId == null, '不能同时指定成员和智能体或工作流。')
+  const target = input.dispatch
+  const invalid = '请选择一个智能体或工作流，并确认当前版本。'
+  check(target && typeof target === 'object' && !Array.isArray(target) && Object.keys(target).length === 2, invalid)
+  const [key, version] = Object.hasOwn(target, 'botId') ? ['botId', 'botRevision'] : ['workflowId', 'workflowRevision']
+  check(Object.hasOwn(target, key) && Object.hasOwn(target, version), invalid)
+  check(field(target[key], '派工目标', 160) === target[key] && Number.isSafeInteger(target[version]) &&
+    target[version] > 0, invalid)
+  return target
+}
+
 export function createWork(db, store, access, workflows) {
   const dispatch = createDispatch(db, store, access, workflows)
   const columns = createColumns(store)
@@ -174,6 +192,23 @@ export function createWork(db, store, access, workflows) {
     return { stats, reviews, workIndex, triage, projectActions, routing: selectedRouting }
   }
 
+  function createTicket({ projectId: p, user, boardColumns }, input) {
+    const target = initialDispatch(input)
+    if (target) check(!controls.intake(p).paused, '项目已暂停接单，请恢复后再创建并派工。', 409)
+    const created = planning.save(p, user, input, null, manualColumn(boardColumns, input.columnId))
+    if (!target) {
+      routing.enqueue(p, created, user, true, input.routingRevision)
+      return created
+    }
+    planning.ready(p, created)
+    const assignment = dispatch.start(p, created, target, user.id)
+    const ticket = store.get(p, 'ticket', created.id)
+    const kind = assignment.workflow ? '工作流' : '智能体'
+    const name = assignment.workflow?.name ?? assignment.botName
+    planning.activity(p, ticket, user, 'dispatched', '将工单派给了' + kind + '「' + name + '」')
+    return ticket
+  }
+
   function command(board, path, input) {
     const { projectId: p, permissions, user } = board
     if (path === 'tickets/triage-settings') return routing.configure(board, input)
@@ -188,11 +223,7 @@ export function createWork(db, store, access, workflows) {
     requireRole(permissions, action === 'resolve' ? 'manage' : review ? 'review' : 'dispatch')
     if (path === 'goals') return store.put(p, 'goal', { id: id(), title: field(input.title, '目标', 160) })
     return store.once(p, user.id, path, input, () => {
-      if (path === 'tickets') {
-        const created = planning.save(p, user, input, null, manualColumn(board.boardColumns, input.columnId))
-        routing.enqueue(p, created, user, true, input.routingRevision)
-        return created
-      }
+      if (path === 'tickets') return createTicket(board, input)
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
       if (action === 'routing') return routing.decide(p, t, user, input)
