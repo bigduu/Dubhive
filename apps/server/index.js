@@ -112,7 +112,7 @@ export function createServer({
     const workspace = state.projectId === WORKSPACE_SCOPE
     const project = workspace ? {...state,projectId:null,permissions:[]} : state
     const manage = state.permissions.includes('manage')
-    if (project.projectId) automations.tick(project.projectId)
+    if (state.projectId) automations.tick(state.projectId)
     if (state.user.admin) state.teamUrl = publicWeb ?? null
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
@@ -132,6 +132,7 @@ export function createServer({
     }
     // These extra projections use only the server's current membership list.
     // Fetch them on their own pages, never on unrelated board polls.
+    if (hub === 'rules') state.ruleDirectory = automations.directory(state)
     if (hub === 'personal') state.personal = chats.personalIndex(state, portfolio.projectActions)
     if (hub === 'documents') {
       state.documents = state.projects.map(({id:projectId}) => ({
@@ -145,7 +146,7 @@ export function createServer({
     } : catalog.snapshot(state.projectId,manage,state.user.id)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...resources,
-      ...chats.snapshot(project), ...automations.snapshot(project), ...links.snapshot(project),
+      ...chats.snapshot(project), ...(workspace && chats.collaboration.snapshot(state)), ...automations.snapshot(state), ...links.snapshot(project),
       repositories: project.projectId ? store.all(project.projectId,'repository') : [],
       ticketFields: project.projectId ? store.all(project.projectId, 'ticketField') : [],
       ...(manage && !workspace && {capacity:policy.capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
@@ -363,8 +364,8 @@ export function createServer({
 
   const commit = db.transaction((req, path, body, origin, event) => {
     const result = mutate(req, path, body, origin, event)
-    if (event.project && event.project !== WORKSPACE_SCOPE && !['poll','progress'].includes(event.action)) automations.tick(event.project)
-    for (const project of event.projects ?? []) if (project !== WORKSPACE_SCOPE) automations.tick(project)
+    if (event.project && !['poll','progress'].includes(event.action)) automations.tick(event.project)
+    for (const project of event.projects ?? []) automations.tick(project)
     return result
   })
   const listen = (port, clientsOnly, secure) => Bun.serve({

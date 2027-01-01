@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 import { appendRun } from './automation-store.js'
 import { createWaitConditions } from './wait-conditions.js'
@@ -37,28 +38,46 @@ function advance(rule) {
 
 export function createAutomations(db, store, access, work, layout, rules) {
   const waits = createWaitConditions(db,store,access,work.continuation)
-  const members = db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r
+  const members = db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r
     ON u.id=r.userId WHERE r.projectId=? AND r.role IN ('owner','dispatcher','reviewer') ORDER BY u.name,u.id`)
+  const workspaceManager = db.query("SELECT 1 FROM access_users WHERE id=? AND admin AND NOT disabled AND NOT guest")
+  const manages = (actor,p) => p===WORKSPACE_SCOPE ? !!workspaceManager.get(actor) : access.allowed(actor,p,'manage')
+  // List only summaries and run outcomes. Templates and target bindings remain
+  // in the selected context and are loaded with a fresh access check.
+  function directory({user}) {
+    return rules.visible(user.id).map(({id,name,actorName,kind,interval,status,targetName,
+      nextAt,lastRunAt,updatedAt,reason,runs,projectId})=>({
+      id,name,actorName,kind,interval,status,targetName,nextAt,lastRunAt,updatedAt,reason,projectId,
+      runs:runs.map(({id,at,status,reason,ticketId})=>({id,at,status,reason,ticketId}))
+    }))
+  }
   const paused = p => !!store.all(p,'intake')[0]?.paused
   function snapshot({projectId:p,permissions}) {
-    const waitMembers = p && permissions.includes('dispatch') ? members.all(p) : []
+    const waitMembers = p && p!==WORKSPACE_SCOPE && permissions.includes('dispatch') ? members.all(p) : []
     const automations = p ? rules.list(p).map(({ commentCursor,childRevision,waitActor,...rule }) => rule) : []
     return { automations,waitMembers }
   }
+  function preview(p,actor,dispatch) {
+    const name=work.previewDispatch(p,actor,dispatch)
+    if (p===WORKSPACE_SCOPE && dispatch.botId)
+      check(store.get(p,'bot',dispatch.botId).workspaceShared,'请选择允许工作空间派工的智能体。',409)
+    return name
+  }
   function context(p,r) {
-    check(access.allowed(r.actor,p,'dispatch') && (!recurring(r) || access.allowed(r.actor,p,'manage')),
-      '规则创建者的项目权限已变化。',403)
+    check(access.allowed(r.actor,p,'dispatch') && (!recurring(r) || manages(r.actor,p)),
+      '规则创建者的管理或派工权限已变化。',403)
     if (r.publisher) {
       const writer=store.get(p,'device',r.publisher.deviceId)
       check(access.allowed(r.actor,p,'manage') && !writer.revoked && !writer.repositoryUnavailable,
         '自动发布的管理权限或开发机授权已失效。',409)
     }
-    if (r.dispatch) work.previewDispatch(p,r.actor,r.dispatch)
+    if (r.dispatch) preview(p,r.actor,r.dispatch)
     return { projectId:p,user:{id:r.actor,name:r.actorName},permissions:['dispatch'] }
   }
   function configure(scope,input) {
     const { projectId:p,user,permissions } = scope
     const { kind } = input
+    check(input.projectId==null || input.projectId===p,'自动化目标与当前范围不一致。',409)
     check(input.ciMode === undefined || (kind === 'ci' && input.ciMode === 'repair'),'不支持该 CI 模式。')
     requireRole(permissions,'dispatch')
     const rule = { id:id(), kind, revision:0, createdAt:now(), actor:user.id, actorName:user.name,
@@ -86,6 +105,7 @@ export function createAutomations(db, store, access, work, layout, rules) {
         }
       }
     } else {
+      check(p!==WORKSPACE_SCOPE,'等待条件仅用于项目工单。',409)
       check(typeof kind === 'string' && Object.hasOwn(names,kind),'请选择有效的等待条件。')
       Object.assign(rule,waits.configure(scope,input),{ deadline:future(input.deadline), name:names[kind] })
       check(!rules.waiting(p).some(r => r.ticketId === rule.ticketId),'该工单已有等待条件。',409)
@@ -101,7 +121,7 @@ export function createAutomations(db, store, access, work, layout, rules) {
       }
     }
     if (!rule.assignmentId) {
-      rule.targetName = work.previewDispatch(p,user.id,input.dispatch)
+      rule.targetName = preview(p,user.id,input.dispatch)
       rule.dispatch = input.dispatch
     }
     return rule
@@ -306,5 +326,5 @@ export function createAutomations(db, store, access, work, layout, rules) {
     })
     return result
   }
-  return { signal,snapshot,command,receive,tick,recheck,due:rules.due }
+  return { signal,snapshot,directory,command,receive,tick,recheck,due:rules.due }
 }

@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, distinct, field, list } from './data.js'
 import { canInvoke } from './bot-access.js'
 import { hasNativeSession } from './threads.js'
@@ -57,9 +58,14 @@ export function squadBlock(store,access,p,a) {
   if (!a.autonomy) return null
   if (a.handoffStopped || a.stopRequest || a.authorityLost || !access.allowed(a.actor,p,'dispatch'))
     return '派工授权失效或已请求停止。'
-  const squad=store.get(p,'squad',a.squad.id)
+  const squad=store.get(a.squad.workspace ? WORKSPACE_SCOPE : p,'squad',a.squad.id)
   if (squad.archived || squad.revision!==a.squad.revision) return '小队已归档或名册已变化。'
-  for (const ref of [squad.leader,...squad.members]) {
+  if (squad.workspace) for (const ref of [squad.leader,...squad.members]) {
+    const source=store.get(WORKSPACE_SCOPE,'bot',ref.botId)
+    if (!source.workspaceShared || source.missingBinding || source.revision!==ref.botRevision)
+      return '小队的工作空间授权或版本已变化。'
+  }
+  for (const ref of [a.squad.leader,...a.squad.members]) {
     const bot=store.get(p,'bot',ref.botId)
     if (bot.revision!==ref.botRevision || !canInvoke(bot,a.actor) || !bot.deviceId || store.get(p,'device',bot.deviceId).revoked)
       return '小队智能体版本、权限或执行设备已变化。'

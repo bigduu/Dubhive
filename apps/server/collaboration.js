@@ -1,3 +1,5 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { rosterMember, sharedSquads } from './workspace-squads.js'
 import { check, current, distinct, field, id, list, now, requireRole } from './data.js'
 
 // An assistance request owns a fresh native thread. It never inherits a private
@@ -10,11 +12,14 @@ export function createCollaboration(db, store, work, target, send) {
   const visible = (action, actor) => action.visibility === 'project' || action.ownerId === actor
   function snapshot({projectId:p, user, permissions}) {
     const dispatch = permissions.includes('dispatch')
-    return { squads:store.all(p,'squad'),
+    const squads = p===WORKSPACE_SCOPE ? [] : store.all(p,'squad')
+    if (dispatch) squads.push(...sharedSquads(db,store,p,user))
+    return { squads,
       quickActions:dispatch ? store.all(p,'quick-action').filter(a=>visible(a,user.id)) : [],
       assists:live.all(p) }
   }
   function member(p,actor,input) {
+    if (p===WORKSPACE_SCOPE) return rosterMember(store,p,actor,input)
     const {bot} = target(p,actor,input?.botId,input?.botRevision)
     current(bot.revision,input?.botRevision)
     return { botId:bot.id,botRevision:bot.revision,name:bot.name }
@@ -22,7 +27,9 @@ export function createCollaboration(db, store, work, target, send) {
   function resolve(p,actor,input) {
     if (input.squadId == null) return member(p,actor,input)
     check(input.botId == null,'请选择一个执行者。')
-    const squad = store.get(p,'squad',input.squadId)
+    const squad = (p!==WORKSPACE_SCOPE && store.all(p,'squad').find(s=>s.id===input.squadId)) ||
+      sharedSquads(db,store,p,{id:actor}).find(s=>s.id===input.squadId && !s.unavailable)
+    check(squad,'当前范围没有可用的该小队。',404)
     current(squad.revision,input.squadRevision)
     check(!squad.archived,'小队已归档。',409)
     // Only the leader runs. Naming another member never grants an invocation.
@@ -31,7 +38,9 @@ export function createCollaboration(db, store, work, target, send) {
   function save(scope,kind,input) {
     const {projectId:p,user,permissions} = scope
     const previous = input.id == null ? null : store.get(p,kind,input.id)
-    if (kind === 'squad' || previous?.visibility === 'project' || input.visibility === 'project')
+    const shared = kind==='squad' && p===WORKSPACE_SCOPE
+    if (shared) check(!previous || user.admin || previous.creatorId===user.id,'仅创建者和空间管理员可以修改小队。',403)
+    else if (kind === 'squad' || previous?.visibility === 'project' || input.visibility === 'project')
       requireRole(permissions,'manage')
     if (kind === 'quick-action' && previous) check(visible(previous,user.id),'找不到该操作。',404)
     current(previous?.revision,input.revision)
@@ -47,7 +56,8 @@ export function createCollaboration(db, store, work, target, send) {
       }))
       check(members.length,'请至少选择一名成员。')
       distinct([leader,...members],'小队智能体',m=>m.botId)
-      return store.put(p,kind,{...base,name,leader,members,archived:false})
+      return store.put(p,kind,{...base,name,leader,members,archived:false,
+        ...(shared && {workspace:true,creatorId:previous?.creatorId ?? user.id,creatorName:previous?.creatorName ?? user.name})})
     }
     const visibility = input.visibility
     check(['private','project'].includes(visibility),'请选择可见范围。')
@@ -64,7 +74,7 @@ export function createCollaboration(db, store, work, target, send) {
     return store.once(p,user.id,route,input,()=>{
       if (route === 'collaboration/squads') {
         const saved=save(scope,'squad',input)
-        if (input.id) work.recheck(p)
+        if (input.id) work.recheck(p===WORKSPACE_SCOPE ? undefined : p)
         return saved
       }
       if (route === 'collaboration/actions') return save(scope,'quick-action',input)
@@ -84,6 +94,7 @@ export function createCollaboration(db, store, work, target, send) {
         }
         let gitWorkflow
         if(input.gitWorkflow!==undefined){
+          check(p!==WORKSPACE_SCOPE,'代码工作流需要指定已授权的项目。',409)
           check(input.autonomous===true,'只有自动拆单可以授权代码工作流。')
           const {workflowId,workflowRevision}=input.gitWorkflow??{}
           const selected=store.get(p,'workflow',workflowId)

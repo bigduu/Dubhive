@@ -13,7 +13,8 @@ import { documentsPage } from "./workspace-documents.js"
 import { chatPage, personalPage } from "./chat.js"
 import { repositoryList } from "./repositories.js"
 import { connectionsPage, usagePage } from "./connections.js"
-import { automationPage } from "./automations.js"
+import { squadPage } from "./collaboration.js"
+import { automationPage, automationEditor } from "./automations.js"
 import { renderWork, detail } from "./work.js"
 import { triageList, triageKey } from "./triage.js"
 import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from "./ticket.js"
@@ -33,7 +34,7 @@ const shell = $("#shell")
 const page = $("#page")
 const tabs = {
   overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["智能体", "bot"],
-  chat: ["对话", "chat"],
+  chat: ["项目对话", "chat"],
   automations: ["自动化", "clock"], usage: ["运行统计","pulse"], repositories: ["Git 仓库","git"], connections: ["项目连接","workflow"],
   skills: ["Skill", "skill"], knowledge: ["知识库", "book"], devices: ["执行设备", "device"], cli: ["Client CLI", "terminal"], access: ["项目权限", "lock"],
 }
@@ -59,9 +60,10 @@ function resolveView(params) {
   return view
 }
 const requested = resolveView(new URL(location.href).searchParams)
+if (requested==="squads" || requested==="rules") projectId=null
 let libraryProject = requested === "workflows" ? projectId : null
 let tab = libraryProject ? "overview" : Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
-const needsLibrary = key => Object.hasOwn(libraryTabs,key) || key==="teams" || key==="personal"
+const needsLibrary = key => Object.hasOwn(libraryTabs,key) || key==="teams" || key==="personal" || key==="squads"
 const hubKey = view => view === "personal" ? "chat" : view === "documents" ? "doc" : null
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
@@ -395,7 +397,7 @@ window.addEventListener("popstate", async () => {
   } else if (hubKey(key)) {
     tab = key
     await loadHub(params.get("project"))
-  } else await activate(params.get("project"), key)
+  } else await activate(["squads","rules"].includes(key)?null:params.get("project"), key)
   if (position?.scrollTop) page.scrollTop = position.scrollTop
   const grid = page.querySelector(".lanes")
   if (grid && position?.laneScroll) grid.scrollLeft = position.laneScroll
@@ -425,9 +427,9 @@ function navigate(name) {
   menu(false)
   closeModal()
   tab = name
-  chooseProject(["workflows","unfiled"].includes(name) ? null : projectId)
+  chooseProject(["workflows","squads","rules","unfiled"].includes(name) ? null : projectId)
   if (hubKey(tab)) return selectInHub(null,hubKey(tab),null)
-  if ((needsLibrary(tab) && !board.library) || board.projectId !== projectId ||
+  if (tab==="rules" || (needsLibrary(tab) && !board.library) || board.projectId !== projectId ||
       (tab === "ticket" && !board.tickets.some(t => t.id === ticketId))) return refresh(true)
   display()
   page.scrollTo(0, 0)
@@ -478,9 +480,16 @@ function relocateTicket(destination) {
   chooseProject(destination.projectId)
 }
 
+async function openAutomation(destination,id) {
+  const actor = board.user.id
+  await activate(destination,"automations")
+  if (tab==="automations" && board?.user?.id===actor && board.projectId===destination)
+    automationEditor(context(),id)
+}
+
 function context() {
   return { board, tab, api, can: name => board.permissions.includes(name),
-    dialog, closeModal, navigate, filters, activate, openReview, openTicket, openResource, redraw: display, toast,
+    dialog, closeModal, navigate, filters, activate, openAutomation, openReview, openTicket, openResource, redraw: display, toast,
     newProject, newTicket, selectInHub, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack, relocateTicket,
     libraryCreate: (kind,item) => libraryCreate(context(),kind,item),
     libraryOpen: item => libraryOpen(context(),item,context),
@@ -505,7 +514,7 @@ function context() {
 const guestViews = new Set(["overview","board","activity","goals","ticket","projects"])
 
 function projectTabs(manage, ctx) {
-  const primary = ["overview", "board", "bots", "chat", "automations"]
+  const primary = ["overview", "board", "chat"]
   const tabsBar = h("nav", { id: "tabs", "aria-label": "项目导航" })
   const secondary = h("div", "view-choices")
   for (const [key, [label, glyph]] of Object.entries(tabs)) {
@@ -556,7 +565,7 @@ function projectAside(ctx) {
 }
 
 function display() {
-  if (!board?.user || (needsLibrary(tab) && !board.library) || (hubKey(tab) && !board[tab])) return
+  if (!board?.user || (tab==="rules" && !board.ruleDirectory) || (needsLibrary(tab) && !board.library) || (hubKey(tab) && !board[tab])) return
   const { projects, permissions } = board
   const manage = permissions.includes("manage")
   if (tab === "teams" && !board.user.admin) tab = "projects"
@@ -628,13 +637,13 @@ function display() {
     topbar.append(h("strong","","已授权项目"),h("span","grow"),h("span","role","只读"))
   } else {
     const titleButton = button([h("strong", "truncate", title), icon("chevron")], workspace[tab][1], null, "header-title")
-    const choices = Object.entries(workspace).filter(([key]) => key !== "teams" || board.user.admin)
+    const choices = Object.entries(workspace).filter(([key]) => key!=="automations" && (key !== "teams" || board.user.admin))
       .map(([key, [label, glyph]]) => navigation(label, glyph, () => {
         if (key === "triage") filters.triageScope = {}
         navigate(key)
       }, key === tab))
     topbar.append(popup(titleButton, h("div", "view-choices", choices)))
-    if (!hubKey(tab) && !ctx.view && tab !== "views" && tab !== "workflows" && !Object.hasOwn(libraryTabs,tab)) {
+    if (!hubKey(tab) && !ctx.view && !["views","workflows","squads"].includes(tab) && !Object.hasOwn(libraryTabs,tab)) {
       topbar.append(tool("搜索工作空间", "search", () => findWork(ctx)), h("span", "grow"))
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
@@ -647,7 +656,8 @@ function display() {
     : tab === "personal" ? [personalPage(ctx,topbar)]
     : tab === "documents" ? documentsPage(ctx,topbar,$("#rail"))
     : tab === "chat" ? [chatPage(ctx)]
-    : tab === "automations" ? [automationPage(ctx)]
+    : tab === "squads" ? [squadPage(ctx,topbar)]
+    : ["automations","rules"].includes(tab) ? [automationPage(ctx)]
     : tab === "usage" ? [usagePage(ctx)]
     : tab === "repositories" ? [repositoryList(ctx)]
     : tab === "connections" ? (ctx.can("manage") ? [connectionsPage(ctx)] : [hint("需要项目管理权限。")])
@@ -745,7 +755,7 @@ async function loadSnapshot(request) {
   const target = resolving ? request.destination.projectId : projectId
   const params = new URLSearchParams(board?.user?.guest && !target ? {} : contextParams(target))
   if (needsLibrary(tab)) params.set("library","1")
-  if (hubKey(tab)) params.set("hub", tab)
+  if (hubKey(tab) || tab==="rules") params.set("hub", tab)
   let next
   try {
     next = await api("/board" + (params.size ? "?"+params : ""))

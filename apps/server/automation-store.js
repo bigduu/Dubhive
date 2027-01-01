@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, digest, id, now, secret } from './data.js'
 
 // Public snapshots, command receipts and the event log never contain hook credentials.
@@ -21,6 +22,9 @@ export function automationStore(db) {
     AND json_extract(body,'$.ciMode')='repair' ORDER BY rowid DESC LIMIT 1`)
   const select = db.query('SELECT body FROM automation_rules WHERE project=? AND id=?')
   const list = db.query('SELECT body FROM automation_rules WHERE project=? ORDER BY rowid DESC')
+  const visible = db.query(`SELECT project,body FROM automation_rules
+    WHERE project IN (SELECT projectId FROM access_ticket_roles WHERE userId=?)
+    AND json_extract(body,'$.kind') IN ('schedule','webhook') ORDER BY rowid DESC`)
   const waiting = db.query("SELECT body FROM automation_rules WHERE project=? AND json_extract(body,'$.status')='waiting' ORDER BY rowid")
   const clock = db.query(`SELECT DISTINCT project FROM automation_rules WHERE json_extract(body,'$.status')='waiting'
     AND (json_extract(body,'$.nextAt')<=?1 OR json_extract(body,'$.deadline')<=?1)`)
@@ -40,6 +44,7 @@ export function automationStore(db) {
       return parse(row)
     },
     list: p => list.all(p).map(parse),
+    visible: actor => visible.all(actor).map(row=>({...parse(row),projectId:row.project===WORKSPACE_SCOPE ? null : row.project})),
     waiting: p => waiting.all(p).map(parse),
     due: () => clock.all(now()).map(r => r.project),
     projects: () => projects.all().map(r => r.project),

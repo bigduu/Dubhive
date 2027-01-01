@@ -13,6 +13,7 @@ export const libraryTabs = {
 }
 export const workspace = {
   ...libraryTabs,
+  squads:["智能体小队","group"], rules:["自动化","clock"], automations:["无项目自动化","clock"],
   personal:["个人对话","chat"], documents:["知识库","doc"],
   notifications:["通知","bell"], workflows:["工作流","workflow"],
   views: ["全部视图", "stack"],
@@ -148,7 +149,7 @@ function dock(ctx) {
     if (selected) el.setAttribute("aria-current", "page")
     return el
   }
-  const team = Object.hasOwn(libraryTabs,tab) || tab==="teams"
+  const team = Object.hasOwn(libraryTabs,tab) || ["teams","squads"].includes(tab)
   const theme = tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme")
   if (b.user.guest) return [home, tool("搜索项目和工单  ⌘ K", "search", () => findWork(ctx), "search-all"),
     h("span", "grow"), theme, profile]
@@ -192,7 +193,7 @@ export function renderShell(ctx, project) {
   const pending = b.workIndex.filter(row => row.needsCheck).length
   if (pending) checks.append(h("span", "counter", pending))
   if (b.reviews.length) inbox.append(h("span", "counter", b.reviews.length))
-  const isTeam = Object.hasOwn(libraryTabs,tab) || tab === "teams"
+  const isTeam = Object.hasOwn(libraryTabs,tab) || ["teams","squads"].includes(tab)
   if (b.user.guest) rail.replaceChildren(
     h("div","rail-head",h("strong","","项目访客"),tool("收起导航","panel",()=>menu(false))),
     nav("projects"),h("div","rail-label","已授权项目"),
@@ -200,7 +201,7 @@ export function renderShell(ctx, project) {
   else if (isTeam) rail.replaceChildren(
     h("div","rail-head",h("strong","","团队"),tool("收起导航","panel",()=>menu(false))),
     h("div","rail-label","智能体",b.library.canCreate && tool("新建智能体","plus",()=>ctx.libraryCreate("bot")) || null),
-    nav("agents"),nav("myAgents"),
+    nav("agents"),nav("myAgents"),nav("squads"),
     b.user.admin ? h("div","rail-label","成员") : h("span",{hidden:true}),
     ...(b.user.admin ? [nav("teams")] : []),
     h("div","rail-label","资源"),nav("workflows"),nav("librarySkills"),nav("runtimes"),nav("mcp"))
@@ -210,7 +211,7 @@ export function renderShell(ctx, project) {
     notices, triage, inbox,
     ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), row.pendingReview && h("small","notice-gate","审查"), h("span", "truncate", row.title)],
       null, event => ctx.openReview(row, event), "nav-link preview-item")),
-    checks, nav("workflows"),
+    checks, nav("workflows"), nav("rules"),
     h("div", "rail-label", "视图", tool("新建视图", "plus", () => saveView(ctx), "create-view")),
     h("nav", { "aria-label": "空间视图" }, sidebarViews(ctx,nav), nav("views")),
     h("div", "rail-label", "项目", tool("新建项目", "plus", newProject, "new-project")),

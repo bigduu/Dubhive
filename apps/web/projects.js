@@ -79,13 +79,13 @@ function resources(ctx, compact = false) {
       ? items.slice(0, 2).map(x => x.name ?? x.title).join("、") : manage && empty || "暂无"),
     h("span", "resource-total", count ?? items.length), icon("right")],
   null, () => navigate(tab), "resource")
-  return section(ctx, compact ? "panelResources" : "resources", "项目资源",
+  return section(ctx, compact ? "panelResources" : "resources", "已授权资源",
     h("div", "section-list",
       step("bots", "bot", "智能体", b.bots, "配置智能体"),
       step("skills", "skill", "Skill", [...(b.projectSkills ?? []),...b.devices.filter(d=>!d.revoked && !d.botOnly).flatMap(d=>d.skills)], "添加工作指引"),
       step("devices", "device", "执行设备", devices, "连接工作区", online.length + " / " + devices.length + " 在线"),
       step("knowledge", "book", "知识库", b.knowledge, "添加知识")),
-    manage && tool("新建智能体", "plus", () => ctx.newAgent()))
+    manage && button("管理授权","right",()=>navigate("agents"),"section-action"))
 }
 
 function goals(ctx) {
@@ -140,9 +140,21 @@ function nextWork(ctx) {
       ctx.can("manage") && !b.devices.some(d=>!d.revoked) && button("连接 CLI","terminal",()=>ctx.navigate("cli"),"quiet")))
 }
 
+function collaboration(ctx) {
+  if (!ctx.can("dispatch")) return null
+  const {board:b,navigate}=ctx
+  const lead=b.bots.find(bot=>bot.id===b.leadBotId && bot.canInvoke && !bot.revoked)
+  return h("div","project-collaboration",
+    button([icon("board"),h("div","grow",h("strong","","工单看板"),hint("项目成员共享 · "+b.tickets.length+" 张工单")),icon("right")],
+      null,()=>navigate("board"),"resource"),
+    button([icon("chat"),h("div","grow",h("strong","truncate",lead?"和 "+lead.name+" 对话":"项目对话"),
+      hint(lead?"仅自己可见 · 首选智能体":"仅自己可见 · 选择首选智能体")),icon("right")],
+      null,()=>navigate("chat"),"resource"))
+}
+
 export function overview(ctx) {
   const { board: b } = ctx
-  return [h("div", "overview", projectName(ctx),
+  return [h("div", "overview", projectName(ctx),collaboration(ctx),
     section(ctx, "description", "项目概述", projectText(ctx, "overview"),
       h("span", "context-hint", icon("bot"), "派工时可附加")),
     nextWork(ctx), goals(ctx), !b.user.guest && resources(ctx),

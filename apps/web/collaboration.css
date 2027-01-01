@@ -39,3 +39,13 @@
 .squad-child:hover { background:var(--active) }
 .squad-child :is(code,.icon,.hint) { color:var(--muted); font-size:12px }
 .squad-child-state { font-size:12px; white-space:nowrap }
+
+.project-collaboration { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:10px }
+.project-collaboration .resource { display:flex; align-items:center; text-align:left; gap:10px; min-width:0; padding:13px; border-radius:9px; border:1px solid var(--line) }
+.project-collaboration .resource:hover, #squads .resource:hover { background:var(--hover) }
+.project-collaboration .resource strong, #squads .resource strong { display:block; font-size:14px; color:var(--ink); margin-bottom:4px }
+.project-collaboration .resource .hint, #squads .resource .hint { font-size:12px }
+#squads .resource { display:flex; align-items:center; gap:14px; text-align:left; width:100%; padding:14px; border-bottom:1px solid var(--line) }
+#squads .resource .grow { overflow-wrap:anywhere }
+#page[data-view=rules] { padding:20px clamp(16px,3vw,54px) }
+#page[data-view=rules] select { max-width:170px }

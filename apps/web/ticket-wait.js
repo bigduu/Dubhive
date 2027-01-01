@@ -10,7 +10,7 @@ export function automationTarget(ctx) {
   const bots = bindings(board)
   const targets = new Map()
   for (const bot of bots.values()) {
-    if (bot.device.git) continue
+    if (bot.device.git || (!board.projectId && !bot.workspaceShared)) continue
     targets.set("bot:" + bot.id, {
       label: "智能体 · " + bot.name + " · " + bot.device.name,
       dispatch: { botId: bot.id, botRevision: bot.revision },

@@ -1,3 +1,4 @@
+import { projectAgent as bindAgent } from './project-agent.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { canInvoke, requireInvocation } from './bot-access.js'
 import { assertMapping } from './repositories.js'
@@ -70,18 +71,7 @@ export function createWorkflows(store, db) {
     }
     return result
   }
-  // Resolve each workspace reference against the destination's current grant.
-  // Never reuse another project's handle, checkout, member list or credentials.
-  function projectAgent(p, key, revision) {
-    const source = store.get(WORKSPACE_SCOPE,'bot',key)
-    check(source.workspaceShared && !source.missingBinding && source.revision === revision,
-      '工作空间智能体授权或版本已变化。',409)
-    const grant = db.query(`SELECT CASE WHEN direct THEN resource ELSE id END handle FROM resource_grants
-      WHERE kind='bot' AND target=? AND resourceId=? AND revision=? AND revokedAt IS NULL`).get(p,key,revision)
-    check(grant,'项目尚未授权所需的工作空间智能体。',409)
-    return grant.handle
-  }
-
+  const projectAgent = (p, key, revision) => bindAgent(db, store, p, key, revision)
   function inProject(p, flow) {
     const steps = flow.steps.map(s=>({...s,botId:projectAgent(p,s.botId,s.botRevision)}))
     return verifyBindings(p,{...flow,steps,workspace:true})

@@ -244,7 +244,7 @@ function prepare(ctx, previous, ticket, move) {
   scheduled.onchange = target.onchange = picker.selector.onchange = update
   update()
   return {
-    fields: [h("div", "row", h("h3", "grow", "派工设置"), !move && !shared && squadEntry(ctx,ticket), picker.manage, makeAgent),
+    fields: [h("div", "row", h("h3", "grow", "派工设置"), !move && squadEntry(ctx,ticket), picker.manage, makeAgent),
       h("div","dispatch-target",picker.field,target), info, extras],
     actions: [send],
     payload: values => {
