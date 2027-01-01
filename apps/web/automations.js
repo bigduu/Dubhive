@@ -2,7 +2,7 @@ import { button, empty, field, h, hint, icon, select, stamp, submit, warning } f
 import { receipt, code } from "./ticket-edit.js"
 import { actionLink, automationTarget, canWait, createWait, showHook, waitLabel } from "./ticket-wait.js"
 
-const intervals = { hourly: "每小时", daily: "每天", weekly: "每周" }
+const intervals = { hourly: "每小时", daily: "每天", weekly: "每周", cron:"自定义 Cron" }
 const kinds = { schedule: "定时", webhook: "Webhook", children: "子工单", reply: "指定回复", ci: "CI" }
 const icons = { schedule: "clock", webhook: "terminal", children: "tasks", reply: "chat", ci: "workflow" }
 const statuses = { attention: "待人工处理", waiting: "等待中", paused: "已暂停", fired: "已触发", cancelled: "已取消", ignored: "已忽略" }
@@ -13,7 +13,7 @@ const fullDate = value => new Date(value).toLocaleString("zh-CN", { hour12: fals
 const timestamp = value => value && h("time", { dateTime: value, title: fullDate(value) }, stamp(value))
 const projectName = board => board.projects.find(p => p.id === board.projectId)?.name
 
-function createRule(ctx, state) {
+function createRule(ctx, state, original) {
   const target = automationTarget(ctx)
   if (!target.available) return ctx.dialog({
     title: "先绑定执行设备", eyebrow: "新建规则",
@@ -24,49 +24,75 @@ function createRule(ctx, state) {
   const name = field("规则名称", "name", { maxLength: 120, placeholder: "例如，每周交付回顾" })
   const kind = select("触发方式", "kind", [["schedule", "定时"], ["webhook", "Webhook"]], "schedule")
   const rate = select("执行频率", "interval", Object.entries(intervals), "daily")
+  const cron=field("Cron 表达式","cron",{value:original?.cron || "0 9 * * 1-5",maxLength:120})
+  const timezone=field("时区","timezone",{value:original?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone})
+  const custom=h("div","stack",cron,timezone,hint("分 时 日 月 周 · 示例 0 9 * * 1-5 表示每个工作日 09:00。"))
   const first = new Date()
   first.setHours(first.getHours() + 1, 0, 0, 0)
   const local = new Date(first.valueOf() - first.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
   const when = field("首次触发 · 本机时间", "nextAt", { type: "datetime-local", value: local })
   const time = h("div", "auto-times", rate, when)
   const zone = hint("按固定间隔重复，以本机时区 " + Intl.DateTimeFormat().resolvedOptions().timeZone + " 显示。暂停期间错过的任务不会补发。")
+  const eventType=field("匹配事件类型","eventType",{value:original?.eventType||"",optional:true,maxLength:80,placeholder:"例如 release.published，留空接收全部"})
   const hook = hint("创建后显示回调地址和密钥。同一事件编号只触发一次，外部请求无法更改工单内容。")
   function toggle() {
     const external = kind.lastChild.value === "webhook"
-    time.hidden = zone.hidden = when.lastChild.disabled = rate.lastChild.disabled = external
-    hook.hidden = !external
+    const calendar = rate.lastChild.value === "cron"
+    time.hidden = rate.lastChild.disabled = external
+    zone.hidden = when.hidden = when.lastChild.disabled = external || calendar
+    custom.hidden = cron.lastChild.disabled = timezone.lastChild.disabled = external || !calendar
+    hook.hidden = eventType.hidden = eventType.lastChild.disabled = !external
   }
-  toggle()
+  rate.lastChild.onchange = toggle
   kind.lastChild.onchange = toggle
   const ticket = [
     field("标题", "title", { maxLength: 160, placeholder: "每次触发时新建的工单" }),
     field("说明", "description", { rows: 3, optional: true, maxLength: 4000 }),
     field("验收标准", "acceptance", { rows: 2, maxLength: 2000, placeholder: "智能体需要交付什么？" }),
   ]
+  if(original){
+    name.lastChild.value=original.name
+    kind.lastChild.value=original.kind
+    kind.lastChild.disabled=true
+    rate.lastChild.value=original.interval || "daily"
+    if(original.nextAt && new Date(original.nextAt)>new Date()){
+      const planned=new Date(original.nextAt)
+      when.lastChild.value=new Date(planned.valueOf()-planned.getTimezoneOffset()*60000).toISOString().slice(0,16)
+    }
+    for (const label of ticket) label.lastChild.value=original.template[label.lastChild.name]
+    const input=target.field.lastChild
+    input.value=original.dispatch.botId ? "bot:"+original.dispatch.botId : "workflow:"+original.dispatch.workflowId
+    input.onchange()
+  }
+  toggle()
   let result
   ctx.dialog({
-    title: "新建自动化规则", eyebrow: projectName(ctx.board), wide: true, className: "automation-editor",
+    title: original ? "编辑自动化规则" : "新建自动化规则", eyebrow: projectName(ctx.board), wide: true, className: "automation-editor",
     fields: [h("div", "auto-setup",
-      h("div", "stack", name, kind, time, zone, hook,
+      h("div", "stack", name, kind, time, custom, zone, eventType, hook,
         h("h3", "", "工单模板"), ticket),
       h("div", "stack", target.field, target.preview,
         hint("每次触发都会按左侧模板新建工单，并直接派给所选版本。请核对调用范围和执行设备。")))],
-    actions: [submit("创建并开启", "check")],
+    actions: [submit(original?"保存修改":"创建并开启", "check")],
     watch: b => [b.bots, b.workflows, b.devices.map(d => [d.id, d.revoked, d.harnesses])],
     onSubmit(data) {
-      const rule = { name: data.get("name"), kind: data.get("kind"), dispatch: target.payload(),
+      const rule = { name: data.get("name"), kind: original?.kind || data.get("kind"), dispatch: target.payload(),
         template: Object.fromEntries(["title", "description", "acceptance"].map(key => [key, data.get(key)])) }
-      if (rule.kind === "schedule") {
+      if(rule.kind==="webhook")rule.eventType=data.get("eventType").trim()
+      if (rule.kind==="schedule" && data.get("interval")==="cron"){
+        Object.assign(rule,{interval:"cron",cron:data.get("cron"),timezone:data.get("timezone")})
+      } else if (rule.kind === "schedule") {
         const nextAt = new Date(data.get("nextAt"))
         if (!(nextAt > new Date())) throw Error("首次触发时间应晚于当前时间。")
         if (nextAt.getTime() - Date.now() > 365 * 86400000) throw Error("首次触发时间应在未来 365 天内。")
         rule.nextAt = nextAt.toISOString()
         rule.interval = data.get("interval")
       }
+      if(original)return {...command("automations/"+original.id+"/edit",{...rule,revision:original.revision}),success:"已更新规则"}
       return { ...command("automations", rule), success: "已创建自动化规则", after: response => {
         result = response
         Object.assign(state, { query: "", filter: "all", tab: "rules" })
-      }, reopen: fresh => { if (rule.kind === "webhook") showHook(fresh, result) } }
+      }, reopen: fresh => { if (rule.kind === "webhook") showHook(fresh, result, rule) } }
     },
   })
 }
@@ -139,8 +165,17 @@ function detail(ctx, id) {
   const revision = rule.dispatch?.botRevision ?? rule.dispatch?.workflowRevision
   ctx.dialog({ title: rule.name, eyebrow: kinds[rule.kind] + " · " + stateName(rule), drawer: true, className: "automation-detail",
     fields: [
+      controls && routine(rule) && h("div","row",
+        rule.actor===ctx.board.user.id && button("编辑规则","edit",()=>createRule(ctx,null,rule),"quiet"),
+        pause && button("立即运行","play",()=>{
+          const command=receipt()
+          ctx.dialog({title:"立即运行",fields:[hint("现在新建一张工单并派给「"+rule.targetName+"」。不改变下一次计划。")],
+            actions:[submit("确认运行","play")],onSubmit:()=>command("automations/"+id+"/run",{revision:rule.revision})})
+        })),
+      rule.cron && hint(rule.cron+" · "+rule.timezone+" · 接下来三次（本机时间） "+rule.upcoming.map(fullDate).join("、")),
       status === "attention" ? warning(rule.reason || "请核对触发条件。") : rule.reason && hint(rule.reason),
       h("div", "auto-facts", line("触发条件", trigger(ctx.board, rule)), line("创建人", rule.actorName),
+        line("匹配事件",rule.eventType),
         line("执行目标", rule.targetName && rule.targetName + (revision ? " · v" + revision : "")),
         line("下次触发", rule.nextAt && fullDate(rule.nextAt)), line("等待截止", rule.deadline && fullDate(rule.deadline)),
         line("最近触发", rule.lastRunAt && fullDate(rule.lastRunAt)),
@@ -155,7 +190,7 @@ function detail(ctx, id) {
     ],
     actions: controls ? [
       button(routine(rule) ? "删除规则" : "取消等待", "trash", () => execute(ctx, rule, "cancel"), "quiet"),
-      (rule.kind === "webhook" || rule.kind === "ci" && status === "waiting") &&
+      (rule.kind === "webhook" || rule.kind === "ci" && !rule.connectionId && status === "waiting") &&
         button("重新生成密钥", "refresh", () => execute(ctx, rule, "rotate")),
       routine(rule) && button(pause ? "暂停规则" : "恢复规则", pause ? "pause" : "play", () => execute(ctx, rule, pause ? "pause" : "resume")),
     ] : [],

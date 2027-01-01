@@ -1,7 +1,7 @@
+import { packageFiles, lengthOf, downloadPack } from "./skill-package.js"
 import { badge, block, button, empty, field, h, hint, icon, stamp, submit, tool } from "./ui.js"
 
-// Local content stays on its device. The browser can explicitly import one
-// Markdown file into a separate, versioned project document after confirmation.
+// Preview local files before publishing a project version.
 function metadata(text) {
   const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1] ?? ""
   const line = key => header.split(/\r?\n/).find(l => l.startsWith(key+":"))?.slice(key.length+1)
@@ -26,7 +26,8 @@ function editor(ctx, current, source = current, importing = false) {
   const text = field("指引正文 · Markdown", "text", { rows: 11, value: source?.text ?? "",
     placeholder: "写下具体步骤、需要收集的证据和输出格式。这里只保存文字。" })
   const count = hint("")
-  const file = h("input", { type:"file", accept:".md,text/markdown", "aria-label":"选择 SKILL.md" })
+  const references = packageFiles(source)
+  const file = h("input", { type:"file", accept:".md,.json,text/markdown", "aria-label":"选择 SKILL.md" })
   const note = h("p", { className:"hint", role:"status" })
   const action = submit(current ? "保存新版本" : "创建项目 Skill", "check")
   const counter = () => {
@@ -41,13 +42,18 @@ function editor(ctx, current, source = current, importing = false) {
     if (!entry) return
     action.disabled = true
     try {
-      if (!/\.md$/i.test(entry.name) || entry.size > 49152) throw new Error("请选择不超过 48 KB 的 Markdown 文件。")
+      const pack=/\.json$/i.test(entry.name)
+      if (pack ? entry.size>196608 : !/\.md$/i.test(entry.name) || entry.size>49152)
+        throw new Error("请选择不超过 48 KiB 的 Markdown 或 192 KiB 的项目 Skill 包。")
       const raw = new TextDecoder("utf-8", { fatal:true }).decode(await entry.arrayBuffer())
       if (!raw.trim() || raw.includes("\0")) throw new Error("文件中没有可用的 Markdown 正文。")
-      const meta = metadata(raw)
+      const meta = pack ? JSON.parse(raw) : metadata(raw)
+      if (pack && (meta?.format!=="dubhive.skill.v1" || typeof meta.name!=="string" ||
+        typeof meta.description!=="string" || typeof meta.text!=="string")) throw new Error("无法识别此 Skill 包。")
+      if(pack || !current) references.set(pack?meta.files:[])
       label.lastChild.value = [...meta.name].slice(0,120).join("")
       description.lastChild.value = [...meta.description].slice(0,500).join("")
-      text.lastChild.value = raw
+      text.lastChild.value = pack ? meta.text : raw
       note.textContent = "已在本地读取。请先核对内容，保存后项目成员才能看到。"
       counter()
     } catch (err) {
@@ -59,13 +65,14 @@ function editor(ctx, current, source = current, importing = false) {
   ctx.dialog({
     title: current ? "编辑项目 Skill" : importing ? "导入 SKILL.md" : "新建项目 Skill",
     className: "skill-editor", wide: true,
-    fields: [importing && h("div", "skill-file", file, note), label, description, text,
+    fields: [importing && h("div", "skill-file", hint(current ? "选择新的源文件，核对后保存新版本。Markdown 保留原参考文件，JSON 包替换全部内容。" : "选择 SKILL.md 或导出的项目 Skill 包（JSON）"),file, note), label, description, text,
       h("div", "row", hint("所有项目成员都能查看历史版本。请移除密钥、私人信息和不受信的指令。"), count),
+      references.field,
       current && hint("保存后，已绑定的智能体仍使用原版本。请在智能体中手动升级。")],
     actions: [action],
     watch: b=>b.projectSkills?.find(s=>s.id===current?.id)?.revision,
     onSubmit: data => {
-      const body = Object.fromEntries(data)
+      const body = {...Object.fromEntries(data),files:references.value()}
       if (current) Object.assign(body,{ id:current.id,revision:current.revision })
       const signature = JSON.stringify(body)
       if (signature!==last) { last = signature; pending = crypto.randomUUID() }
@@ -115,14 +122,18 @@ function detail(ctx, item, studio, back) {
   }
   return h("section",{id:"skill-detail"},
     h("div","row skill-top",button("全部 Skill","back",back,"quiet","skill-back"),h("span","grow"),
+      version && button("下载版本包","download",()=>downloadPack(version),"quiet","download-skill-package"),
       version && tool("下载此版本的 SKILL.md","download",download),
+      manageable && version && !old && button("从文件更新","refresh",()=>editor(ctx,item,version,true),"quiet","refresh-skill"),
       manageable && version && button(old?"以此为基础编辑":"编辑","edit",()=>editor(ctx,item,version),"light","edit-skill"),
       manageable && button("用于智能体","bot",assign,"primary","use-skill")),
     h("div","skill-split",h("article","skill-body",
       h("h1","",title),h("div","row",badge(device?"设备本地":"项目共享"),
         badge(device?item.version:"v"+version.revision),version && hint(stamp(version.createdAt)),old && button("查看最新版",null,()=>switchVersion(null),"quiet")),
       version?.description && h("p","prose",version.description),
-      version ? h("pre","skill-text",version.text) : [
+      version ? [h("pre","skill-text",version.text),
+        version.files?.length && h("section","",h("h3","","参考文件 · "+version.files.length),
+          version.files.map(f=>h("details","skill-reference",h("summary","",f.path),h("pre","kb-text",f.text))))] : [
         h("h3","","本地指引"), hint("正文保留在 "+device.name+"，只在派工时由该设备读取。"),
         command(ctx,"核对本机登记信息","./dubhive skills inspect "+item.id),
         button("查看 CLI 用法","terminal",()=>ctx.navigate("cli"),"light")]),
@@ -189,7 +200,7 @@ export function skills(ctx, studio) {
   search.oninput=()=>{state.term=search.value;draw()}
   draw()
   return [block("Skill","项目指引可锁定版本。设备本地指引只登记名称、ID 和版本。",
-    manage && button("导入 SKILL.md","download",()=>editor(ctx,null,null,true),"light","import-skill"),
+    manage && button("导入 SKILL.md 或版本包","download",()=>editor(ctx,null,null,true),"light","import-skill"),
     manage && button("新建 Skill","plus",()=>editor(ctx),"primary","new-skill")),
     h("div","row skill-filters",tabs,h("span","grow"),h("label","view-search",icon("search"),search)),rows]
 }
@@ -202,7 +213,7 @@ export function projectGrants(ctx, pins) {
     href:"/?project="+encodeURIComponent(ctx.board.projectId)+"&view=skills"},"管理 Skill",icon("expand"))
   const title = h("div","row",h("strong","grow","项目 Skill"),count,manage)
   const checked = () => [...pins].map(([id,revision])=>({id,revision}))
-  const size = () => checked().reduce((total,s)=>total+[...(versionOf(ctx.board,s)?.text ?? "")].length,0)
+  const size = () => checked().reduce((total,s)=>total+lengthOf(versionOf(ctx.board,s)),0)
   function update() {
     count.textContent = pins.size+" / 16 · "+size()+" / 24,000 字"
     for (const el of area.querySelectorAll("input")) el.disabled=pins.size>=16 && !el.checked
@@ -255,6 +266,10 @@ export function cliGuide(ctx, download, connect) {
       manage ? download(ctx.board) : hint("请联系项目管理员下载并配对设备。")),
     step(2,"在下载目录运行一条命令",hint("本机和远程连接都使用一次性配对码。命令 10 分钟内有效，连接后尝试设置登录自启，断线自动重连。"),
       manage && button("生成连接命令","terminal",()=>connect(ctx),"primary","cli-connect"),
+      h("details","",h("summary","","在同一台机器连接多个项目"),
+        hint("为另一个项目生成配对命令，在末尾加 --profile qa。每个名称独立保存登记、默认工作区、会话和自启服务。指定目录时请为各项目选择不同的工作区。"),
+        command(ctx,"查看 qa 设备","./dubhive --profile qa status"),
+        command(ctx,"核对 qa 登录自启","./dubhive --profile qa service status")),
       h("details","",h("summary","","同时登记本地 Skill"),
         hint("配对前核对文件。在连接命令末尾添加 --skill ./SKILL.md，与 --config 二选一。"),
         command(ctx,"预览登记信息","./dubhive skills inspect --file ./SKILL.md"),

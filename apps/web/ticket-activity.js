@@ -1,7 +1,13 @@
+import { assistants, assistanceTools } from "./collaboration.js"
 import { avatar, button, h, hint, icon, stamp } from "./ui.js"
 
 function events(board, id) {
   const rows = (board.activity ?? []).filter(row => row.ticketId === id)
+  for (const turn of board.assists ?? []) {
+    if (turn.ticketId !== id) continue
+    const idx = rows.findIndex(r=>r.id===turn.commentId)
+    if (idx >= 0) rows[idx] = {...rows[idx],assistStatus:turn.status}
+  }
   for (const file of board.artifacts ?? []) {
     if (file.ticketId === id && file.kind === "upload") rows.push({
       ...file, body:"上传了 "+file.name+" · v"+file.revision, glyph:"doc",
@@ -57,6 +63,8 @@ function entry(form, row, original, jumpTo, reply) {
       : h("span", "activity-mark", icon(row.glyph || (row.kind === "created" ? "plus" : "edit"))),
     h("div", "activity-content",
       h("div", "activity-info", h("strong", "", row.actorName), !comment && row.body,
+        row.botId && h("span","assist-target","智能体协助 · 工单 v"+row.assistedVersion),
+        row.assistStatus && h("span","assist-target",row.assistStatus==="queued"?"协助排队中":"正在协助"),
         row.item && button("第 " + row.item.generation + " 轮", "arrow", jump, "quiet"),
         h("time", { dateTime: row.createdAt, title: new Date(row.createdAt).toLocaleString() }, stamp(row.createdAt)),
         comment && reply && button("回复","back",()=>reply(row),"quiet notice-reply")),
@@ -67,10 +75,25 @@ function entry(form, row, original, jumpTo, reply) {
 function composer(ctx, ticket, form, state) {
   const error = h("p", { className: "error", role: "alert", hidden: true })
   const input = h("textarea", { name: "body", maxLength: 4000, rows: 2, value: state.draft,
-    placeholder: "添加评论，输入 @ 提及项目成员…", "aria-label": "工单评论" })
+    placeholder: "添加评论，输入 @ 提及成员或邀请智能体…", "aria-label": "工单评论" })
   const replying=h("div","reply-banner")
   const options=h("div",{ className:"mention-menu", hidden:true })
   const audience=h("span","hint")
+  const warning=h("div","assist-warning")
+  const tools=h("div","row assist-tools")
+  function invite(target) {
+    state.target=target
+    input.value="@"+target.name+" "+input.value
+    input.focus()
+    input.oninput()
+    options.hidden=true
+  }
+  form.syncTools=board=>{
+    state.bots=assistants(board)
+    tools.replaceChildren(...assistanceTools({...ctx,board},ticket,invite))
+    tools.hidden=!tools.children.length
+  }
+  form.syncTools(ctx.board)
   // Match the longest project name at a token boundary. Neither an email
   // address nor a longer name that starts with the same letters is a mention.
   function recipients() {
@@ -79,7 +102,7 @@ function composer(ctx, ticket, form, state) {
       const tail = state.draft.slice(token.index + token[0].length)
       const user = state.people.find(p=>tail.startsWith(p.name) &&
         /^[\s，。！？、：；,.!?:;)]|^$/.test(tail.slice(p.name.length)))
-      if (user) people.add(user)
+      if (user && user.name!==state.target?.name) people.add(user)
     }
     return [...people]
   }
@@ -100,9 +123,11 @@ function composer(ctx, ticket, form, state) {
     const query=text.match(/(?:^|\s)@([^@\n]*)$/)?.[1]
     options.hidden=query===undefined
     if (options.hidden) return
-    const matches=state.people.filter(p=>p.name.toLowerCase().includes(query.toLowerCase())).slice(0,10)
+    const filter=p=>p.name.toLowerCase().includes(query.toLowerCase())
+    const matches=[...state.people.filter(filter),...state.bots.filter(filter)]
     options.hidden=!matches.length
-    options.replaceChildren(...matches.map(p=>button([avatar(p),p.name],null,()=>{
+    options.replaceChildren(...matches.map(p=>button([avatar(p),p.name,p.ref&&h("small","",p.description)],null,()=>{
+      if(p.ref) state.target=p
       input.setRangeText("@"+p.name+" ",text.length-query.length-1,text.length,"end")
       options.hidden=true
       input.focus()
@@ -123,6 +148,14 @@ function composer(ctx, ticket, form, state) {
   }, "light")
   const stale = h("div", "row", hint("工单已更新，请核对后再发送。"), confirm)
   function update() {
+    if (state.target && ![...state.draft.matchAll(/(?:^|\s)@/g)].some(token=>{
+      const tail=state.draft.slice(token.index+token[0].length)
+      return tail.startsWith(state.target.name) && /^[\s，。！？、：；,.!?:;)]|^$/.test(tail.slice(state.target.name.length))
+    })) delete state.target
+    warning.hidden=!state.target
+    submit.lastChild.textContent=state.target?"发送并邀请":"发送评论"
+    if (state.target) warning.replaceChildren("邀请 "+state.target.name+"（"+state.target.description+"）。将发送工单要求、最新交付摘要及所回复的评论。结果对项目公开。",
+      button("仅评论",null,()=>{delete state.target;state.operationId=null;update()},"quiet"))
     audience.textContent=recipients().map(p=>"@"+p.name).join(" ") || "⌘ / Ctrl + Enter 发送"
     stale.hidden = !state.draft || state.version === ticket.version
     submit.disabled = !stale.hidden || !input.value.trim()
@@ -131,8 +164,9 @@ function composer(ctx, ticket, form, state) {
     if (submit.disabled || form.querySelector("fieldset").disabled) return
     state.operationId ||= crypto.randomUUID()
     ctx.submitCommand({
-      path: "tickets/" + encodeURIComponent(ticket.id) + "/comment",
+      path: state.target ? "collaboration/ask" : "tickets/" + encodeURIComponent(ticket.id) + "/comment",
       data: { operationId: state.operationId, version: ticket.version, body: input.value.trim(),
+        ...(state.target && {...state.target.ref,ticketId:ticket.id,confirm:true}),
         mentions:recipients().map(p=>p.id),replyTo:state.reply?.id },
       after() {
         reply(null)
@@ -165,7 +199,7 @@ function composer(ctx, ticket, form, state) {
     input.setRangeText(start && !/\s/.test(input.value[start-1])?" @":"@",start,input.selectionEnd,"end")
     input.oninput()
   },"quiet")
-  const editor=h("div", { id: "ticket-comment" }, replying, options, input, stale, error,
+  const editor=h("div", { id: "ticket-comment" }, replying, options, input, warning, tools, stale, error,
     h("div", "row", mention, audience, submit))
   editor.onfocusout=e=>{if(!editor.contains(e.relatedTarget))options.hidden=true}
   return editor
@@ -207,8 +241,10 @@ export function ticketActivity(ctx, ticket, form, previous) {
   }
   form.syncActivity = board => {
     state.people=sortedPeople(board)
+    form.syncTools?.(board)
     const ids = [...(board.activity ?? []),...(board.artifacts ?? [])]
-      .filter(row => row.ticketId === ticket.id).map(row => row.id).join("/")
+      .filter(row => row.ticketId === ticket.id).map(row => row.id).join("/")+
+      JSON.stringify(board.assists?.filter(a=>a.ticketId===ticket.id))
     if (signature === ids) return
     signature = ids
     entries = events(board, ticket.id)

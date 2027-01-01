@@ -34,6 +34,9 @@ function destination(ctx, source, target) {
     if (source.stage === "review") return { error: "请验收交付或退回返工。" }
     return { error: "请先派工，收到交付后才能验收。" }
   }
+  if (action === "rework" && source.cards[source.index].handlerId &&
+      source.cards[source.index].handlerId !== ctx.board.user.id && !ctx.can("manage"))
+    return { error: "请由指定处理人或项目管理员退回待办。" }
   if (action === "accept") {
     const id = source.cards[source.index].assignmentId
     if (ctx.board.assignments.find(a => a.id === id)?.pendingReview) return { error: "请先打开工单完成审查，再交接下一步。" }

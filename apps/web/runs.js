@@ -71,7 +71,9 @@ export function planPreview(bots, flow) {
       binding && hint([binding.harness.name, binding.device.name, binding.device.workspace].join(" / ")),
       git && hint([git.repository, index ? "接收上一步提交" : "输入 " + git.base.slice(0, 10),
         step.mode === "test" ? "测试 " + git.check : step.mode === "write" ? "开发写入" : "只读审查"].join(" · ")),
-      step.reviewRequired && h("small", "return-path", icon("person"), "完成后先由验收人审查"),
+      step.boardStage && hint("流程阶段 · " + step.boardStage),
+      step.reviewRequired && h("small", "return-path", icon("person"), step.humanStep ?
+        step.humanStep.name + " · " + step.humanStep.memberName + " 提交结果后继续" : "完成后先由验收人审查"),
       step.onFailure != null && h("small", "return-path", icon("back"), "未通过时退回 " + flow.steps[step.onFailure].name)))
   })
   return h("section", "run-overview dispatch-plan",
@@ -150,9 +152,10 @@ export function runTimeline(last, earlier, evidence, phases, ciBlocked) {
       review && h("li", { className: "run-stage" + (item?.decision === "approve" ? " done" : ""),
         "aria-current": item?.pendingReview ? "step" : null },
         h("span", "run-marker", icon("person")), h("div", "run-line grow",
-          h("strong", "grow", "人工审查"), item?.reviewer && h("span", "truncate", item.reviewer),
+          h("strong", "grow", step.humanStep?.name || "人工审查"),
+          (item?.reviewer || step.humanStep) && h("span", "truncate", item?.reviewer || step.humanStep.memberName),
           h("small", "hint", item?.decision ? (item.decision === "approve" ? "通过" : "打回修复") :
-            item?.pendingReview ? "等待审查" : "等待上一步")))]
+            item?.pendingReview ? step.humanStep ? "等待处理结果" : "等待审查" : "等待上一步")))]
   })
   const human = last.pendingReview ? "等待交付" : last.status === "accepted" ? "已通过" : last.status === "rework" ? "已退回" :
     last.status === "review" ? (stopped ? "流程中止，待核对" : ciBlocked ? "等待 CI 通过" : "等待验收") : "等待交付"

@@ -1,4 +1,5 @@
 @import "./agent-studio.css";
+@import "./collaboration.css";
 
 .agent-empty {
   display: flex;

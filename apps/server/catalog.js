@@ -1,3 +1,4 @@
+import { createKnowledge } from './knowledge.js'
 import { registration } from './git.js'
 import { invocationPolicy, visibleBot } from './bot-access.js'
 import { inventory, selectHarness } from './harnesses.js'
@@ -33,6 +34,7 @@ function authorizedResources(device, data) {
 }
 
 export function createCatalog(db, store, access) {
+  const knowledge = createKnowledge(db,store)
   const sharedSkills = createProjectSkills(db, store)
   db.exec(`
     CREATE TABLE IF NOT EXISTS pairings (
@@ -98,8 +100,16 @@ export function createCatalog(db, store, access) {
 
   function refresh({ project, device }, data) {
     const update = inventory(data, device)
-    if (!update || JSON.stringify(update.harnesses) === JSON.stringify(device.harnesses)) return false
-    Object.assign(device, update)
+    if (!update) return false
+    const capable = data.supportsRefresh === true
+    const completed = capable && device.refreshId && data.refreshed === device.refreshId
+    if (!completed && capable === !!device.supportsRefresh &&
+        JSON.stringify(update.harnesses) === JSON.stringify(device.harnesses)) return false
+    Object.assign(device, update, { supportsRefresh: capable })
+    if (completed) {
+      delete device.refreshId
+      device.refreshedAt = now()
+    }
     store.put(project, 'device', device)
     return true
   }
@@ -118,10 +128,13 @@ export function createCatalog(db, store, access) {
       bots: store.all(project, 'bot').map(bot => visibleBot(bot, manage, userId, dispatch)),
       projectSkills: sharedSkills.snapshot(project),
       knowledge: store.all(project, 'knowledge'),
+      knowledgeFolders: store.all(project, 'knowledge-folder'),
+      knowledgeActivity: knowledge.activity(project),
     }
   }
 
   function manage(board, path, data, origin) {
+    if (path === 'knowledge' || path.startsWith('knowledge/')) return knowledge.command(board,path,data)
     requireRole(board.permissions, 'manage')
     const p = board.projectId
     if (path === 'skills') return sharedSkills.save(p, board.user, data)
@@ -135,21 +148,31 @@ export function createCatalog(db, store, access) {
       return { code, pairingId, expiresAt: new Date(expires).toISOString(),
         command: 'dubhive setup --server ' + origin + ' --code=' + code + ' --workspace /absolute/path/to/workspace' }
     }
+    const refreshRequest = /^devices\/([^/]+)\/refresh$/.exec(path)
+    if (refreshRequest) {
+      check(Object.keys(data).every(key => key === 'operationId'), '重新发现不接受任何参数。')
+      return store.once(p, board.user.id, path, data, () => {
+        const d = store.get(p, 'device', refreshRequest[1])
+        check(!d.revoked && d.harnesses && d.supportsRefresh, '请更新 Client 并启用自动发现。', 409)
+        if (!d.refreshId) {
+          check(!d.refreshRequestedAt || Date.now() - Date.parse(d.refreshRequestedAt) >= 30000,
+            '刚刚请求过重新发现，请稍后重试。', 429)
+          store.put(p, 'device', { ...d, refreshId: id(), refreshRequestedAt: now() })
+        }
+        return { ok: true }
+      })
+    }
     const revoke = /^devices\/([^/]+)\/revoke$/.exec(path)
     if (revoke) {
       const d = store.get(p, 'device', revoke[1])
       if (!d.revoked) store.put(p, 'device', { ...d, revoked: true, revokedAt: now() })
       return { ok: true }
     }
-    check(path === 'knowledge' || path === 'bots', '此操作不存在。', 404)
-    const kind = path === 'bots' ? 'bot' : path
+    check(path === 'bots', '此操作不存在。', 404)
+    const kind = 'bot'
     const prior = data.id == null ? null : store.get(p, kind, data.id)
     if (prior) current(prior.revision, data.revision)
     const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, updatedAt: now() }
-    if (kind === 'knowledge') {
-      return store.put(p, kind, { ...entry, title: field(data.title, '知识标题', 160),
-        content: field(data.content, '知识正文', 12000) })
-    }
     const device = data.deviceId == null ? null : store.get(p, 'device', data.deviceId)
     check(!device?.revoked, '该设备已停用。', 409)
     const harnessId = data.harnessId ?? (device && prior?.deviceId === device.id ? prior.harnessId : undefined)
@@ -157,11 +180,14 @@ export function createCatalog(db, store, access) {
     const description = data.description === undefined ? prior?.description ?? '' : data.description
     check(typeof description === 'string', '请填写智能体简介或留空。')
     const pins = data.projectSkills === undefined ? prior?.projectSkills : data.projectSkills
+    const modelId = field(data.modelId === undefined ? prior?.modelId : data.modelId, 'ACP 模型 ID', 120, true)
+    check(!/\s/.test(modelId), '模型 ID 请勿包含空白字符。')
     const projectSkills = resolveProjectSkills(db, p, pins).map(({ id, revision }) => ({ id, revision }))
     return store.put(p, kind, { ...entry, deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
       ...invocationPolicy(access, board, prior, data.access),
       description: field(description, '智能体简介', 500, true), projectSkills,
       ...(selected.id && { harnessId: selected.id }),
+      ...(modelId && {modelId}),
       instructions: field(data.instructions, 'Bot 指引', 4000), ...authorizedResources(device, data) })
   }
 

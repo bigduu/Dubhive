@@ -1,4 +1,4 @@
-import { avatar, button, h, hint, icon, submit, tool, warning } from "./ui.js"
+import { avatar, button, field, h, hint, icon, submit, tool, warning } from "./ui.js"
 import { bindings } from "./harnesses.js"
 import { chooseRuntime, runtimeSettings, studioSteps } from "./agent-runtime.js"
 import { workflowLibrary } from "./workflows.js"
@@ -153,7 +153,7 @@ function completed(ctx, id, connect, open) {
   })
 }
 
-export function agentStudio(ctx, { bot, source, deviceId, after, projectSkill, deviceSkill }, connect) {
+export function agentStudio(ctx, { bot, source, deviceId, after, proposal, projectSkill, deviceSkill }, connect) {
   if (!ctx.can("manage")) return
   const project = ctx.board.projects.find(p => p.id === ctx.board.projectId).name
   const title = bot ? "编辑智能体" : source ? "复制智能体" : "新建智能体"
@@ -163,7 +163,8 @@ export function agentStudio(ctx, { bot, source, deviceId, after, projectSkill, d
   if (deviceSkill) grants.set(JSON.stringify([deviceId, "skill", deviceSkill.id, deviceSkill.version]), true)
   const pins = new Map((bot?.projectSkills ?? []).map(s => [s.id, s.revision]))
   if (projectSkill) pins.set(projectSkill.id, projectSkill.revision)
-  let text = source ? duplicate(source) : textOf(bot)
+  let text = source ? duplicate(source) : textOf(proposal ?? bot)
+  let modelId = bot?.modelId ?? ""
   function selectRuntime(current, state) {
     chooseRuntime(current, { title, project, state, configure, editing: !!bot, connect: fresh => connect(fresh, bot?.id),
       restore: fresh => draft.restore(value => { text = value; configure(fresh, state) }) })
@@ -171,6 +172,8 @@ export function agentStudio(ctx, { bot, source, deviceId, after, projectSkill, d
   function configure(current, state) {
     const { board, dialog } = current
     const fields = identity(board, bot, text, draft)
+    const model = field("ACP 模型 ID","modelId",{optional:true,maxLength:120,value:modelId,placeholder:"默认使用执行端设置"})
+    model.oninput = e=>{ modelId=e.target.value.trim() }
     const shared = projectGrants(current, pins)
     const save = submit("", "check")
     save.id = "save-agent"
@@ -188,13 +191,14 @@ export function agentStudio(ctx, { bot, source, deviceId, after, projectSkill, d
       className: "agent-studio agent-editor", expand: bot ? h("span", "hint", "当前版本 v" + bot.revision) : studioSteps(1),
       fields: [
         h("div", "studio-title", h("h2", "grow", "配置智能体"), fields.templates),
+        proposal && hint("来自私人对话，仅提取名称、简介和指令。请核对后再与项目共享。"),
         fields.restore, source && hint("复制了名称、简介和指令，保留同设备可用的本地 Skill。项目 Skill 与 MCP 需要重新选择。"),
         bot && (affected.length > 0 || routing) && warning("保存新版本后，请重新确认" +
           [affected.length && affected.length + " 条工作流", routing && "自动分配"].filter(Boolean).join("和") + "的绑定。"),
         h("section", "studio-section", h("h3", "", "身份信息"), fields.identity),
         h("section", "studio-section", h("h3", "", "职责与行为"), fields.behavior),
         h("section", "studio-section", h("div", "row", h("h3", "grow", "运行环境与能力"), change),
-          h("div", "studio-card", runtime.fields, shared.field)),
+          h("div", "studio-card", runtime.fields, model, hint("指定模型需要新版 Client 和支持 session/set_model 的执行端。不可用时停止派工，不会改用其他模型。"), shared.field)),
         access.field,
         hint("由项目管理员维护配置，设备凭据保留在执行机器上。"),
       ],
@@ -209,7 +213,7 @@ export function agentStudio(ctx, { bot, source, deviceId, after, projectSkill, d
         const target = runtime.payload(data)
         let savedId
         return {
-          path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...fields.read(), ...target,
+          path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...fields.read(), modelId, ...target,
             projectSkills: shared.payload(), access: policy },
           success: target.deviceId ? "智能体已保存" : "已保存项目草稿，绑定执行设备后即可派工",
           after: result => { savedId = result.id; draft.write(null) },

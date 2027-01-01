@@ -25,7 +25,9 @@ const latest = (b, ticket) => b.assignments.findLast(a => a.ticketId === ticket.
 const status = a => badge(a.pendingReview ? "待人工审查" :
   a.decision === "return" ? "人工打回" : phases[a.status], a.status)
 export function ticketState(board, ticket) {
-  if (ticket.pendingReview || (ticket.status === "review" && ticket.assignmentId && latest(board, ticket)?.pendingReview)) return "待人工审查"
+  const current = ticket.status === "review" && ticket.assignmentId && latest(board,ticket)
+  if (ticket.humanStage || (current?.pendingReview && current.workflow.steps[current.workflow.index].humanStep)) return "待人工处理"
+  if (ticket.pendingReview || current?.pendingReview) return "待人工审查"
   if (ticket.status === "review" && board.ciBlocked?.[ticket.id]) return "等待 CI 通过"
   if (ticket.status !== "backlog") return phases[ticket.status]
   return find(board.boardColumns, ticket.columnId ?? "backlog")?.name ?? phases.backlog
@@ -285,6 +287,7 @@ export function ticketActions(ctx, id, move) {
       ticket.needsTriage ? "defer-triage" : "return-triage"),
     !move && ticket.canEdit && button("编辑工单", "edit", () => editTicket(ctx, ticket), "quiet", "edit-ticket")),
     attributes(ticket),
+    (b.ticketFields || []).map(f=>ticket.attributes?.[f.id] && hint(f.name+" · "+ticket.attributes[f.id])),
     !move && h("div", { className: "ticket-routing", hidden: true }),
     ticket.description && h("p", "prose", ticket.description),
     preconditions.length > 0 && h("div", "prerequisites", h("h3", "", "前置工单"),
@@ -331,21 +334,26 @@ export function ticketActions(ctx, id, move) {
   } else if (last?.pendingReview && current === "review") {
     const { index, steps } = last.workflow
     const next = steps[index + 1]
+    const human = steps[index].humanStep
+    const assigned = !human || human.memberId === b.user.id
     const commit = last.git ? "提交 " + last.git.head.slice(0, 10) : "本次交付"
     const end = move?.action === "rework" || last.authorityLost || last.handoffStopped
-    fields.push(h("section", "requirements", h("h3", "", "人工审查 · " + steps[index].name),
+    fields.push(h("section", "requirements", h("h3", "", human ? human.name + " · " + human.memberName : "人工审查 · " + steps[index].name),
+      human && h("p", "prose", human.instructions),
       hint(end ? "退回待办会中止工作流。重新派工时须再次确认执行计划。" :
         "通过后将" + commit + "交给「" + next.name + "」的 " + next.botName + "。完成后仍需最终验收。")))
-    if (can("review")) {
-      fields.push(field("审查意见（退回时必填）", "note", { rows: 3, required: !!end, maxLength: 2000,
+    if (can("review") && (assigned || can("manage"))) {
+      fields.push(field(!assigned ? "中止原因" : human ? "人工处理结果" : "审查意见（退回时必填）", "note",
+        { rows: 3, required: !!end || !!human, maxLength: 2000,
         placeholder: "说明审查结论或要修复的问题" }))
       actions.push(submit(end ? "中止并退回待办" : "退回待办", null, "rework", "quiet"))
-      if (!end) {
+      if (!assigned) fields.push(hint("等待「"+human.memberName+"」提交结果。管理员可中止流程并退回待办。"))
+      if (!end && assigned) {
         actions.push(submit("打回原会话修复", "back", "return", "light"),
-          submit("通过并交给 " + next.name, "check", "approve"))
+          submit((human ? "提交结果并交给 " : "通过并交给 ") + next.name, "check", "approve"))
         fields.push(hint("打回修复会续接原会话并重新审查。无法续接时，可退回待办结束本轮。"))
       }
-    } else fields.push(hint("等待具备项目验收权限的成员审查。"))
+    } else fields.push(hint(human ? "等待「"+human.memberName+"」提交结果。" : "等待具备项目验收权限的成员审查。"))
   } else if (current === "review" && can("review")) {
     const blocked = requiresRework(last)
     if (blocked) fields.push(warning((last.git ? "Git " : "") + "工作流尚未通过。请核对记录，填写意见并退回返工。"))
@@ -408,7 +416,7 @@ function ticketCard(ctx, item) {
   return h("button",{className:"ticket",type:"button","data-ticket":item.id,
     onclick:e=>ctx.openTicket(item,ctx.tab,e)},
     h("div","ticket-top",h("code","",item.code), (v.mode==="board" && v.boardGroup!=="status")
-      ? h("span","hint",item.status==="backlog"?item.columnName:phases[item.status]) : badge(ticketState(b,item),item.status)),
+      ? h("span","hint",item.status==="backlog"?item.columnName:ticketState(b,item)) : badge(ticketState(b,item),item.status)),
     h("strong","",item.title),
     show("description") && item.description && h("p","card-description",item.description),
     attributes(metadata),
@@ -417,7 +425,11 @@ function ticketCard(ctx, item) {
     show("childCount") && item.childCount>0 && tag("stack","子工单 "+item.childAccepted+" / "+item.childCount),
     show("project") && tag("folder",item.project,"project-tag"),
     show("workflow") && (last?.workflow || item.workflowName) &&
-      tag("workflow",last?.workflow ? last.workflow.name+" · "+stepLabel(last.workflow) : item.workflowName,"run-tag"),
+      tag(item.humanStage?"person":"workflow",item.humanStage ? item.humanStage+" · "+item.handlerName :
+        [item.workflowName || last?.workflow?.name,
+          item.workflowStage && ["running","scheduled","queued"].includes(item.status) && (v.mode!=="board" || v.boardGroup!=="stage") && item.workflowStage]
+          .filter(Boolean).join(" · "),"run-tag"),
+    m.local && (b.ticketFields || []).map(f=>show(f.id) && item[f.id] && tag("tag",f.name+" · "+item[f.id])),
     show("goal") && item.goalTitle && tag("flag",item.goalTitle),
     issue && h("div","alert-text",[phases[last.status],last.notice || last.note].filter(Boolean).join(" · ")),
     item.status==="scheduled" && h("div","attachment",icon("clock"),stamp(item.runAt)),
@@ -452,7 +464,7 @@ function ticketBoard(ctx,items) {
   const swim=v.mode==="swimlane"
   const status=swim || v.boardGroup==="status"
   const controlled=m.local && status
-  const columns=status?statusColumns(ctx,items):sections(m,items,v.boardGroup,false).map(s=>({id:s.id,name:s.label,cards:s.items,stage:"group"}))
+  const columns=status?statusColumns(ctx,items):sections(m,items,v.boardGroup,v.boardGroup==="stage" && v.empty).map(s=>({id:s.id,name:s.label,cards:s.items,stage:"group"}))
   if (!columns.length || (items.length && !columns.some(c=>c.cards.length))) {
     return empty("board","对应的看板列已隐藏",null,button("切换到列表","list",()=>ctx.view.layout("list")))
   }

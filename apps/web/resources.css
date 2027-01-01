@@ -95,3 +95,40 @@
   .device-row { grid-template-columns:20px minmax(0,1fr) 60px 18px; }
   .device-row > :is(.truncate,.hint) { display:none; }
 }
+
+.kb-split { display:grid; grid-template-columns:minmax(185px,26%) minmax(0,1fr); gap:20px; border-top:1px solid var(--line); padding-top:18px; }
+.kb-split :is(aside,.kb-tree,.kb-folder,.kb-children,.kb-item,.kb-preview,.kb-versions) { min-width:0; }
+.kb-split .view-search { margin:0 0 11px; width:100%; }
+.kb-tree { overflow:auto; max-height:65vh }
+.kb-tree .row { gap:2px; }
+.kb-item,.kb-version { border-radius:6px; text-align:left; width:100%; padding:7px 8px; font-weight:450; font-size:13px; color:var(--copy); }
+.kb-item .icon { width:15px; height:15px; flex:none; }
+.kb-folder .row > .kb-item { width:auto; }
+.kb-folder .tool { width:23px; height:23px; flex:none; }
+.kb-tree .kb-item[aria-expanded=true] .icon:first-child { transform:rotate(90deg); }
+.kb-item[aria-current],.kb-version[aria-pressed=true],.kb-version:hover,.kb-item:hover { background:var(--active); color:var(--ink); }
+.kb-children { margin-left:14px; padding-left:6px; border-left:1px solid var(--line); }
+.kb-preview { min-height:335px; border-left:1px solid var(--line); padding-left:clamp(17px,3vw,44px); padding-right:12px; }
+.kb-preview h1 { font-size:24px; margin:26px 0 9px; overflow-wrap:anywhere; }
+.kb-text { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--copy); line-height:1.9; margin-top:20px; }
+.kb-version { display:grid; gap:3px; }
+.kb-dialog .kb-split { grid-template-columns:175px minmax(0,1fr); }
+.kb-dialog .kb-preview,.kb-versions { max-height:50vh; overflow:auto; }
+.kb-dialog .kb-preview { padding-left:22px; }
+.kb-dialog h3 { overflow-wrap:anywhere; }
+@media(max-width:700px) {
+  .kb-split,.kb-dialog .kb-split { grid-template-columns:minmax(0,1fr); }
+  .kb-tree,.kb-versions { max-height:24vh; }
+  .kb-preview { border:0; padding:0; }
+}
+.skill-reference { margin-top:8px; border-top:1px solid var(--line); }
+.skill-reference summary { display:flex; align-items:center; gap:10px; padding:6px 0; cursor:pointer; overflow-wrap:anywhere; }
+.skill-reference .kb-text { max-height:240px; overflow:auto; margin:6px 0; font-size:13px; }
+.skill-file strong { display:block; margin:0 0 10px; }
+
+.kb-discussion { margin-top:36px; padding:15px 0; border-top:1px solid var(--line); }
+.kb-comment { padding:12px 0; border-bottom:1px solid var(--line); font-size:13px; }
+.kb-comment .kb-text { margin-top:5px; line-height:1.65; }
+.kb-comment details { margin:8px 0 0; color:var(--muted); font-size:12px; }
+.kb-comment .kb-comment { padding-left:16px; border-left:1px solid var(--line); border-bottom:0; }
+.kb-comment summary { cursor:pointer; }

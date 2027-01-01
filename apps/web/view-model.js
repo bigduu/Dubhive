@@ -1,3 +1,4 @@
+import { stageOptions, workflowStage } from "./workflow-stages.js"
 import { states, priorities } from "./project-profile.js"
 
 export const projectModes = { list: "表格", board: "看板", swimlane: "泳道", timeline: "时间线" }
@@ -9,7 +10,7 @@ export const defaultDirection = key => ["priority", "progress", "updatedAt", "cr
 export const shape = mode => ({ table: "display", gantt: "timeline" }[mode] || mode)
 const projectFields = { name: "名称", priority: "优先级", status: "状态", progress: "进度", leadId: "负责人",
   total: "工单数", startDate: "开始日期", targetDate: "目标日期", updatedAt: "最近活动", createdAt: "创建时间" }
-const issueFields = { title: "标题", number: "编号", status: "状态", priority: "优先级", assignee: "负责人",
+const issueFields = { title: "标题", stage: "流程阶段", number: "编号", status: "状态", priority: "优先级", assignee: "负责人",
   project: "项目", dueDate: "截止日期", startDate: "开始日期", labels: "标签", createdAt: "创建时间", updatedAt: "更新时间",
   bot: "执行智能体", creator: "创建者", goal: "目标", workflow: "工作流", parent:"父工单", childCount:"子任务进度", dependencyCount: "前置工单" }
 const byName = new Intl.Collator("zh-CN", { numeric: true, sensitivity: "base" })
@@ -57,7 +58,7 @@ function records(board, project, local) {
     const placement = columns.get(ticket.id)
     const projectId = local ? board.projectId : row.projectId
     const assignee = row.assigneeId ? "member:" + row.assigneeId : row.botId && row.status !== "backlog" ? "bot:" + row.botId : no
-    return { ...row, ...ticket, projectId, project: names.get(projectId), projectStatus: board.profiles[projectId].status,
+    return { ...row, ...ticket, ...workflowStage(row,board), projectId, project: names.get(projectId), projectStatus: board.profiles[projectId].status,
       columnId: placement?.column.id ?? row.columnId, columnName: placement?.column.name ?? row.columnName,
       position: placement?.position ?? columns.size,
       priority: row.priority ?? "none", labels: row.labels ?? [], assignee, actor: assignee.split(":")[0],
@@ -75,10 +76,13 @@ export function collection(board, tab, now = new Date()) {
   const project = tab === "projects", local = tab === "board"
   const scope = project || local ? tab : "issues"
   const all = records(board, project, local)
-  const fields = project ? projectFields : issueFields
+  const attributes = local ? board.ticketFields || [] : []
+  const extra = Object.fromEntries(attributes.map(f=>[f.id,f.name]))
+  const fields = project ? projectFields : { ...issueFields, ...extra }
+  for (const row of all) for (const f of attributes) row[f.id] = row.attributes?.[f.id]
   const modes = project ? projectModes : ticketModes
   const groups = project ? { status: "状态", priority: "优先级", leadId: "负责人" } :
-    { status: "状态", assignee: "负责人 / 智能体", ...(!local && {project: "项目"}), priority: "优先级", bot: "执行智能体", goal: "目标", parent: "父工单", workflow: "工作流", creator: "创建者" }
+    { status: "状态", stage: "流程阶段", assignee: "负责人 / 智能体", ...(!local && {project: "项目"}), priority: "优先级", bot: "执行智能体", goal: "目标", parent: "父工单", workflow: "工作流", creator: "创建者" }
   const filters = new Map()
   const today = localDate(now)
   function field(key, title, glyph, labels, value = r => r[key], date = false) {
@@ -100,8 +104,16 @@ export function collection(board, tab, now = new Date()) {
   }
   const date = (key, late = false) => field(key, fields[key], "calendar",
     late ? { late: "已逾期", ...dates } : dates, r => dateKeys(r[key], today, late && !["accepted","completed","cancelled"].includes(r.status)), true)
+  for (const f of attributes) {
+    const choices = new Map([[no,"未设置"]])
+    for (const value of f.type==="select" ? f.options : all.map(row=>row[f.id])) {
+      if (value) choices.set("attr:"+value,value)
+    }
+    field(f.id,f.name,"tag",choices,r=>r[f.id] ? "attr:"+r[f.id] : no)
+  }
   if (!project) field("actor", "负责人类型", "group", { member: "成员", bot: "智能体", without: "未指派" })
   field("status", "状态", "pulse", project ? states : phases)
+  if (!project) field("stage", "流程阶段", "workflow", stageOptions(board,all,local))
   if (local) field("column", "看板列", "board", new Map(board.boardColumns.map(c => [c.id, c.name + (c.hidden ? "（已隐藏）" : "")])), r => r.columnId)
   if (!project) field("state", "执行与分配", "bot", { triage: "待分配", pending: "已排队或预约", running: "智能体执行中", idle: "无活跃执行", check: "待核对" })
   if (!project) {
@@ -139,7 +151,7 @@ export function collection(board, tab, now = new Date()) {
   delete order.labels
   const props = project ? { priority: "优先级", status: "状态", progress: "进度", leadId: "负责人", total: "工单数", targetDate: "目标日期" } :
     { priority: "优先级", ...(local && { description: "描述" }), assignee: "负责人", startDate: "开始日期", dueDate: "截止日期",
-      ...(!local && { project: "项目" }), labels: "标签", childCount:"子任务进度", goal: "目标", workflow: "工作流", bot: "执行智能体", createdAt: "创建时间" }
+      ...(!local && { project: "项目" }), labels: "标签", childCount:"子任务进度", goal: "目标", workflow: "工作流", bot: "执行智能体", createdAt: "创建时间", ...extra }
   const defaults = {
     mode: local ? "board" : "list", sort: local ? "manual" : tab === "mine" ? "dueDate" : tab === "scheduled" ? "runAt" : "updatedAt",
     dir: local || ["mine","scheduled"].includes(tab) ? "asc" : "desc", group: "none", boardGroup: "status",
@@ -151,7 +163,7 @@ export function collection(board, tab, now = new Date()) {
   }
   if (!local && !project) order.runAt = "预约时间"
   const laneOptions = project ? { leadId: "负责人", priority: "优先级" } :
-    { assignee: "负责人 / 智能体", bot: "执行智能体", priority: "优先级", goal: "目标", parent:"父工单", ...(!local && { project: "项目" }) }
+    { assignee: "负责人 / 智能体", stage:"流程阶段", bot: "执行智能体", priority: "优先级", goal: "目标", parent:"父工单", ...(!local && { project: "项目" }) }
   return { project, local, scope, tab, fields, groups, modes, filters, order, defaults, all, props, laneOptions, userId: board.user.id }
 }
 
@@ -212,7 +224,7 @@ export function visibleRows(m, v) {
     if (v.base === "mine" && !(r.assigneeId === m.userId && r.status !== "accepted")) return false
     if (v.base === "checks" && !r.needsCheck) return false
     if (["running","scheduled"].includes(v.base) && r.status !== v.base) return false
-    const values = m.project ? [r.name,r.leadName] : [r.code,r.title,r.description,r.owner,r.botName,r.project,r.goalTitle,r.workflowName,...r.labels]
+    const values = m.project ? [r.name,r.leadName] : [r.code,r.title,r.description,r.owner,r.botName,r.project,r.goalTitle,r.workflowName,r.stageName,...r.labels,...Object.values(r.attributes || {})]
     return (!term || values.join(" ").toLocaleLowerCase().includes(term)) && matches(r,m,v.tree)
   })
   if (v.sort === "manual") return items.sort((a,b) => a.position - b.position)
@@ -220,6 +232,7 @@ export function visibleRows(m, v) {
   const get = r => {
     if (v.sort === "priority") return r.priority === "none" ? null : -rank(priorityOrder,r.priority)
     if (v.sort === "status") return rank(statusOrder,r.status)
+    if (v.sort === "stage" && !m.project) return r.stageRank
     if (v.sort==="childCount") return r.childCount?r.childAccepted/r.childCount:null
     const key = { assignee:"owner", bot:"botName", creator:"creatorName", goal:"goalTitle", parent:"parentTitle", workflow:"workflowName", leadId:"leadName" }[v.sort]
     return r[key || v.sort] ?? null

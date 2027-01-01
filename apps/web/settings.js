@@ -1,3 +1,4 @@
+import { knowledge } from "./knowledge.js"
 import { devicesPage } from "./devices.js"
 import { memberDirectory } from "./team.js"
 import { agentDirectory } from "./agent-directory.js"
@@ -272,8 +273,8 @@ function devices(ctx) {
   return devicesPage(ctx,{pair:registerDevice,download,revoke,studio:agentForm})
 }
 
-export function configureAgent(ctx, after) {
-  agentForm(ctx, { after })
+export function configureAgent(ctx, after, proposal) {
+  agentForm(ctx, { after, proposal })
 }
 
 function agentForm(ctx, options) {
@@ -284,28 +285,6 @@ function bots(ctx) {
   return agentDirectory(ctx, options => agentForm(ctx, options), id => registerDevice(ctx, id))
 }
 
-function knowledge({ board, can, dialog }) {
-  function edit(entry) {
-    dialog({
-      title: entry ? "编辑知识" : "添加知识", wide: true,
-      fields: [field("知识标题", "title", { value: entry?.title }),
-        field("正文", "content", { rows: 10, value: entry?.content, placeholder: "写下适用于本项目的约定、背景或参考资料" })],
-      watch: b => b.knowledge.find(item => item.id === entry?.id)?.revision,
-      actions: [submit(entry ? "保存新版本" : "保存知识")],
-      onSubmit: values => ({ path: "knowledge", data: { ...ref(entry), ...Object.fromEntries(values) }, success: "知识已保存" }),
-    })
-  }
-  const notes = group(board.knowledge.map(item => h("div", "list-row",
-    h("details", "grow", h("summary", "", item.title, badge("v" + item.revision)),
-      h("p", "prose", item.content)),
-    can("manage") && tool("编辑知识", "edit", () => edit(item)))))
-  return [
-    block("项目知识库", "派工时按条目选择，已发出的任务保留当时的版本。",
-      can("manage") && button("添加知识", "plus", () => edit(), "primary", "new-note")),
-    ...(board.knowledge.length ? filterBox("搜索标题或正文", notes)
-      : [empty("book", "还没有项目知识", "将项目约定和交付要求保存在这里，派工时再选择是否附加。")]),
-  ]
-}
 
 export function renderSettings(ctx) {
   if (ctx.tab === "skills") return skills(ctx, agentForm)

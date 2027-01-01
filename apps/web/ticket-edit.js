@@ -1,4 +1,5 @@
 import { choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
+import { fieldInputs, readFields } from "./ticket-fields.js"
 import { deadline } from "./deadline.js"
 import { priorities, priority } from "./project-profile.js"
 import { createDispatch } from "./create-dispatch.js"
@@ -122,7 +123,7 @@ export function editTicket(ctx, ticket, options = {}) {
     field("标签","labels",{value:ticket?.labels?.join("，"),optional:true,placeholder:"用逗号分隔",maxLength:328}),
     select("所属目标","goalId",[["","未归类"],...board.goals.map(g=>[g.id,g.title])],goalId ?? "",false),
     !ticket && manual.length>0 && select("放入列","columnId",manual.map(c=>[c.id,c.name]),options.columnId ?? "backlog"),
-    candidates.length>0 && parent)
+    candidates.length>0 && parent, fieldInputs(board,ticket))
   const more = ticket ? planning : h("details",{className:"ticket-option",open:!!(options.parentId || options.columnId || goalId)},
     h("summary","",icon("calendar"),"更多属性",h("span","","开始日期、标签、目标与关联"),icon("chevron")),planning)
   const dispatch = !ticket && createDispatch(board, owner, acceptance, save, prior)
@@ -184,6 +185,7 @@ export function editTicket(ctx, ticket, options = {}) {
       [next.triageSettings?.revision, dispatch?.changed(next), next.columnRevision],
     onSubmit: data => {
       const values = Object.fromEntries(data)
+      readFields(board,ticket,values)
       for (const key of ["goalId", "assigneeId", "dueDate", "startDate", "parentId"]) values[key] ||= null
       values.labels = [...new Set(values.labels.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
       values.dependencyIds = data.getAll("dependencyIds")

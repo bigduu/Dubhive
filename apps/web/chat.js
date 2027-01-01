@@ -1,4 +1,5 @@
 import { avatar, button, field, h, hint, icon, stamp, submit, tool, warning } from "./ui.js"
+import { proposal } from "./agent-builder.js"
 import { bindings } from "./harnesses.js"
 import { execution } from "./live.js"
 import { code, receipt } from "./ticket-edit.js"
@@ -37,6 +38,7 @@ function ticketPreview(ctx, chat, turn) {
 
 function message(ctx, chat, turn) {
   const ticket = turn.ticketId && ctx.board.tickets.find(t => t.id === turn.ticketId)
+  const draft = ctx.can("manage") && turn.status === "completed" && turn.summary && proposal(turn.summary)
   const copy = tool("复制回复", "copy", async () => {
     try { await navigator.clipboard.writeText(turn.summary); ctx.toast("已复制回复") }
     catch { ctx.toast("无法访问剪贴板，请手动复制。") }
@@ -52,8 +54,10 @@ function message(ctx, chat, turn) {
       h("span", "", states[turn.status] || modes[turn.sessionMode]), h("time", "", stamp(turn.createdAt))),
     turn.notice && warning(turn.notice),
     turn.progress && execution({ ...turn, startedAt: turn.createdAt }),
+    draft ? h("section","prose",h("strong","",draft.name || "智能体草稿"),h("p","",draft.description),h("p","",draft.instructions)) :
     h("div", "prose", turn.summary || (!turn.progress && active(turn) && "…")),
-    turn.summary && h("footer", "row", copy, share))
+    turn.summary && h("footer", "row", copy, share,
+      draft && button("检查并创建","bot",()=>ctx.newAgent(null,draft),"quiet")))
 }
 
 function historyPane(ctx, state, selected, choose) {

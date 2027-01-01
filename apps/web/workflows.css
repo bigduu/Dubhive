@@ -53,6 +53,8 @@
 .wf-steps .row { gap: 2px; }
 .wf-steps .row input { margin-right: 5px; }
 .wf-steps .field { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 12px; color: var(--muted); font-size: 12px; font-weight: 450; }
+.wf-human { display:grid; gap:8px; padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--surface); }
+.wf-human[hidden] { display:none; }
 .wf-steps .field select { min-width: 0; text-overflow: ellipsis; }
 .wf-steps [data-action=up] .icon { transform: rotate(180deg); }
 .wf-steps .tool:disabled { opacity: .3; }

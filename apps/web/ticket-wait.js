@@ -52,7 +52,7 @@ export function showHook(ctx, result, rule) {
     ctx.toast("密钥只显示一次，如未保存请重新生成。")
     return
   }
-  const address = new URL("/api/hooks/" + encodeURIComponent(result.id), location.origin).href
+  const address = new URL((rule?.integration ? "/api/links/" : "/api/hooks/") + encodeURIComponent(result.id), location.origin).href
   const part = (label, text, hidden = false) => {
     const input = h("input", { value: text, type: hidden ? "password" : "text",
       readOnly: true, "aria-label": label, autocomplete: "off" })
@@ -73,17 +73,19 @@ export function showHook(ctx, result, rule) {
     }, "quiet")
     return h("div", "field", label, h("div", "row automation-copy", input, reveal, copy))
   }
-  const body = { eventId: "build-001", ...(rule?.sha && { sha: rule.sha, status: "success" }) }
+  const body = { eventId: "build-001", ...(rule?.eventType && {eventType:rule.eventType}), ...(rule?.sha && { sha: rule.sha, status: "success" }) }
   ctx.dialog({
-    title: rule?.sha ? "接入 CI 结果" : "接入 Webhook",
+    title: rule?.integration ? "保存项目连接" : rule?.sha ? "接入 CI 结果" : "接入 Webhook",
     fields: [
       hint("密钥只在这里显示一次，请保存到调用端的密钥管理中。重新生成后旧密钥将失效。"),
       part("POST 地址", address),
       part("Bearer 密钥", result.token, true),
-      h("div", "automation-code",
+      rule?.integration ? hint(rule.integration === "github" ?
+        "将地址和密钥设置为签名适配器的 DUBHIVE_HOOK_URL 和 DUBHIVE_HOOK_TOKEN。GitHub Webhook 使用独立的签名密钥。" :
+        "使用独立管理工具，配置 DUBHIVE_LINK_URL 和 DUBHIVE_LINK_TOKEN。") : h("div", "automation-code",
         h("strong", "", "请求示例"),
         h("pre", "", "Authorization: Bearer <密钥>\nContent-Type: application/json\n\n" + JSON.stringify(body, null, 2))),
-      hint("每个事件使用唯一 eventId，重试时沿用原值。" +
+      !rule?.integration && hint("每个事件使用唯一 eventId，重试时沿用原值。" +
         (rule?.sha ? "状态可填 pending、success 或 failure，仅接收当前绑定提交的结果。" : "")),
       rule?.sha && hint("接入 GitHub Actions 时，请将 workflow_run 事件发给签名验证服务，由它向此地址发送结果。" +
         (rule.ciMode === "repair" ? "修复后沿用同一地址和密钥，改用新提交的完整 SHA。" : "")),
@@ -159,6 +161,8 @@ export function createWait(ctx, ticket) {
     .map(a => [a.id, a.actorName + " · " + a.body.replace(/\s+/g," ").slice(0, 52)])
   const reply = select("回复范围", "commentId", [["", "此工单下任意新评论"], ...comments], "", false)
   const condition = h("div", "wait-options")
+  const connection = (b.connections || []).find(c => c.kind === "github" && c.alias === resume?.git?.repository)
+  const source = connection && select("CI 来源","source",[[connection.id,connection.repo],["hook","单独回调"]],connection.id)
   const mode = select("收到 CI 结果后", "ciMode", [
     ["continue", "通过后续接，失败时人工处理"],
     ["repair", "失败时自动打回，通过后人工验收"],
@@ -189,7 +193,7 @@ export function createWait(ctx, ticket) {
     refreshPolicy()
     condition.replaceChildren(...(kind === "reply" ? [person, reply,
       hint("仅统计创建等待之后的评论。指定一条评论后，只认直接回复。")] :
-      kind === "ci" ? [mode, h("code", "wait-sha", sha), hint(repairable ? "保存后显示 CI 回调地址与密钥。" :
+      kind === "ci" ? [mode, source || "", h("code", "wait-sha", sha), hint(connection ? "项目回调分支为 "+connection.prefix+flow.runId+"，选择单独回调可另建密钥。" : repairable ? "保存后显示 CI 回调地址与密钥。" :
         budget <= 0 ? "已达工作流返工上限，无法自动打回。" : "自动打回需要完成 Git 工作流，并能续接当前提交的开发会话。")] :
       [hint("当前 " + children.filter(t => t.status === "accepted").length + " / " + children.length +
         " 张已验收。包含后续新增的直属子工单。移出子工单后需人工核对。")]))
@@ -220,10 +224,11 @@ export function createWait(ctx, ticket) {
       }
       if (kind === "ci") {
         data.sha = sha
+        if (connection && values.get("source") === connection.id) data.connectionId = connection.id
         if (values.get("ciMode") === "repair") data.ciMode = "repair"
       }
       return { ...command("automations", data), success: "已设置等待条件",
-        ...(kind === "ci" && receiveHook(data)) }
+        ...(kind === "ci" && !data.connectionId && receiveHook(data)) }
     },
   })
 }
@@ -252,9 +257,12 @@ export function ticketWait(ctx, ticket) {
   const manage = (live || gate) && (last.actor === board.user.id || ctx.can("manage"))
   const setup = canWait(board, ticket) && button("设置等待条件", "clock", () => createWait(ctx, ticket), "quiet", "wait-setup")
   const host = h("section", { id: "ticket-wait", "aria-label": "等待条件" })
+  for (const pr of board.pulls || []) if(pr.ticketId===ticket.id)
+    host.append(h("a",{href:pr.url,rel:"noopener noreferrer",target:"_blank",className:"ci-run"},
+      "PR #"+pr.number+" · "+({open:"开放",merged:"已合并",closed:"已关闭"}[pr.state])+" · "+pr.sha.slice(0,8)))
   if (!last || last.status === "cancelled") {
     if (setup) host.append(setup)
-    else host.hidden = true
+    else host.hidden = !host.childNodes.length
     return host
   }
   const state = { waiting:"等待中", paused:"已暂停", attention:"待人工核对", fired:"已触发" }[last.status]
@@ -270,8 +278,9 @@ export function ticketWait(ctx, ticket) {
     h("div", "grow", h("strong", "", title),
       hint([last.targetName, live && "截止 " + stamp(last.deadline),
         repair && last.status === "fired" ? stamp(last.lastRunAt) : last.reason].filter(Boolean).join(" · ")),
+      last.branch && hint("交付分支 "+last.branch),
       links.length > 0 && h("div", "ci-links", links)),
-    setup, manage && live && last.kind === "ci" && tool("重新生成 CI 密钥", "refresh", () => changeRule(ctx, last, true)),
+    setup, manage && live && !last.connectionId && last.kind === "ci" && tool("重新生成 CI 密钥", "refresh", () => changeRule(ctx, last, true)),
     manage && button("取消等待", null, () => changeRule(ctx, last, false), "quiet", "wait-cancel")))
   return host
 }

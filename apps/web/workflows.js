@@ -43,7 +43,7 @@ function preview(flow, bots) {
       h("span", "wf-rule", rule(flow)),
       h("span", { className: "wf-route", "aria-hidden": "true" },
         ...flow.steps.map(step => h("span", "", step.name, icon("right"),
-          step.reviewRequired && ["人工审查", icon("right")])), "人工验收")),
+          step.reviewRequired && [step.humanStep?.name || "人工审查", icon("right")])), "人工验收")),
     h("small", "", flow.steps.length + " 步")),
     h("ol", "", flow.steps.map((step, index) => {
       const bot = bots?.get(step.botId)
@@ -55,7 +55,10 @@ function preview(flow, bots) {
           devices[index] && " · " + bot.harness.name,
           bot && invalid(bots, step) && " · 已更新至 v" + bot.revision),
         executionLocation(devices[index], devices[index - 1]?.machine),
-        step.reviewRequired && h("div", "wf-failure", icon("person"), "完成后先由验收人审查，再交给 " + flow.steps[index + 1].name),
+        step.boardStage && h("div", "wf-failure", icon("board"), "流程阶段 · " + step.boardStage),
+        step.reviewRequired && h("div", "wf-failure", icon("person"), step.humanStep
+          ? [step.humanStep.name,step.humanStep.memberName,step.humanStep.instructions].filter(Boolean).join(" · ")
+          : "完成后先由验收人审查，再交给 " + flow.steps[index + 1].name),
         h("div", "wf-failure", icon("back"), target ? "失败回到第 " + (step.onFailure + 1) + " 步 · " + target.name : "失败交人工"),
         warning && h("p", "wf-alert", warning),
         step.instructions && h("p", "prose", step.instructions))
@@ -197,6 +200,9 @@ function editor(ctx, existing, source, shared) {
   function updateStep(row, index) {
     const { mode, agent, device, problem, review } = rules.get(row)
     review.parentNode.hidden = review.disabled = !row.nextElementSibling
+    const human = rules.get(row).human
+    human.hidden = review.disabled || review.value !== "human"
+    for (const input of human.querySelectorAll("input, textarea, select")) input.disabled = human.hidden
     mode.parentNode.hidden = mode.disabled = !git()
     if (git() && !mode.value) mode.value = index ? "read" : "write"
     const method = git() ? mode.value : "text"
@@ -250,14 +256,24 @@ function editor(ctx, existing, source, shared) {
     mode.lastChild.value = step.mode ?? ""
     const failure = select("失败时", "onFailure", [])
     const review = select("成功时", "reviewRequired",
-      [["auto", "自动交给下一步"], ["manual", "人工审查通过后交接"]], step.reviewRequired ? "manual" : "auto")
+      [["auto", "自动交给下一步"], ["manual", "人工审查通过后交接"], ["human","插入人工处理步骤"]],
+      step.humanStep ? "human" : step.reviewRequired ? "manual" : "auto")
+    const stage = field("流程阶段","boardStage",{ value:step.boardStage, optional:true, maxLength:40,
+      placeholder:"默认使用步骤名称" })
+    const people = (b.workflowReviewers || []).map(m=>[m.id,m.name])
+    const human = h("div", "wf-human",
+      field("人工步骤","humanName",{value:step.humanStep?.name,maxLength:40,placeholder:"例如 客户确认"}),
+      shared ? hint("复制到项目后选择处理人。") :
+        select("处理人","humanMember",[["","选择有验收权限的项目成员"], ...people],step.humanStep?.memberId),
+      field("处理要求","humanTask",{value:step.humanStep?.instructions,maxLength:2000,rows:2,
+        placeholder:"填写处理人需要提交的结果。结果将交给下一个智能体。"}))
     const notice = h("p", "wf-alert", "原返工目标已不符合条件，请重新选择。")
     const problem = h("p", "wf-alert")
-    const rule = { title, mode: mode.lastChild, failure: failure.lastChild, review: review.lastChild, notice, problem,
+    const rule = { title, stage:stage.lastChild, human, mode: mode.lastChild, failure: failure.lastChild, review: review.lastChild, notice, problem,
       target: step.onFailure == null ? null : list.children[step.onFailure] }
     rules.set(row, rule)
     title.oninput = () => routes([...list.children])
-    rule.mode.onchange = () => refresh()
+    rule.mode.onchange = rule.review.onchange = () => refresh()
     rule.failure.onchange = () => {
       rule.target = list.children[rule.failure.value] ?? null
       routes([...list.children])
@@ -281,7 +297,7 @@ function editor(ctx, existing, source, shared) {
       action(tool("上移步骤", "chevron", () => move(true)), "up"),
       action(tool("下移步骤", "chevron", () => move(false)), "down"),
       action(tool("移除步骤", "cross", remove), "remove")))
-    row.append(h("div", "wf-conditions", mode, failure), notice, review)
+    row.append(stage, h("div", "wf-conditions", mode, failure), notice, review, human)
     if (!shared) {
       const stale = step.botId && invalid(bots, step)
       const agent = select("执行智能体", "botId", [["", "选择项目智能体"], ...options], stale ? "" : step.botId)
@@ -318,13 +334,13 @@ function editor(ctx, existing, source, shared) {
       name, h("div", "wf-options", kind, limit), help,
       h("div", "wf-heading row", h("h3", "grow", "执行步骤"), count), list,
       h("div", "row wf-end", add, h("span", "", icon("person"), "人工验收")),
-      hint("添加下一步后，可在「成功时」选择人工审查。首行单独返回 DUBHIVE_REWORK 或测试退出码非零时，按失败规则处理。达到自动返工上限后，下一次失败交人工处理。"),
+      hint("看板可在「显示设置 → 分组 → 流程阶段」按同名阶段汇总。添加下一步后，可在「成功时」选择人工审查或插入指定成员的人工处理步骤。首行单独返回 DUBHIVE_REWORK 或测试退出码非零时，按失败规则处理。达到自动返工上限后，下一次失败交人工处理。"),
       shared && h("label", "choice", approve, "已逐步复核，确认这些内容可在整个工作空间共享。"),
     ],
     actions: [button("返回工作流库", "back", () => workflowLibrary({ ...ctx, board: latest }), "quiet wf-return"), save],
     watch: next => {
       latest = next
-      return [shared ? next.user.admin : versions(next),
+      return [shared ? next.user.admin : versions(next), !shared && next.workflowReviewers,
         existing && (shared ? next.workflowTemplates : next.workflows).find(item => item.id === existing.id)?.revision]
     },
     onSubmit: data => {
@@ -335,7 +351,7 @@ function editor(ctx, existing, source, shared) {
       const steps = rows.map((row, index) => {
         const name = row.querySelector("input").value.trim()
         if (!name) throw new Error("请填写每一步的名称。")
-        const instructions = row.querySelector("textarea").value.trim()
+        const instructions = row.querySelector("[name=stepInstructions]").value.trim()
         const rule = rules.get(row)
         const mode = git() ? rule.mode.value : "text"
         const onFailure = rule.target ? rows.indexOf(rule.target) : null
@@ -343,7 +359,16 @@ function editor(ctx, existing, source, shared) {
           git() && rules.get(rule.target).mode.value !== "write")) throw new Error(rule.notice.textContent)
         if (git() && !index && mode !== "write") throw new Error("Git 工作流必须以写入步骤开始。")
         const step = { name, instructions, mode, onFailure }
-        if (!rule.review.disabled && rule.review.value === "manual") step.reviewRequired = true
+        const stage = rule.stage.value.trim()
+        if (stage) step.boardStage = stage
+        if (!rule.review.disabled && rule.review.value !== "auto") {
+          step.reviewRequired = true
+          if (rule.review.value === "human") {
+            const read = key => rule.human.querySelector("[name="+key+"]").value.trim()
+            step.humanStep = { name:read("humanName"), instructions:read("humanTask"),
+              ...(!shared && { memberId:read("humanMember") }) }
+          }
+        }
         if (shared) return step
         const bot = bots.get(rule.agent.value)
         if (!bot) throw new Error("请为每一步选择可用的智能体。")

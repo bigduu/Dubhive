@@ -12,6 +12,8 @@ import { installService, serviceStatus, uninstallService } from './autostart.js'
 import { readSkill, skills, skillsUsage } from './skills.js';
 
 const usage = [
+  'dubhive [--profile NAME] <命令>  用独立的登记、默认工作区、会话与自启服务连接其他项目。',
+  '示例 dubhive --profile qa status。名称为 1–48 个小写字母、数字、下划线或连字符，首字符为字母或数字。',
   'dubhive connect --server URL (--code CODE | --code-stdin) [--pin SHA256] [--foreground | --login-shell]',
   '  可选 --name 设备名 --workspace /absolute/path [--skill ./SKILL.md | --config /absolute/client.json] --bamboo /absolute/bamboo',
   '  默认创建独立工作目录并安装用户登录时自动启动的后台服务。--foreground 仅在当前终端运行。',
@@ -79,7 +81,7 @@ async function register(journal, args, connect) {
     '首次登记只能指定一个 --skill，多个 Skill 请先使用 skills import 生成 --config。');
   check(!(parsed.foreground && parsed['login-shell']), '--foreground 已使用当前终端环境。');
   if (journal.profile()) {
-    const message = '本机已注册。用 dubhive service install 启用自启，或用独立的 DUBHIVE_CLIENT_HOME 登记新设备。';
+    const message = '本机已注册。用 dubhive service install 启用自启，或在配对命令末尾添加 --profile qa 登记新设备。';
     check(!connect && parsed.skill === undefined, message);
     console.log(message);
     return false;
@@ -154,10 +156,23 @@ async function service(home, [action, ...args]) {
   await install(home, options['login-shell']);
 }
 
-async function main([command, ...args]) {
+export function clientOptions(argv, base = process.env.DUBHIVE_CLIENT_HOME ?? join(homedir(), '.dubhive', 'client')) {
+  check(isAbsolute(base), '请使用绝对路径设置 DUBHIVE_CLIENT_HOME。');
+  const args = [...argv];
+  const index = args.findIndex(arg => arg === '--profile' || arg.startsWith('--profile='));
+  if (index < 0) return { home: base, args };
+  const flag = args[index];
+  const name = flag === '--profile' ? args[index + 1] : flag.slice('--profile='.length);
+  args.splice(index, flag === '--profile' ? 2 : 1);
+  check(name && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(name) &&
+    !args.some(arg => arg === '--profile' || arg.startsWith('--profile=')),
+    '请指定一个有效的 --profile 名称，例如 qa-1。');
+  return { home: join(base, 'profiles', name), args };
+}
+
+async function main(argv) {
+  const { home, args: [command, ...args] } = clientOptions(argv);
   if (!command || ['help', '--help', '-h'].includes(command)) return console.log(usage);
-  const home = process.env.DUBHIVE_CLIENT_HOME ?? join(homedir(), '.dubhive', 'client');
-  check(isAbsolute(home), '请使用绝对路径设置 DUBHIVE_CLIENT_HOME。');
   process.umask(0o077);
   if (command === 'skills') return skills(home, args);
   if (command === 'harnesses') {

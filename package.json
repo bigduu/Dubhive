@@ -11,11 +11,16 @@
   "scripts": {
     "start": "bun apps/server/index.js",
     "build:cli": "bun build ./apps/cli/index.js --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile ./dist/dubhive",
+    "build:manage": "bun build ./apps/manage/index.js --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile ./dist/dubhive-manage",
     "start:demo": "node src/main.mjs",
     "test": "bun test && node --test test/*.test.mjs",
     "test:browser": "node --test --test-concurrency=3 e2e/*.mjs"
   },
   "devDependencies": {
     "playwright": "1.62.1"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.79.0",
+    "cron-parser": "5.12.1"
   }
 }

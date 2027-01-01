@@ -13,11 +13,14 @@ import { projectEvents } from './events.js'
 import { createWorkflows } from './workflows.js'
 import { createWork } from './work.js'
 import { createViews } from './views.js'
-import { tableEdit } from './table.js'
+import { defineField } from './ticket-fields.js'
+import { tableEdit, tableUndo } from './table.js'
 import { createArtifacts } from './artifacts.js'
 import { createNotifications } from './notifications.js'
+import { executionPolicy } from './capacity.js'
 import { createChats } from './chats.js'
 import { automationStore } from './automation-store.js'
+import { createConnections } from './connections.js'
 import { createAutomations } from './automations.js'
 
 const root = resolve(import.meta.dir, '../..')
@@ -45,6 +48,7 @@ export function createServer({
   teamKey = process.env.DUBHIVE_TEAM_KEY,
   web = join(root, 'apps/web'),
   cli = join(root, 'dist/dubhive'),
+  manager = join(root, 'dist/dubhive-manage'),
 } = {}) {
   check(clientPort === null || (Number.isInteger(clientPort) && clientPort >= 0 && clientPort <= 65535 &&
     (clientPort === 0 || clientPort !== port)), 'Client 端口无效或与 Web 端口重复。')
@@ -62,23 +66,26 @@ export function createServer({
     views.unshareDeparted()
     work.recheck()
     chats.recheck()
+    links.recheck()
     automations.recheck()
   })
   const views = createViews(db, access)
   const store = records(db)
   const catalog = createCatalog(db, store, access)
-  const workflows = createWorkflows(store)
+  const workflows = createWorkflows(store, db)
   const rules = automationStore(db)
   const work = createWork(db, store, access, workflows, rules)
   const notifications = createNotifications(db, store, access, rules)
   const artifacts = createArtifacts(db, store, access)
 
   const layout = createColumns(store, access)
+  const policy = executionPolicy(db,store)
   const chats = createChats(db, store, access, work, layout)
   const order = createOrder(store, work)
   const events = projectEvents(access, work)
   const automations = createAutomations(db, store, access, work, layout, rules)
 
+  const links = createConnections(db, store, access, work, layout, rules, automations)
   const board = db.transaction((req, selected) => {
     const state = access.snapshot(req, selected)
     if (!state.user) return state
@@ -89,11 +96,13 @@ export function createServer({
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return notifications.project({ ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage'), state.user.id),
       ...chats.snapshot(state),
-      ...automations.snapshot(state),
+      ...automations.snapshot(state), ...links.snapshot(state),
+      ticketFields: state.projectId ? store.all(state.projectId, 'ticketField') : [],
+      ...(state.permissions.includes('manage') && {capacity:policy.capacity(state.projectId)}),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
-      ...stateWork, ...work.portfolio(state, stateWork.ticketActions), ...columns, ...workflows.snapshot(state.projectId),
+      ...stateWork, ...work.portfolio(state, stateWork.ticketActions), ...columns, ...workflows.snapshot(state.projectId, state.permissions.includes('manage')),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
-      cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
+      cliAvailable: existsSync(cli), manageAvailable: existsSync(manager), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
   })
 
   function mutate(req, path, b, origin, event) {
@@ -106,8 +115,13 @@ export function createServer({
         Object.assign(event, { project: auth.project, action: client[1] })
       }
       if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
-      return chats.client(client[1], auth, b, event)
+      const result = policy.client(chats.client, client[1], auth, b, event)
+      if (client[1] === 'poll' && b.supportsRefresh === true && !b.executing && !result.job && auth.device.refreshId) {
+        return { ...result, refreshId: auth.device.refreshId }
+      }
+      return result
     }
+    if (path === '/api/tickets/undo') return tableUndo(req, b, access, work, store, event)
     if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)
     if (path === '/api/notifications') return notifications.command(access.current(req), b)
     const view = /^\/api\/views(?:\/([^/]+)(\/delete)?)?$/.exec(path)
@@ -120,12 +134,19 @@ export function createServer({
     if (personal) return work.subscription(access.current(req), p, personal[1], personal[2], b)
     const scope = access.snapshot(req, p)
     check(scope.user, '请先登录。', 401)
+    if (route.startsWith('collaboration/')) {
+      Object.assign(event,{ project:p, action:route })
+      return chats.collaboration.command(scope,route,b)
+    }
+    if (route === 'knowledge/history' || route === 'knowledge/discussion') return catalog.manage(scope,route,b,origin)
     if (route.startsWith('chats/')) {
       if (route === 'chats/ticket') Object.assign(event, { project:p, action:'tickets' })
       return chats.command(scope, route, b)
     }
     Object.assign(event, { project: p, action: route })
-    if (route === 'automations' || route.startsWith('automations/')) return automations.command(scope, route, b)
+    if (route === 'connections') return links.command(scope,b)
+    if (route === 'automations' || route.startsWith('automations/')) return automations.command(scope, route, b, links.bind)
+    if (route === 'capacity') return policy.configure(scope,b)
     const upload = /^tickets\/([^/]+)\/artifacts$/.exec(route)
     if (upload) return artifacts.upload(scope, upload[1], b)
     if (route === 'workflows' || route.startsWith('workflows/')) {
@@ -136,6 +157,7 @@ export function createServer({
       }
       return result
     }
+    if (route === 'ticket-fields') return defineField(store, scope, b)
     if (route === 'columns') return layout.save(scope, b)
     const move = /^tickets\/([^/]+)\/order$/.exec(route)
     if (move) return order.move(scope, move[1], b, layout.snapshot(p).boardColumns)
@@ -167,7 +189,8 @@ export function createServer({
     const url = new URL(req.url)
     const path = url.pathname
     const hook = req.method === 'POST' && /^\/api\/hooks\/([a-f0-9-]{36})$/.exec(path)
-    const requireOrigin = teamRequest && req.method === 'POST' && !hook
+    const link = req.method === 'POST' && /^\/api\/links\/([a-f0-9-]{36})$/.exec(path)
+    const requireOrigin = teamRequest && req.method === 'POST' && !hook && !link
     const landing = req.method === 'GET' && path === '/'
     check(validHost && (req.headers.get('origin') === origin || (!requireOrigin && !req.headers.has('origin')))
       && (landing || req.headers.get('sec-fetch-site') !== 'cross-site'), '服务地址与当前端口不匹配。', 403)
@@ -191,11 +214,13 @@ export function createServer({
         if (teamRequest && snapshot.setup) return Response.json({ setup: false, localSetupRequired: true, user: null })
         return Response.json(snapshot)
       }
-      if (path === '/api/download/cli') {
+      if (path === '/api/download/cli' || path === '/api/download/manage') {
+        const manage=path==='/api/download/manage'
+        const binary=manage?manager:cli
         check(access.snapshot(req).user, '请先登录。', 401)
-        check(existsSync(cli), '尚未构建本机客户端。', 404)
-        return new Response(Bun.file(cli), { headers: { 'Content-Type': 'application/octet-stream',
-          'Content-Disposition': 'attachment; filename="dubhive"' } })
+        check(existsSync(binary), '尚未构建本机客户端。', 404)
+        return new Response(Bun.file(binary), { headers: { 'Content-Type': 'application/octet-stream',
+          'Content-Disposition': manage?'attachment; filename="dubhive-manage"':'attachment; filename="dubhive"' } })
       }
       const name = path === '/' ? 'index.html' : path.slice(1)
       check(/^[a-z0-9_-]+\.(html|js|css|svg|woff2|png|webp|ico)$/i.test(name), '资源不存在。', 404)
@@ -207,6 +232,11 @@ export function createServer({
     check(/^application\/json(?:;|$)/i.test(req.headers.get('content-type') ?? ''), '请提交 JSON 数据。', 415)
     const body = await req.json().catch(() => null)
     check(body && typeof body === 'object' && !Array.isArray(body), '无效的 JSON 请求。')
+    if (link) {
+      const { project, result } = links.receive.immediate(link[1],req.headers.get('authorization'),body)
+      if (project) events.notify(project,'connections')
+      return Response.json(result)
+    }
     if (hook) {
       const { project, result } = automations.receive.immediate(hook[1], req.headers.get('authorization'), body)
       events.notify(project, 'automations')

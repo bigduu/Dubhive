@@ -6,10 +6,12 @@
 
 ## 启动项目中心
 
-使用 Bun 1.3.14 或更高版本，在仓库根目录运行以下命令。Bun 内置 SQLite，启动前无需安装依赖包。
+使用 Bun 1.3.14 或更高版本，在仓库根目录运行以下命令。首次启动和升级时先安装锁定的依赖。项目连接、管理 CLI、MCP、Git 发布、飞书和 Slack 的使用方式见[项目协作与接入](docs/project-tools.zh-CN.md)。
 
 ```sh
+npm ci --ignore-scripts
 bun run build:cli
+bun run build:manage
 bun run start
 ```
 
@@ -238,6 +240,10 @@ bun run start
 | Kimi Code | `kimi acp` |
 
 Client 在本机安装目录与可用的 `PATH` 中查找程序，也会检查 `~/.local/share/dubhive/bin` 和 `~/.local/share/dubhive/adapters/node_modules/.bin`。自动检测只做 ACP 握手，不创建对话或发送测试任务。可选表示协议可用，实际执行仍需账号授权和额度。安装适配器或重新登录后，在相同的 Client 数据目录运行 `./dubhive harnesses --refresh`，服务在空闲时重新检测并上报。用 `./dubhive status` 查看登记结果。有些适配器到创建会话时才检查登录。可运行 `./dubhive harnesses --verify kimi` 单独试建一次临时会话，不发送提示词，`kimi` 可替换为其他执行端 ID。
+
+同一台机器连接多个项目时，为每个项目生成独立的配对命令，在命令末尾添加 `--profile qa` 等名称。每个名称使用独立的 `$DUBHIVE_CLIENT_HOME/profiles/<名称>`，分别保存设备登记、默认工作区、会话记录和登录自启配置。省略此参数仍使用原目录。用 `./dubhive --profile qa status` 查看设备，用 `./dubhive --profile qa service status` 查看自启。显式指定工作区时请使用不同目录。同一操作系统用户的执行端登录和文件权限仍然共享。
+
+项目管理员可在设备详情点击“重新发现执行端”。启用自动发现的新版 Client 在空闲时执行本地 ACP 握手并回传清单，离线时请求会等待重连。远程请求不接受命令、路径或验证选项。需要创建临时会话检查登录时，请在执行机运行上面的 `--verify` 命令。
 
 已有的单一 Bamboo 设备可保留设备编号、项目和回执。确认没有运行中的任务后，在同一 Client 目录使用新版 CLI，依次运行 `./dubhive service uninstall`、`./dubhive harnesses --enable` 和 `./dubhive service install`。启用前请确认信任项目使用机器上发现的其他执行端。
 

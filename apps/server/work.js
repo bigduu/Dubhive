@@ -22,7 +22,7 @@ const publicAssignment = ({ prompt, claimId, actor, sessions, nativeSessions, se
 
 // Creation can authorize one exact target, never schedules or context attachments.
 const createAndDispatchFields = new Set(['operationId', 'title', 'description', 'acceptance', 'goalId', 'priority',
-  'startDate', 'dueDate', 'labels', 'parentId', 'dependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
+  'attributes', 'startDate', 'dueDate', 'labels', 'parentId', 'dependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
 
 function initialDispatch(input) {
   if (!Object.hasOwn(input, 'dispatch')) return null
@@ -167,6 +167,9 @@ export function createWork(db, store, access, workflows, rules) {
     json_extract(c.body,'$.actorId') creatorId, json_extract(c.body,'$.actorName') creatorName,
     json_extract(a.body,'$.botId') botId, json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
     json_extract(a.body,'$.workflow.id') workflowId, json_extract(a.body,'$.workflow.name') workflowName,
+    json_extract(a.body,'$.workflow.index') stepNumber,
+    json_extract(a.body,'$.workflow.steps[' || json_extract(a.body,'$.workflow.index') || ']') workflowStep,
+    json_extract(a.body,'$.handoffStopped') stopped, json_extract(a.body,'$.authorityLost') authorityLost,
     json_extract(a.body,'$.pendingReview') pendingReview, json_extract(a.body,'$.workflow.runId') workflowRun,
     json_extract(t.body,'$.assigneeId') assigneeId, json_extract(t.body,'$.assigneeName') assigneeName,
     json_extract(t.body,'$.version') version, json_extract(t.body,'$.priority') priority,
@@ -228,6 +231,13 @@ export function createWork(db, store, access, workflows, rules) {
             updatedAt: row.updatedAt, priority: row.priority ?? 'none', dueDate, hasAcceptance: !!row.hasAcceptance })
         }
         const human = kind === 'human' ? { kind } : row.pendingReview ? { pendingReview: true } : {}
+        // Derive from the pinned plan so editing a workflow never moves an existing run.
+        const step = row.workflowStep && JSON.parse(row.workflowStep)
+        const handler = row.pendingReview && step?.humanStep
+        const interrupted = row.stopped || row.authorityLost
+        if (step) Object.assign(item, { workflowStage:step.boardStage || step.name, stepNumber:row.stepNumber,
+          ...(interrupted && { handoffStopped:true }), ...(handler && { humanStage:handler.name,
+            handlerId:handler.memberId, handlerName:handler.memberName }) })
         const checking = item.status === 'unknown' || (item.status === 'running' && (stopRequestedAt || !online.has(deviceId)))
         const columnId = laneOf(row, boardColumns)
         const personal = personalFlags(row.version, row)
@@ -244,8 +254,8 @@ export function createWork(db, store, access, workflows, rules) {
         if (item.status === 'running') counts.running++
         if (item.status === 'review' && (row.pendingReview || !ciBlocked[row.id])) {
           counts.review++
-          if (canReview && completedAt) reviews.push({ projectId: id, id: item.id, title: item.title,
-            number: item.number, ...human, botName: item.botName, generation, completedAt })
+          if (canReview && completedAt && (!handler || interrupted || handler.memberId === user.id)) reviews.push({ projectId: id, id: item.id, title: item.title,
+            number: item.number, ...human, botName: item.botName, ...(handler && {humanStage:handler.name}), generation, completedAt })
         }
       }
       stats[id] = counts
@@ -256,12 +266,12 @@ export function createWork(db, store, access, workflows, rules) {
     return { ciBlocked, stats, reviews, workIndex, triage, projectActions, routing: selectedRouting }
   }
 
-  function createTicket({ projectId: p, user, boardColumns }, input) {
+  function createTicket({ projectId: p, user, boardColumns, manualIntake }, input) {
     const target = initialDispatch(input)
     if (target) check(!controls.intake(p).paused, '项目已暂停接单，请恢复后再创建并派工。', 409)
     const created = planning.save(p, user, input, null, manualColumn(boardColumns, input.columnId))
     if (!target) {
-      routing.enqueue(p, created, user, true, input.routingRevision)
+      if (!manualIntake) routing.enqueue(p, created, user, true, input.routingRevision)
       return created
     }
     planning.ready(p, created)
@@ -320,6 +330,9 @@ export function createWork(db, store, access, workflows, rules) {
       check(a.status === 'review' && t.status === 'review' && a.summary, '没有可供验收的交付。', 409)
       if (a.pendingReview) {
         if (input.decision !== 'rework') return dispatch.decide(p, a, user, input)
+        const handler = a.workflow.steps[a.workflow.index].humanStep
+        check(!handler || handler.memberId === user.id || permissions.includes('manage'),
+          '请由指定处理人或项目管理员中止该人工步骤。',403)
         current(a.id, input.assignmentId)
         delete a.pendingReview
       }
@@ -482,6 +495,15 @@ export function createWork(db, store, access, workflows, rules) {
     }
     check(active.includes(a.status), '本轮已结束。', 409)
     if (git) a.git = git
+    if (b.usage !== undefined) {
+      const { totalTokens, cost } = b.usage ?? {}
+      check(Number.isSafeInteger(totalTokens) && totalTokens >= 0,'用量格式错误。')
+      a.usage = {totalTokens}
+      if (cost !== undefined) {
+        check(Number.isFinite(cost?.amount) && cost.amount >= 0 && typeof cost.currency === 'string' && /^[A-Z]{3}$/.test(cost.currency),'费用格式错误。')
+        a.usage.cost = {amount:cost.amount,currency:cost.currency}
+      }
+    }
     a.summary = summary
     a.completedAt = now()
     if (!a.handoffStopped) delete a.notice

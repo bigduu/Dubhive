@@ -24,6 +24,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.3.14'
+      - run: npm ci --ignore-scripts
       - run: node --check web/app.js
       - run: npm test
   browser:
@@ -41,5 +42,6 @@ jobs:
           bun-version: '1.3.14'
       - run: npm ci
       - run: bun run build:cli
+      - run: bun run build:manage
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:browser

@@ -128,7 +128,7 @@ function progress(turn, update) {
 // Only the local client supplies the trusted executable and fixed argv. A
 // conversation owns one process, one private home and one ACP session, even
 // when its peer disconnects between prompts. It never reconnects implicitly.
-export function acpConversation(client, workspace, { mcpServers = [], searchPath, storage, resumeId } = {}) {
+export function acpConversation(client, workspace, { mcpServers = [], searchPath, storage, resumeId, modelId } = {}) {
   const { command, args = [], id: kind } = client;
   const persistent = storage !== undefined;
   let resumable = false;
@@ -210,6 +210,9 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     if (!pending || owner !== pending.id || id !== pending.id || method !== undefined) throw invalid();
     if (error !== undefined) {
       const reason = rpcError(error);
+      if (reason.code === 'ACP_RPC' && pending.method === 'session/set_model') {
+        throw failure('MODEL', '执行端不支持所选模型，请核对模型 ID 与 ACP 版本。');
+      }
       if (reason.code === 'ACP_RPC' && (pending.method === 'session/load' || pending.method === 'session/resume')) {
         throw resumeFailed();
       }
@@ -290,6 +293,7 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       // updates. Drain already queued output with no request owning it.
       await delay(0);
     }
+    if (modelId) await request('session/set_model', { sessionId, modelId });
     return info;
   }
 
@@ -336,7 +340,11 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       const output = turn.text;
       if (!output.trim() || !output.isWellFormed() || output.includes('\0')) throw failure('OUTPUT', '未收到有效的 ACP 可见正文。');
       if ([...output].length > maxText) throw tooLarge();
-      return { sessionId, text: output };
+      const u = result.usage;
+      const usage = Number.isSafeInteger(u?.totalTokens) && u.totalTokens >= 0 ? { totalTokens:u.totalTokens } : null;
+      if (usage && Number.isFinite(u.cost?.amount) && u.cost.amount >= 0 && typeof u.cost.currency === 'string' && /^[A-Z]{3}$/.test(u.cost.currency))
+        usage.cost = { amount:u.cost.amount, currency:u.cost.currency };
+      return { sessionId, text: output, ...(usage && { usage }) };
     }
 
     try {

@@ -4,6 +4,8 @@ import { settingsButton } from "./routing-settings.js"
 import { versionOf } from "./skills.js"
 import { phases } from "./work.js"
 import { code } from "./ticket-edit.js"
+import { builderControls } from "./agent-builder.js"
+import { directoryTools } from "./collaboration.js"
 import { accessSummary } from "./agent-access.js"
 
 const address = (board, params) => "?" + new URLSearchParams({ project: board.projectId, ...params })
@@ -150,7 +152,7 @@ function detail(ctx, r, studio, connect, back) {
         h("dl","",fact("状态",signal(r)),fact("调用范围",accessSummary(b,bot)),fact("设备",device && h("a",{
           className:"agent-resource",href:address(b,{ view:"devices",device:device.id })
         },device.name,icon("right"))),fact("执行端",harness?.name || bot.harnessId),
-          fact("工作区",device?.workspace),fact("执行位置",executionLocation(device)),fact("最近在线",stamp(device?.lastSeenAt))),
+          fact("模型",bot.modelId || "执行端默认"),fact("工作区",device?.workspace),fact("执行位置",executionLocation(device)),fact("最近在线",stamp(device?.lastSeenAt))),
         bot.canInvoke === false && hint("你没有该智能体的调用权限。"),
         note && hint(note),!manage && hint("配置只读，修改请联系项目管理员。")),
         resources(b,r))))
@@ -199,6 +201,6 @@ export function agentDirectory(ctx, studio, connect) {
   search.oninput = () => { state.term=search.value;draw() }
   draw()
   return [h("section",{id:"agent-directory"},
-    h("div","agent-top",h("h1","grow","智能体"),routing,register,create),
+    h("div","agent-top",h("h1","grow","智能体"),directoryTools(ctx),manage && builderControls(ctx),routing,register,create),
     h("div","agent-find",tabs,h("label","search",icon("search"),search)), list)]
 }

@@ -1,4 +1,4 @@
-import { button, empty, field, h, hint, icon, select, submit, tool } from "./ui.js"
+import { button, choice, empty, field, h, hint, icon, select, submit, tool } from "./ui.js"
 import { collection, normalize, projectModes, shape, ticketModes, workScopes } from "./view-model.js"
 import { dismiss } from "./popup.js"
 
@@ -38,14 +38,16 @@ function updateUrl(ctx) {
 
 export function viewState(ctx) {
   const { board:b, tab, filters:f } = ctx
-  const m = collection(b,tab)
-  const key = tab + (m.local ? "/" + b.projectId : "")
   const cache = f.collections ??= new Map()
   const params = new URL(location.href).searchParams
   const requested = params.get("saved")
   const saved = requested && b.savedViews?.find(r => r.id === requested && r.scope === tab &&
     (!r.projectId || r.projectId === b.projectId))
   if (requested && !saved) ctx.toast("视图不存在或当前账号无权查看，已返回默认视图。")
+  const included = saved?.sharedProjects && new Set(saved.sharedProjects)
+  const m = collection(included ? {...b,projects:b.projects.filter(p=>included.has(p.id)),
+    workIndex:b.workIndex.filter(t=>included.has(t.projectId))} : b,tab)
+  const key = tab + (m.local ? "/" + b.projectId : "")
   const pref = "default/" + key
   const base = normalize(m, saved ? saved.definition : read(ctx,pref))
   const cacheKey = key + "/" + (saved?.id ?? "")
@@ -120,7 +122,22 @@ export function saveView(ctx, original, action = "create") {
   const location = start && select("位置","location",[
     ["issues","全部工单"],["projects","全部项目"],...b.projects.map(p => [p.id,"项目工单 · "+p.name])],"issues")
   const mode = start && select("布局","mode",Object.entries(ticketModes),"board")
+  const managed = b.projects.filter(p => b.projectActions[p.id]?.manage)
+  const audience = !projectId && managed.length>=2 && select("可见范围","visibility",
+    [["private","仅自己"],["shared","共同项目成员"]],edit ? original.visibility : "private")
+  const targets = audience && h("fieldset","choices",h("legend","","共享项目"),
+    hint("仅同时有权查看所选全部项目的成员可打开。视图只展示勾选项目的数据。共享前请检查筛选值和搜索词。"),
+    managed.map(p=>choice("sharedProjects",p.id,edit && original.sharedProjects?.includes(p.id),p.name)))
+  function updateAudience() {
+    if (!audience) return
+    audience.hidden = start && !["projects","issues"].includes(location.lastChild.value)
+    audience.lastChild.disabled = audience.hidden
+    targets.hidden = targets.disabled = audience.hidden || audience.lastChild.value!=="shared"
+  }
+  if (audience) audience.lastChild.onchange = updateAudience
+  updateAudience()
   if (start) location.lastChild.onchange = () => {
+    updateAudience()
     const layouts = location.lastChild.value === "projects" ? projectModes : ticketModes
     mode.lastChild.replaceChildren(...Object.entries(layouts).map(([id,name]) => new Option(name,id)))
   }
@@ -129,7 +146,7 @@ export function saveView(ctx, original, action = "create") {
     fields:[
       field("视图名称","name",{maxLength:80,placeholder:"例如，本周需要复核",value:edit ? original.name : copy ? (original.name + " 副本").slice(0,80) : ""}),
       location, mode,
-      canShare ? select("可见范围","visibility",[["private","仅自己"],["shared","项目成员"]],edit ? original.visibility : "private") : hint("仅自己可见"),
+      audience || (canShare ? select("可见范围","visibility",[["private","仅自己"],["shared","项目成员"]],edit ? original.visibility : "private") : hint("仅自己可见")), targets,
       useCurrent && hint("同时保存布局、搜索词、筛选、排序、分组和显示属性。"),
       canShare && hint("共享后，项目成员可以查看筛选条件和搜索词。")
     ],
@@ -139,6 +156,10 @@ export function saveView(ctx, original, action = "create") {
       const name = form.get("name").trim()
       if (!name) throw new Error("请填写视图名称。")
       const data = { name, definition, visibility:form.get("visibility") || "private" }
+      if (audience && data.visibility==="shared") {
+        data.sharedProjects=form.getAll("sharedProjects")
+        if (data.sharedProjects.length<2) throw new Error("请至少选择两个项目。")
+      }
       const target = form.get("location")
       if (edit) data.revision = original.revision
       else if (start) {
@@ -247,7 +268,7 @@ export function allViews(ctx,topbar) {
       return h("div",{className:"saved-row","data-view-id":r.id},
         button(h("span","truncate",r.name),glyph(r),()=>go(ctx,r),"saved-title"),
         h("span",{className:"truncate",title:name},name),
-        h("span","",r.builtIn?"内置":r.visibility==="shared"?"项目成员":"仅自己"),
+        h("span","",r.builtIn?"内置":r.sharedProjects?"共同项目成员":r.visibility==="shared"?"项目成员":"仅自己"),
         h("span","",!r.builtIn && (r.ownerId===ctx.board.user.id ? "我" : "项目成员")),
         h("div","saved-controls",
           !r.builtIn && tool("复制链接","copy",()=>copyLink(ctx,r)),

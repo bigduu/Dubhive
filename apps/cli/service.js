@@ -95,7 +95,7 @@ export async function execute(journal, profile, job, signal, sessions, interrupt
   }
   // Retry a lost start acknowledgement with the same durable claim. An HTTP
   // failure here must not be treated as an ACP failure or release the job.
-  await post(profile, 'start', { ...key, ...protocol, ...(job.harnessId && { harnessId: job.harnessId }) }, signal);
+  await post(profile, 'start', { ...key, ...protocol, ...(job.modelId && {modelId:job.modelId}), ...(job.harnessId && { harnessId: job.harnessId }) }, signal);
   // Interrupt only this turn. Its receipt must still use the daemon's live connection.
   const runSignal = interrupt && signal ? AbortSignal.any([signal, interrupt]) : interrupt ?? signal;
   let sessionId, checkout, proof, outcome, checking, refused = false;
@@ -155,11 +155,11 @@ export async function execute(journal, profile, job, signal, sessions, interrupt
         '该执行端未提供原生会话恢复能力，原进程已结束。未创建新会话。');
       const input = [selected.prompt, files?.prompt].filter(Boolean).join('\n\n');
       entry.peer ??= acpConversation(nativeLauncher(selected.harness, turn?.native?.bamboo), checkout?.cwd ?? profile.workspace.real, {
-        mcpServers: selected.mcpServers, storage, resumeId: turn?.last?.sessionId,
+        modelId: job.modelId, mcpServers: selected.mcpServers, storage, resumeId: turn?.last?.sessionId,
       });
       return entry.peer.prompt(input, hooks);
     }
-    const { text } = await prompt().catch(async error => {
+    const { text, usage } = await prompt().catch(async error => {
       // An idle peer may exit while we are fetching Git. A durably bound
       // turn is never retried, even if its RPC acknowledgement was lost.
       if (sessionId || turn?.mode !== 'resumed' || entry.peer.alive || error.code !== 'ACP_DISCONNECTED') throw error;
@@ -171,7 +171,7 @@ export async function execute(journal, profile, job, signal, sessions, interrupt
     const summary = files ? await files.apply(text) : text;
     interrupt?.throwIfAborted();
     const git = checkout && { ...await checkout.finish(), ...(proof && { check: proof }) };
-    outcome = { sessionId, status: 'completed', summary, ...(git && { git }) };
+    outcome = { sessionId, status: 'completed', summary, ...(git && { git }), ...(usage && { usage }) };
   } catch (error) {
     if (error.code === 'ACP_AUTH' && profile.harnesses) {
       const harnesses = profile.harnesses.map(item => item.id === selected.harness.id
@@ -226,13 +226,13 @@ function connectionFailure(error) {
   return typeof reason === 'string' ? reason + '。' : '';
 }
 
-export async function daemon(journal, profile, signal, { log = console.error, wait = delay } = {}) {
+export async function daemon(journal, profile, signal, { log = console.error, wait = delay, discover = scan } = {}) {
   const sessions = sessionPool({ log });
-  try { await serve(journal, profile, signal, log, wait, sessions); }
+  try { await serve(journal, profile, signal, log, wait, sessions, discover); }
   finally { await sessions.close(); }
 }
 
-async function serve(journal, profile, signal, log, wait, sessions) {
+async function serve(journal, profile, signal, log, wait, sessions, discover) {
   for (const row of journal.interrupted()) {
     journal.finish({ ...row, status: 'unknown', notice: 'Client 在执行中断开，请核对原会话。' });
   }
@@ -267,9 +267,18 @@ async function serve(journal, profile, signal, log, wait, sessions) {
     failures = 0;
   }
   async function poll(stop, executing) {
-    const { job } = await post(profile, 'poll', { ...inventory(profile), sessions: true, nativeSessions: true, executing }, stop);
+    const { job, refreshId } = await post(profile, 'poll', {
+      ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
+      ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
+    }, stop);
     check(job === null || (job && typeof job === 'object' && !Array.isArray(job)), '轮询回执无效。');
     journal.heartbeat();
+    // The only remote operation is a parameterless discovery on an idle client.
+    // Verification, paths, executable names and arguments remain local.
+    if (!executing && !job && profile.harnesses && !stop.aborted && profile.refreshed !== refreshId &&
+        typeof refreshId === 'string' && /^[a-f0-9-]{36}$/.test(refreshId)) {
+      journal.updateHarnesses(profile, { ...await discover(profile), refreshed: refreshId });
+    }
     return job;
   }
   async function pause(ms, stop) {

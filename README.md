@@ -6,10 +6,12 @@ Use Dubhive to manage private projects, goals and tickets in the browser. Connec
 
 ## Start the project center
 
-Use Bun 1.3.14 or later. Run these commands from the repository root. Bun includes SQLite, so you can start without installing packages.
+Use Bun 1.3.14 or later. Run these commands from the repository root. Install the locked dependencies before starting the server. The independent [management CLI and channel guide](docs/project-tools.zh-CN.md) covers ticket access, MCP, Git publication and message intake.
 
 ```sh
+npm ci --ignore-scripts
 bun run build:cli
+bun run build:manage
 bun run start
 ```
 
@@ -221,6 +223,10 @@ Open **执行设备** to see the inventory. In the agent editor, select a device
 | Kimi Code | `kimi acp` |
 
 Discovery checks the local installation directories, eligible `PATH` entries, `~/.local/share/dubhive/bin` and `~/.local/share/dubhive/adapters/node_modules/.bin`. A probe performs an ACP handshake without opening a session or sending a prompt. Jobs still require authorization and quota. After installing an adapter or logging in, run `./dubhive harnesses --refresh` using the same client home. The daemon rescans when idle and updates the project. Check `./dubhive status` for the registered inventory. If an adapter defers authentication to session creation, `./dubhive harnesses --verify kimi` requests one temporary Kimi session without a prompt. Substitute any listed ID.
+
+To connect several projects from one machine, generate a separate pairing command for each and append a name such as `--profile qa`. Each name uses `$DUBHIVE_CLIENT_HOME/profiles/<name>` for its registration, default workspace, session records and login service. Omitting the flag preserves the original directory. Check with `./dubhive --profile qa status` and `./dubhive --profile qa service status`. Use separate directories when specifying workspaces. Harness logins and filesystem permissions remain shared under the same OS account.
+
+Project managers can request rediscovery from the device detail page. Updated clients with discovery enabled perform a local ACP handshake when idle and report the inventory on the next poll. Offline requests wait for reconnection. The request accepts no commands, paths or verification options. Use `--verify` locally for a temporary login check.
 
 To expand a single Bamboo registration, wait for all work to finish. Run `./dubhive service uninstall`, then `./dubhive harnesses --enable` and `./dubhive service install` with the new CLI and the original client home. This retains the device, project and receipts. Only enable discovery if you trust this project with the additional local harnesses.
 

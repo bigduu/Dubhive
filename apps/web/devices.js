@@ -23,6 +23,8 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
     const d = board.devices.find(d=>d.id===id)
     if(!d) return [empty("device","本项目中没有该设备",null,back())]
     const bots = users(d)
+    const refresh = () => ctx.save({ path:"devices/"+d.id+"/refresh", data:{operationId:crypto.randomUUID()},
+      success:"已请求重新发现，Client 将在空闲时更新执行端。" })
     const row = (text,value)=>h("div","device-property",hint(text),h("span","",value))
     const links = (items,render)=>items.length ? items.map(render) : hint("暂无")
     return [h("section",{id:"device-detail",className:"device"},
@@ -31,6 +33,11 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
       h("div","skill-split",h("article","skill-body",
         h("h1","",d.name),h("div","row",status(d),executionLocation(d),badge(d.workspace)),
         !d.revoked && (inventory(d) || h("div","device-native",h("h3","","执行端"),hint(d.harness))),
+        manage && !d.revoked && d.harnesses && h("div","row",
+          !d.supportsRefresh ? hint("升级 Client 后可远程刷新执行端。") :
+          d.refreshId ? hint("已请求重新发现 · 等待 Client 空闲") :
+          button("重新发现执行端","refresh",refresh,"light","refresh-harnesses"),
+          d.refreshedAt && hint("上次刷新 "+stamp(d.refreshedAt))),
         h("h3","","本地 Skill"),links(d.skills,skill=>button([skill.name,badge(skill.version)],"skill",
           ()=>ctx.openResource("skills","skill",d.id+"/"+skill.id),"skill-history")),
         h("h3","","MCP 连接"),links(d.mcp,m=>row(m.name,m.tools.join("、"))),

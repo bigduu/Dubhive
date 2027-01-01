@@ -6,6 +6,7 @@ import { projectForm } from "./onboarding.js"
 import { navigation, workspace, workList, renderShell, findWork } from "./shell.js"
 import { notificationPage } from "./notifications.js"
 import { chatPage } from "./chat.js"
+import { connectionsPage, usagePage } from "./connections.js"
 import { automationPage } from "./automations.js"
 import { createTicket, renderWork, detail } from "./work.js"
 import { triageList, triageKey } from "./triage.js"
@@ -27,7 +28,7 @@ const page = $("#page")
 const tabs = {
   overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["智能体", "bot"],
   chat: ["对话", "chat"],
-  automations: ["自动化", "clock"],
+  automations: ["自动化", "clock"], usage: ["运行统计","pulse"], connections: ["项目连接","workflow"],
   skills: ["Skill", "skill"], knowledge: ["知识库", "book"], devices: ["执行设备", "device"], cli: ["Client CLI", "terminal"], access: ["项目权限", "lock"],
 }
 let board, edit, timer, toastTimer
@@ -133,6 +134,7 @@ function chooseProject(id) {
   const previous = url.searchParams.get("view") || "projects"
   if (tab !== "chat" || url.searchParams.get("project") !== id) url.searchParams.delete("chat")
   if (tab !== "bots" || url.searchParams.get("project") !== id) url.searchParams.delete("agent")
+  if (tab !== "knowledge" || url.searchParams.get("project") !== id) url.searchParams.delete("doc")
   if (tab !== "devices" || url.searchParams.get("project") !== id) url.searchParams.delete("device")
   if (tab !== "skills" || url.searchParams.get("project") !== id) {
     url.searchParams.delete("skill")
@@ -417,7 +419,7 @@ function context() {
   return { board, tab, api, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openReview, openTicket, openResource, redraw: display, toast,
     newProject, newTicket, scope, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
-    newAgent: after => configureAgent(context(), typeof after === "function" ? after : null),
+    newAgent: (after, proposal) => configureAgent(context(), typeof after === "function" ? after : null, proposal),
     createTicketForAgent: botId => editTicket(context(),null,{ botId }),
     openChat: botId => { filters.chatBotId = botId; navigate("chat") },
     submitCommand: mutate,
@@ -434,7 +436,7 @@ function projectTabs(manage, ctx) {
   const tabsBar = h("nav", { id: "tabs", "aria-label": "项目导航" })
   const secondary = h("div", "view-choices")
   for (const [key, [label, glyph]] of Object.entries(tabs)) {
-    if (key === "access" && !manage) continue
+    if (["access","connections"].includes(key) && !manage) continue
     if (key === "chat" && !ctx.can("dispatch")) continue
     const pin = primary.includes(key) || tab === key
     const text = key === "board" ? "工单" + ticketModes[ctx.view?.value.mode ?? "board"] : label
@@ -555,6 +557,8 @@ function display() {
     : tab === "notifications" ? notificationPage(ctx)
     : tab === "chat" ? [chatPage(ctx)]
     : tab === "automations" ? [automationPage(ctx)]
+    : tab === "usage" ? [usagePage(ctx)]
+    : tab === "connections" ? (ctx.can("manage") ? [connectionsPage(ctx)] : [hint("需要项目管理权限。")])
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
     : tab === "triage" ? triageList(ctx, triageProject)
     : ["issues", "mine", "checks", "running", "scheduled", "subscribed", "created"].includes(tab) ? workList(ctx,topbar)

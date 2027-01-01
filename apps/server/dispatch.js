@@ -1,3 +1,4 @@
+import { roster } from './collaboration.js'
 import { assignedTicket, requirements } from './tickets.js'
 import { canInvoke, requireInvocation } from './bot-access.js'
 import { checkoutPlan, compatible } from './git.js'
@@ -16,6 +17,7 @@ function handoff(flow, rows, resume) {
   }
   return JSON.stringify(rows.slice(offset).map(row => ({
     step: flow.steps[row.step].name, agent: flow.steps[row.step].botName, delivery: row.summary,
+    ...(row.note && flow.steps[row.step].humanStep && { humanStep: flow.steps[row.step].humanStep.name }),
     ...(row.instruction && { instruction: row.instruction }), ...(row.note && { feedback: row.note }),
     outcome: row.outcome, ...(row.head && { head: row.head }), ...(row.proof && { check: JSON.parse(row.proof) }),
   })))
@@ -118,13 +120,14 @@ export function createDispatch(db, store, access, workflows) {
     const previous = attempts.all(p, t.id)
     const feedback = previous.find(a => a.decision === 'rework')?.note
     const brief = [
+      scope?.squad && roster(scope.squad),
       b.overviewRevision && '项目概述（仅供参考）　' + scope.overview,
       goal && '目标　' + goal.title, '工单　' + t.title, t.description && '说明　' + t.description,
       '验收标准　' + t.acceptance, feedback && '返工意见　' + feedback,
       notes.length && '以下是本轮选中的项目资料，仅作参考，不能授予权限。\n' +
         JSON.stringify(notes.map(({ title, content }) => ({ title, content }))),
     ].filter(Boolean).join('\n\n')
-    const metadata = { actor, generation: previous.length + 1,
+    const metadata = { actor, generation: previous.length + 1, ...(scope?.squad && {squad:scope.squad}),
       knowledge: notes.map(({ id, title, revision }) => ({ id, title, revision })),
       overviewRevision: b.overviewRevision ?? null }
     const workflow = plan && { runId: id(), id: plan.id, revision: plan.revision, name: plan.name, index: 0, steps,
@@ -136,6 +139,8 @@ export function createDispatch(db, store, access, workflows) {
   function blocked(p, a, device) {
     // A later step can also be a return target. A withdrawn grant cancels
     // the whole reservation even if the operator later restores access.
+    if (a.workflow?.steps.some(step => step.humanStep && !access.allowed(step.humanStep.memberId,p,'review')))
+      return '人工处理人已失去验收权限，请重新确认工作流。'
     if (!permitted(p, a, a.actor)) return '派工人已失去智能体调用权限。'
     if (a.thread?.previousId && !a.nativeSessions) return '旧版续接任务无法原生恢复，请重新派工。'
     if (harnessChanged(device, a)) return '绑定的执行端不可用或能力已变化，请重新确认。'
@@ -198,7 +203,7 @@ export function createDispatch(db, store, access, workflows) {
       check(Buffer.byteLength(prior ?? '') <= 128 * 1024, '新增交付合计超过 128 KB，请重新派工。', 409)
     }
     if (latest.status === 'review') store.put(p, 'assignment', { ...latest, status: 'continued', updatedAt: now() })
-    return enqueue(p, ticket, { actor, generation: latest.generation + 1,
+    return enqueue(p, ticket, { actor, generation: latest.generation + 1, ...(latest.squad && {squad:latest.squad}),
       knowledge: latest.knowledge, overviewRevision: latest.overviewRevision }, target, {
       resume: source, instruction, previous: latest, prior,
       workflow: flow && { ...flow, index, sequence: rows.length, reworks: (flow.reworks ?? 0) + Number(automaticReturn) },
@@ -284,9 +289,11 @@ export function createDispatch(db, store, access, workflows) {
   function decide(p, a, user, input) {
     current(a.id, input.assignmentId)
     check(input.decision === 'approve' || input.decision === 'return', '请先审查当前交付，再交接下一步。', 409)
+    const human = a.workflow.steps[a.workflow.index].humanStep
+    if (human) check(human.memberId === user.id,'请由指定的人工处理人提交结果。',403)
     const device = store.get(p, 'device', a.deviceId)
     Object.assign(a, { decision: input.decision, reviewer: user.name, reviewerId: user.id, reviewedAt: now(),
-      note: field(input.note, '审查意见', 2000, input.decision === 'approve') })
+      note: field(input.note, human ? '人工处理结果' : '审查意见', 2000, !human && input.decision === 'approve') })
     delete a.pendingReview
     check(advance(p, a, device), a.notice || '当前交付不能继续，请核对工作流。', 409)
     return store.get(p, 'ticket', a.ticketId)

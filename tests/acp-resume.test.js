@@ -24,6 +24,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       : { sessionCapabilities: { resume: {} }, loadSession: true };
     emit({ id, result: { protocolVersion: 1, agentCapabilities } });
   } else if (method === 'session/new') emit({ id, result: { sessionId } });
+  else if (method === 'session/set_model') {
+    if (mode === 'model') emit({ id, result: {} });
+    else emit({ id, error: { code: -32601, message: 'unsupported' } });
+  }
   else if (method === 'session/resume' || method === 'session/load') {
     if (mode === 'refuse' || mode === 'login') {
       emit({ id, error: { code: mode === 'login' ? -32000 : -32002, message: 'private peer details' } });
@@ -64,6 +68,17 @@ function fixture(mode, kind = 'custom') {
 }
 
 const resumeId = 'original-session';
+
+test('explicit model is set before prompting, unsupported models never fall back to defaults', async () => {
+  using accepted = fixture('model');
+  const modelId = 'model-42';
+  await accepted.run({ modelId });
+  assert.deepEqual(accepted.calls()[2], { method: 'session/set_model', params: { sessionId: resumeId, modelId } });
+  assert.equal(accepted.calls()[3].method, 'session/prompt');
+  using rejected = fixture('unsupported');
+  await assert.rejects(rejected.run({ modelId }), { code: 'ACP_MODEL' });
+  assert.equal(rejected.calls().at(-1).method, 'session/set_model');
+});
 
 for (const [mode, method] of [['both', 'session/resume'], ['load', 'session/load']]) {
   test('explicit ' + method + ' opens exactly once and excludes replayed messages and tools', async () => {

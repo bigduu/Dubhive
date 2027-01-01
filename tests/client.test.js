@@ -47,7 +47,7 @@ function fixture() {
       if (action === 'register') return Response.json({
         deviceId: 'device', token: 'private-token', projectId: 'project', projectName: '项目名称',
       });
-      if (action === 'poll') return Response.json({ job: state.job });
+      if (action === 'poll') return Response.json({ job: state.job, ...state.poll });
       if (action === 'start') job.started = true;
       if (state.nextFailure === (body.status ?? action) || (state.holdReceipts && body.status === 'completed')) {
         state.nextFailure = null;
@@ -86,11 +86,10 @@ test('compiled CLI registers Bamboo, enforces one daemon, and replays only the u
   assert.equal(build.exitCode, 0, build.stderr.toString());
   writeFileSync(bamboo, '#!' + process.execPath + '\n' + readFileSync(peer, 'utf8'), { mode: 0o700 });
   writeFileSync(config, JSON.stringify({ skills: localConfig().skills }));
-  let clientHome = home;
   function launch(...args) {
     const child = Bun.spawn([cli, ...args], {
       cwd: root, stdin: args.includes('--code-stdin') ? 'pipe' : 'ignore', stdout: 'pipe', stderr: 'pipe',
-      env: { HOME: root, PATH: '/no/executables', DUBHIVE_CLIENT_HOME: clientHome, DUBHIVE_TEST: 'private' },
+      env: { HOME: root, PATH: '/no/executables', DUBHIVE_CLIENT_HOME: home, DUBHIVE_TEST: 'private' },
     });
     cleanup.push(async () => {
       if (child.exitCode === null) child.kill('SIGKILL');
@@ -118,21 +117,20 @@ test('compiled CLI registers Bamboo, enforces one daemon, and replays only the u
   }]);
   const alias = join(root, 'alias');
   symlinkSync(workspace, alias, 'dir');
-  clientHome = join(root, 'other-profile');
-  await invoke('setup', '--server', options.server, '--code-stdin', '--workspace', alias, '--bamboo', bamboo);
+  await invoke('setup', '--profile', 'other', '--server', options.server, '--code-stdin', '--workspace', alias, '--bamboo', bamboo);
   assert.equal(byAction('register').at(-1).code, '-other');
-  clientHome = home;
+  assert.match(await invoke('--profile', 'other', 'status'), /设备/);
+  assert.equal(statSync(join(home, 'profiles', 'other', 'client.sqlite')).mode & 0o077, 0);
   state.holdReceipts = true;
   let child = launch('daemon', 'start');
   await until(() => reports().length >= 2);
   assert.match(await invoke('status'), /回执待确认/);
   const competing = launch('daemon', 'start');
   assert.equal(await competing.exited, 1);
-  clientHome = join(root, 'other-profile');
-  const other = launch('daemon', 'start');
+
+  const other = launch('daemon', 'start', '--profile=other');
   assert.equal(await other.exited, 1);
   assert.match(await new Response(other.stderr).text(), /工作区已被/);
-  clientHome = home;
   state.job = null;
   child.kill('SIGTERM');
   await child.exited;
@@ -533,3 +531,35 @@ for (const reason of ['missing', 'symlink', 'corrupt', 'unsupported', 'legacy'])
     assert.equal(journal.previous(job.id).id, start.id);
   });
 }
+
+test('remote discovery runs once with no server-supplied options and acknowledges the next idle poll', async () => {
+  const { config, options, state, byAction, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  const journal = reopen();
+  await setup(journal, options);
+  const profile = journal.profile();
+  const bamboo = { id: 'bamboo', name: 'Bamboo', status: 'ready', supportsMcp: false };
+  journal.updateHarnesses(profile, { harnesses: [bamboo], defaultHarnessId: bamboo.id });
+  const refreshId = crypto.randomUUID();
+  state.job = null;
+  state.poll = { refreshId, command: 'ignored', verifyId: 'ignored' };
+  const controller = new AbortController();
+  const calls = [];
+  await daemon(journal, profile, controller.signal, {
+    discover: async (...args) => {
+      calls.push(args);
+      return { harnesses: [{ ...bamboo, version: '2.1' }] };
+    },
+    wait: async () => { if (byAction('poll').length === 3) controller.abort(); },
+  });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], [profile]);
+  const [first, next] = byAction('poll');
+  assert.equal(first.supportsRefresh, true);
+  assert.equal(first.refreshed, undefined);
+  assert.equal(next.refreshed, refreshId);
+  const restarted = reopen().profile();
+  assert.equal(restarted.refreshed, refreshId);
+  assert.equal(restarted.harnesses[0].version, '2.1');
+  assert.equal(next.harnesses[0].version, '2.1');
+});

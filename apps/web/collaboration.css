@@ -1,0 +1,19 @@
+.collab-library .dialog-body { gap:0 }
+.collab-line { display:flex; gap:10px; align-items:flex-start; padding:12px 0; border-bottom:1px solid var(--line) }
+.collab-line:last-child { border:0 }
+.collab-row { flex:1; min-width:0; overflow-wrap:anywhere }
+.collab-row summary { cursor:pointer; list-style:none }
+.collab-row summary::-webkit-details-marker { display:none }
+.collab-row[open] summary > .icon:last-child { transform:rotate(180deg) }
+.collab-row .hint { font-size:12px }
+.collab-content { padding:10px 0 0 24px; font-size:13px; display:grid; gap:8px }
+.collab-content .prose { white-space:pre-wrap }
+.collab-content .row { justify-content:flex-end }
+.squad-member { display:grid; grid-template-columns:minmax(100px,1fr) 1.4fr; align-items:center; gap:10px }
+.squad-member label { cursor:pointer; min-width:0 }
+.squad-member input:disabled { opacity:.5 }
+#ticket-comment .assist-warning { text-align:left; color:var(--muted); font-size:12px }
+#ticket-comment .assist-tools { justify-content:flex-start; gap:4px }
+#ticket-comment .assist-tools .quiet { margin-left:0 }
+#ticket-comment .mention-menu small { color:var(--muted); margin-left:auto }
+.assist-target { padding:4px; background:var(--layer); border-radius:5px }

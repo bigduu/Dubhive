@@ -80,7 +80,9 @@ export function createNotifications(db, store, access, rules) {
       target = 'assignment'
       actor = item.reviewerId || item.submitterId
       actorName = item.reviewer || item.botName || 'DubHive'
-      const step = item.workflow?.steps?.[item.workflow.index]?.name
+      const currentStep = item.workflow?.steps?.[item.workflow.index]
+      const handler = item.pendingReview && currentStep?.humanStep
+      const step = handler ? handler.name + ' · ' + handler.memberName : currentStep?.name
       const report = item.git?.check
       detail = ['第 ' + item.generation + ' 轮', step, report && ('测试退出码 ' + report.exitCode),
         item.decision && item.note].filter(Boolean).join(' · ')
@@ -91,7 +93,8 @@ export function createNotifications(db, store, access, rules) {
       interested()
       notify(item.actor)
       notify(item.submitterId)
-      if (['gate', 'review', 'returned', 'unknown', 'failed'].includes(kind)) {
+      if (handler && !item.handoffStopped && !item.authorityLost) notify(handler.memberId)
+      else if (['gate', 'review', 'returned', 'unknown', 'failed'].includes(kind)) {
         for (const r of reviewers.all(project)) notify(r.userId)
       }
     } else return

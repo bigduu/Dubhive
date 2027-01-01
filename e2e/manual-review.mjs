@@ -7,7 +7,13 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
 
-test("edit a workflow to require review, return the first delivery, then approve and verify independently", { timeout: 90000 }, async t => {
+test("edit a workflow to require review, return the first delivery, then approve and verify independently",
+  { timeout:90000 }, t => scenario(t,false))
+
+test("group by pinned stages, require a named human contribution and return to the same agent",
+  { timeout:90000 }, t => scenario(t,true))
+
+async function scenario(t,named) {
   const home = await mkdtemp(join(tmpdir(), "dubhive-review-"))
   const server = spawn("bun", ["apps/server/index.js"], {
     env: { PATH: process.env.PATH, HOME: home, DUBHIVE_HOME: home, DUBHIVE_PORT: "0" }, stdio: ["ignore", "pipe", "inherit"],
@@ -50,12 +56,19 @@ test("edit a workflow to require review, return the first delivery, then approve
   const edit = page.locator('#modal [data-workflow] [data-action=edit]')
   await edit.click()
   const gates = page.locator("#modal [name=reviewRequired]")
-  await gates.first().selectOption("manual")
+  await gates.first().selectOption(named?"human":"manual")
+  if (named) {
+    await page.locator("[name=boardStage]").first().fill("实现")
+    await page.locator("[name=humanName]").first().fill("发布清单")
+    await page.locator("[name=humanMember]").first().selectOption(id)
+    await page.locator("[name=humanTask]").first().fill("请补充发布时间")
+  }
   assert.ok(await gates.last().isHidden())
   if (process.env.DUBHIVE_TEST_SHOTS) await page.screenshot({ path:join(process.env.DUBHIVE_TEST_SHOTS,"gate-config.png") })
   await page.locator("#save-workflow").click()
   await edit.click()
-  assert.equal(await gates.first().inputValue(), "manual")
+  assert.equal(await gates.first().inputValue(), named?"human":"manual")
+  if (named) assert.equal(await page.locator("[name=humanMember]").first().inputValue(),id)
   await page.keyboard.press("Escape")
   await command("tickets/" + ticket.id + "/dispatch", { version: 1, workflowId: flow.id, workflowRevision: 2 })
   const protocol = { sessions: true, nativeSessions: true }
@@ -68,7 +81,21 @@ test("edit a workflow to require review, return the first delivery, then approve
     await post("client/report", { ...key, sessionId, status: "completed", summary }, token)
     return job.id
   }
+  const lane = key => page.locator('[data-lane="'+key+'"] [data-ticket="'+ticket.id+'"]')
+  if (named) {
+    await page.goto(addr+"&view=board&layout=board")
+    await page.locator("#display").click()
+    await page.locator("[name=issueGroup]").selectOption("stage")
+    await lane("step:实现").waitFor()
+    assert.equal(await page.locator(".ticket-grip").count(),0)
+  }
   const first = await deliver("author", "首稿")
+  if (named) {
+    await lane("human:发布清单").waitFor()
+    await page.goto(addr + "&view=ticket&ticket=" + ticket.id)
+    await page.getByText("请补充发布时间",{exact:true}).first().waitFor()
+    assert.equal(await page.locator("#ticket-detail button[value=approve]").count(),0)
+  }
   await post("login", user)
   await page.goto(addr + "&view=ticket&ticket=" + ticket.id)
   const sheet = page.locator("#ticket-detail")
@@ -76,6 +103,10 @@ test("edit a workflow to require review, return the first delivery, then approve
   await action("approve").waitFor()
   assert.equal(await action("accept").count(), 0)
   assert.equal((await post("client/poll", protocol, token)).job, null)
+  if (named) {
+    assert.equal(await action("approve").innerText(),"提交结果并交给 QA")
+    assert.equal(await sheet.locator("[name=note]").evaluate(el=>el.required),true)
+  }
   await sheet.locator("[name=note]").fill("补上交付时间")
   if (process.env.DUBHIVE_TEST_SHOTS) {
     await action("approve").scrollIntoViewIfNeeded()
@@ -98,4 +129,4 @@ test("edit a workflow to require review, return the first delivery, then approve
   assert.equal(board.tickets[0].status, "accepted")
   assert.deepEqual(board.assignments.map(a => [a.decision,a.reviewerId]), [["return",id],["approve",id],["accept",id]])
   assert.deepEqual(errors, [])
-})
+}

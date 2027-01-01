@@ -1,6 +1,6 @@
 import { check, current, field, id } from './data.js'
 
-const edits = ['name', 'visibility', 'definition']
+const edits = ['name', 'visibility', 'definition', 'sharedProjects']
 
 function encode(db, value) {
   check(value && typeof value === 'object' && !Array.isArray(value), '视图定义必须是 JSON 对象。')
@@ -20,21 +20,46 @@ export function createViews(db, access) {
     CHECK((scope='board' AND projectId IS NOT NULL) OR
       (scope IN ('projects','issues') AND projectId IS NULL AND visibility='private'))
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS view_audience (
+    viewId TEXT NOT NULL REFERENCES saved_views ON DELETE CASCADE,
+    project TEXT NOT NULL REFERENCES access_projects, PRIMARY KEY(viewId,project)
+  ) STRICT;
   CREATE INDEX IF NOT EXISTS views_owner ON saved_views(ownerId);
   CREATE INDEX IF NOT EXISTS views_shared ON saved_views(projectId) WHERE visibility='shared'`)
 
   // Project access also gates the author's own views. Definitions are opaque:
   // no saved filter can broaden the set of entities returned on the board.
-  const visible = `(ownerId=?1 OR visibility='shared') AND (projectId IS NULL OR projectId IN (
+  // A portfolio remains private unless the creator explicitly names the
+  // projects. A recipient must still be able to open *every* named project.
+  const audience = db.query('SELECT project FROM view_audience WHERE viewId=? ORDER BY project')
+  function expose(row) {
+    if (row && !row.projectId) {
+      const sharedProjects = audience.all(row.id).map(item=>item.project)
+      if (sharedProjects.length) return {...row,visibility:'shared',sharedProjects}
+    }
+    return row
+  }
+  const visible = `(ownerId=?1 OR visibility='shared' OR (
+    EXISTS(SELECT 1 FROM view_audience a WHERE a.viewId=saved_views.id)
+    AND NOT EXISTS(SELECT 1 FROM view_audience a WHERE a.viewId=saved_views.id
+      AND NOT EXISTS(SELECT 1 FROM access_effective_roles r WHERE r.userId=?1 AND r.projectId=a.project))
+    )) AND (projectId IS NULL OR projectId IN (
     SELECT projectId FROM access_effective_roles WHERE userId=?1))`
   const list = db.query(`SELECT * FROM saved_views WHERE ${visible} ORDER BY rowid`)
   const read = db.query(`SELECT * FROM saved_views WHERE id=?2 AND ${visible}`)
 
   function snapshot(userId) {
-    return list.all(userId).map(row => ({ ...row, definition: JSON.parse(row.definition), canEdit: row.ownerId === userId }))
+    return list.all(userId).map(expose).map(row => ({ ...row, definition: JSON.parse(row.definition), canEdit: row.ownerId === userId }))
   }
 
   function unshareDeparted() {
+    const stale = db.query(`SELECT DISTINCT v.id FROM saved_views v JOIN view_audience a ON a.viewId=v.id
+      WHERE NOT EXISTS (SELECT 1 FROM access_effective_roles r WHERE r.projectId=a.project
+        AND r.userId=v.ownerId AND r.role='owner')`).all()
+    for (const {id} of stale) {
+      db.query('DELETE FROM view_audience WHERE viewId=?').run(id)
+      db.query('UPDATE saved_views SET revision=revision+1 WHERE id=?').run(id)
+    }
     db.exec(`UPDATE saved_views SET visibility='private',revision=revision+1
       WHERE visibility='shared' AND NOT EXISTS (
         SELECT 1 FROM access_effective_roles r WHERE r.projectId=saved_views.projectId
@@ -43,7 +68,7 @@ export function createViews(db, access) {
 
   function command(user, key, remove, input, event) {
     check(user, '请先登录。', 401)
-    const previous = key && read.get(user.id, key)
+    const previous = key && expose(read.get(user.id, key))
     const keys = Object.keys(input)
     if (key) {
       check(previous, '找不到该视图。', 404)
@@ -64,8 +89,19 @@ export function createViews(db, access) {
     const viewId = key ?? id()
     const revision = (previous?.revision ?? 0) + 1
     const { projectId = null, visibility = 'private' } = { ...previous, ...input }
-    if (visibility === 'shared' || previous?.visibility === 'shared') {
-      check(projectId, '跨项目视图只能自己查看。')
+    const portfolio = !projectId && visibility==='shared'
+    const targets = portfolio ? input.sharedProjects ?? previous?.sharedProjects : []
+    check(portfolio || input.sharedProjects===undefined,'请先选择跨项目共享。')
+    if (portfolio) {
+      check(Array.isArray(targets) && targets.length>=2 && targets.length<=100 &&
+        targets.every(t=>typeof t==='string') && new Set(targets).size===targets.length,
+        '请选择 2 到 100 个不同项目。')
+      for (const p of targets) check(access.allowed(user.id,p,'manage'),'只能共享自己管理的项目。',403)
+    }
+    if (portfolio || previous?.sharedProjects) {
+      event.projects = [...new Set([...targets,...previous?.sharedProjects??[]])]
+      if (previous) db.query('DELETE FROM view_audience WHERE viewId=?').run(viewId)
+    } else if (visibility === 'shared' || previous?.visibility === 'shared') {
       check(access.allowed(user.id, projectId, 'manage'), '只有项目管理员可以共享视图。', 403)
       Object.assign(event, { project: projectId, action: 'views' })
     }
@@ -77,12 +113,13 @@ export function createViews(db, access) {
       const definition = previous && input.definition === undefined ? previous.definition : encode(db, input.definition)
       if (previous) {
         db.query('UPDATE saved_views SET name=?,visibility=?,definition=?,revision=? WHERE id=?')
-          .run(name, visibility, definition, revision, viewId)
+          .run(name, portfolio?'private':visibility, definition, revision, viewId)
       } else {
         db.query('INSERT INTO saved_views(id,scope,projectId,ownerId,name,visibility,revision,definition) VALUES(?,?,?,?,?,?,?,?)')
-          .run(viewId, input.scope, projectId, user.id, name, visibility, revision, definition)
+          .run(viewId, input.scope, projectId, user.id, name, portfolio?'private':visibility, revision, definition)
       }
     }
+    if (!remove) for (const p of targets) db.query('INSERT INTO view_audience VALUES(?,?)').run(viewId,p)
     return { id: viewId, revision }
   }
 

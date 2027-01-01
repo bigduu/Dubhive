@@ -3,6 +3,19 @@ import { appendRun } from './automation-store.js'
 import { createWaitConditions } from './wait-conditions.js'
 import { repair, bufferResult, configureRepair, nextDelivery, assertRepairBudget } from './ci-repair.js'
 
+import { CronExpressionParser } from 'cron-parser'
+
+function nextCron(rule) {
+  try {
+    new Intl.DateTimeFormat('en',{timeZone:rule.timezone})
+    const plan = CronExpressionParser.parse(rule.cron,{ tz:rule.timezone })
+    const times = Array.from({length:3},()=>plan.next().toDate().toISOString())
+    rule.upcoming = times
+    rule.nextAt = times[0]
+  } catch {
+    check(false,'Cron 或时区无效。请使用五段表达式和 IANA 时区。')
+  }
+}
 const periods = { hourly:3600000, daily:86400000, weekly:604800000 }
 const names = { children:'等待子工单验收', reply:'等待成员回复', ci:'等待 CI 通过' }
 const hookKind = r => r.kind === 'ci' || r.kind === 'webhook'
@@ -15,6 +28,7 @@ function future(value) {
 }
 function advance(rule) {
   // Fixed cadence anchored to the original time, with at most one catch-up.
+  if (rule.interval==='cron') return nextCron(rule)
   const period = periods[rule.interval]
   const start = Date.parse(rule.nextAt)
   const missed = Math.floor((Date.now() - start) / period)
@@ -50,10 +64,21 @@ export function createAutomations(db, store, access, work, layout, rules) {
       rule.name = field(input.name,'规则名称',120)
       rule.template = { title:field(template?.title,'工单标题',160), description:field(template?.description,'说明',4000,true),
         acceptance:field(template?.acceptance,'验收标准',2000) }
+      if (kind === 'webhook') {
+        rule.eventType=field(input.eventType,'事件类型',80,true)
+        check(/^[\w.:-]*$/.test(rule.eventType),'请使用字母、数字、点、横线、冒号或下划线。')
+      }
       if (kind === 'schedule') {
-        check(typeof input.interval === 'string' && Object.hasOwn(periods,input.interval),'请选择触发周期。')
         rule.interval = input.interval
-        rule.nextAt = future(input.nextAt)
+        if (rule.interval==='cron') {
+          rule.cron=field(input.cron,'Cron',120)
+          rule.timezone=field(input.timezone,'时区',80)
+          check(rule.cron.split(/\s+/).length===5 && /^[\d*,/ -]+$/.test(rule.cron),'请使用五段数字 Cron 表达式。')
+          nextCron(rule)
+        } else {
+          check(typeof input.interval === 'string' && Object.hasOwn(periods,input.interval),'请选择触发周期。')
+          rule.nextAt = future(input.nextAt)
+        }
       }
     } else {
       check(typeof kind === 'string' && Object.hasOwn(names,kind),'请选择有效的等待条件。')
@@ -77,30 +102,48 @@ export function createAutomations(db, store, access, work, layout, rules) {
     return rule
   }
 
-  function command(scope,route,input) {
+  function command(scope,route,input,bind) {
     const {projectId:p,user,permissions} = scope
     requireRole(permissions,'dispatch')
     let token
     const result = store.once(p,user.id,route,input,()=>{
       if (route === 'automations') {
         const rule = configure(scope,input)
+        if(input.connectionId !== undefined) {
+          check(rule.kind==='ci','只有 CI 等待可绑定仓库。')
+          bind(p,rule,input.connectionId)
+        }
         rules.save(p,rule)
-        if (hookKind(rule)) token = rules.rotate(rule)
+        if (hookKind(rule) && !rule.connectionId) token = rules.rotate(rule)
         return { id:rule.id }
       }
-      const match = /^automations\/([^/]+)\/(pause|resume|cancel|rotate)$/.exec(route)
+      const match = /^automations\/([^/]+)\/(pause|resume|cancel|rotate|edit|run)$/.exec(route)
       check(match,'找不到该操作。',404)
       const [,key,action] = match
       const rule = rules.get(p,key)
       if (recurring(rule) || rule.actor !== user.id) requireRole(permissions,'manage')
       current(rule.revision,input.revision)
       check(!['fired','cancelled'].includes(rule.status),'此规则已结束。',409)
-      if (action === 'cancel') {
+      if (action==='run' || action==='edit') {
+        check(recurring(rule),'只能操作定时或 Webhook 规则。',409)
+        if (action==='run') {
+          check(rule.status==='waiting' && !paused(p),'请先恢复规则和项目接单。',409)
+          const ticketId=fire(p,rule,context(p,rule))
+          return log(p,rule,'fired','手动执行，已派给「'+rule.targetName+'」',ticketId)
+        }
+        current(rule.actor,user.id)
+        current(rule.kind,input.kind)
+        const revised=configure(scope,input)
+        const {name,template,dispatch,targetName,interval,nextAt,cron,timezone,upcoming}=revised
+        Object.assign(rule,{name,template,dispatch,targetName,interval,nextAt,cron,timezone,upcoming,eventType:revised.eventType})
+        if(rule.status==='attention') rule.status='paused'
+        rule.reason=rule.status==='paused'?'已暂停':'等待触发'
+      } else if (action === 'cancel') {
         rule.status = 'cancelled'
         rule.reason = '已取消'
         rules.revoke(rule)
       } else if (action === 'rotate') {
-        check(hookKind(rule) && (recurring(rule) || rule.status === 'waiting'),'此规则没有可用的 Webhook。',409)
+        check(!rule.connectionId && hookKind(rule) && (recurring(rule) || rule.status === 'waiting'),'此规则没有可用的 Webhook。',409)
         token = rules.rotate(rule)
       } else {
         check(recurring(rule),'等待条件不支持暂停或恢复。')
@@ -224,8 +267,11 @@ export function createAutomations(db, store, access, work, layout, rules) {
   }
   const receive = db.transaction((key,auth,input)=>{
     const {project:p,rule} = rules.lookup(key,auth)
+    return {project:p,result:signal(p,rule,input)}
+  })
+  function signal(p,rule,input) {
     const ci = rule.kind === 'ci'
-    const fields = ci ? ['eventId','sha','status','runUrl'] : ['eventId']
+    const fields = ci ? ['eventId','sha','status','runUrl'] : ['eventId','eventType']
     check(Object.keys(input).every(k=>fields.includes(k)),'Webhook 包含未授权字段。')
     if (ci) {
       if (input.runUrl !== undefined) check(typeof input.runUrl === 'string' &&
@@ -233,12 +279,16 @@ export function createAutomations(db, store, access, work, layout, rules) {
         '无效的 GitHub Actions 运行地址。')
       check(['success','failure','pending'].includes(input.status),'CI 状态无效。')
     }
+    if(input.eventType!==undefined)
+      check(typeof input.eventType==='string' && /^[\w.:-]{1,80}$/.test(input.eventType),'无效事件类型。')
     const result = rules.once(rule,input,()=>{
       if (ci && rule.phase !== 'repairing') current(rule.sha,input.sha)
       if (rule.status === 'paused' || (paused(p) && rule.status === 'waiting')) {
         return log(p,rule,'ignored','已暂停，本次事件不执行。',undefined,input.eventId)
       }
       current(rule.status,'waiting')
+      if(rule.eventType && input.eventType!==rule.eventType)
+        return log(p,rule,'ignored','事件类型不符合规则，未派工。',undefined,input.eventId)
       if (repair(rule) && rule.phase === 'repairing') {
         context(p,rule)
         check(rule.deadline > now(),'等待已超时。',409)
@@ -248,7 +298,7 @@ export function createAutomations(db, store, access, work, layout, rules) {
       }
       return evaluate(p,rule,{eventId:input.eventId,ciStatus:input.status,runUrl:input.runUrl})
     })
-    return { project:p,result }
-  })
-  return { snapshot,command,receive,tick,recheck,due:rules.due }
+    return result
+  }
+  return { signal,snapshot,command,receive,tick,recheck,due:rules.due }
 }

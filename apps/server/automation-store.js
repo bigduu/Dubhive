@@ -63,7 +63,7 @@ export function automationStore(db) {
     once(rule, input, handle) {
       const { eventId, sha, status } = input
       check(typeof eventId === 'string' && /^[a-zA-Z0-9._:/-]{1,160}$/.test(eventId), '请提供唯一事件编号。')
-      const hash = digest(JSON.stringify(input.runUrl ? [sha,status,input.runUrl] : [sha,status]))
+      const hash = digest(JSON.stringify(input.eventType ? [input.eventType] : input.runUrl ? [sha,status,input.runUrl] : [sha,status]))
       const previous = receipt.get(rule.id,eventId)
       if (previous) {
         check(previous.fingerprint === hash, '此前的事件编号已关联其他结果。',409)

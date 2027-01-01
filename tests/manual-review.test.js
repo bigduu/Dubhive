@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createServer } from '../apps/server/index.js'
 import { connection } from './http.js'
 
-async function fixture(git = true) {
+async function fixture(git = true, named = false) {
   const home = mkdtempSync(join(tmpdir(), 'dubhive-review-'))
   let app = createServer({ home, port: 0 })
   const server = { get url() { return app.url } }
@@ -37,6 +37,12 @@ async function fixture(git = true) {
   }
   const reviewer = await grant('reviewer')
   const dispatcher = await grant('dispatcher')
+  if (named) {
+    const extra = { boardStage:'实现', humanStep:{ name:'发布清单', instructions:'提供版本号', memberId:reviewer.id } }
+    const updated = await post('workflows',{ id:flow.id,revision:flow.revision,name:flow.name,
+      steps:[{ ...flow.steps[0],...extra },flow.steps[1]] })
+    Object.assign(flow,updated)
+  }
   const plan = { workflowId: flow.id, workflowRevision: flow.revision, version: 1, operationId: 'dispatch' }
   await dispatcher.send('dispatch', plan)
   const { client } = connection(server, token)
@@ -60,7 +66,7 @@ async function fixture(git = true) {
     const [row] = (await board()).tickets
     return { assignmentId: row.assignmentId, version: row.version, operationId: crypto.randomUUID(), decision, note }
   }
-  return { post, poll, board, complete, vote, reviewer, dispatcher, bot, flow,
+  return { post, poll, board, complete, vote, reviewer, dispatcher, bot, flow, route,
     async restart() { await app.stop(); app = createServer({ home, port: 0 }) },
     async [Symbol.asyncDispose]() { await app.stop(); rmSync(home, { recursive: true, force: true }) } }
 }
@@ -150,4 +156,57 @@ test('re-enabling a workflow does not grant a suspended review permission to lau
   await reviewer.send('review', await vote('approve'), 409)
   expect((await board()).assignments[0]).toMatchObject({ pendingReview: true, handoffStopped: true })
   expect(await poll()).toBeNull()
+})
+
+test('business stages follow the pinned execution, a named handoff carries a mandatory work product into QA',async()=>{
+  await using f = await fixture(true,true)
+  const { board, poll, complete, post, reviewer, vote, route } = f
+  expect((await board()).workIndex[0]).toMatchObject({ workflowStage:'实现',stepNumber:0 })
+  const job = await poll()
+  await complete(job,'b')
+  await f.restart()
+  const state = await board()
+  expect(state.workIndex[0]).toMatchObject({ humanStage:'发布清单', handlerId:reviewer.id, pendingReview:true })
+  expect(state.reviews).toHaveLength(0)
+  expect(await poll()).toBeNull()
+  await post(route+'review',await vote('approve','代交'),403)
+  await reviewer.send('review',await vote('approve',' '),400)
+  await reviewer.send('review',await vote('accept'),409)
+  await post(route+'order',{version:state.tickets[0].version,columnId:'accepted'},409)
+  expect(await poll()).toBeNull()
+  const decision = await vote('approve','版本 2.4')
+  await reviewer.send('review',decision)
+  await reviewer.send('review',decision)
+  const check = await poll()
+  expect(check.prompt).toContain('版本 2.4')
+  expect(check.prompt).toContain('发布清单')
+  expect((await board()).workIndex[0]).toMatchObject({workflowStage:'QA',stepNumber:1})
+  await complete(check,'b')
+  expect((await board()).reviews).toHaveLength(1)
+  await reviewer.send('review',await vote('accept'))
+  expect((await board()).tickets[0].status).toBe('accepted')
+})
+
+test('step validation, frozen labels and a revoked human handler never silently dispatch the next agent',async()=>{
+  await using f = await fixture(false,true)
+  const { board, poll, complete, post, reviewer, dispatcher, vote, flow, route } = f
+  const [first,last] = flow.steps
+  const {memberName, ...humanStep} = first.humanStep
+  const save = (extra,status) => post('workflows',{id:flow.id,name:flow.name,revision:flow.revision,
+    steps:[{...first,humanStep,boardStage:'新的阶段',...extra},last]},status)
+  await save({boardStage:' '},400)
+  await save({humanStep:{...humanStep,memberId:dispatcher.id}},409)
+  await save({reviewRequired:false},400)
+  await save({humanStep:{...humanStep,memberName:'伪造'}},400)
+  const job = await poll()
+  await save({})
+  expect((await board()).workIndex[0].workflowStage).toBe('实现')
+  await complete(job,'b')
+  const grant = { subjectType:'user',subjectId:reviewer.id }
+  await post('grants',{...grant,role:'viewer'})
+  await post('grants',{...grant,role:'reviewer'})
+  await reviewer.send('review',await vote('approve','重新授权后代交'),409)
+  expect(await poll()).toBeNull()
+  await post(route+'review',await vote('rework','重新分配'))
+  expect((await board()).tickets[0].status).toBe('backlog')
 })

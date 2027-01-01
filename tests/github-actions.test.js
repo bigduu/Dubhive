@@ -10,7 +10,7 @@ const run = {
 }
 const payload = { repository:repo, action:'completed', workflow_run:run }
 
-async function scenario(handle, statuses = []) {
+async function scenario(handle, statuses = [], project=false) {
   const calls = [], logs = []
   const dub = Bun.serve({
     hostname:'127.0.0.1',port:0,
@@ -19,7 +19,7 @@ async function scenario(handle, statuses = []) {
       return Response.json({ private:'do not forward' },{ status:statuses.shift() ?? 200 })
     },
   })
-  const path = '/api/hooks/' + crypto.randomUUID()
+  const path = (project?'/api/links/':'/api/hooks/') + crypto.randomUUID()
   const token = randomBytes(32).toString('base64url')
   const secret = randomBytes(32).toString('hex')
   const env = {
@@ -85,3 +85,14 @@ test('rejected signals do not retry permanent errors or send credentials to alte
       { DUBHIVE_HOOK_URL:env.DUBHIVE_HOOK_URL.replace('127.0.0.1','example.org') }])
       expect(() => startGitHubActions({...env,...patch})).toThrow()
   },[409]))
+
+test('project adapter adds verified branch, rejects forks and relays signed PR state',()=>scenario(async({send,calls})=>{
+  expect(await send()).toBe(200)
+  expect(calls[0].body).toMatchObject({repo:repo.full_name,workflow:run.path,branch:run.head_branch})
+  const head={sha:run.head_sha,ref:run.head_branch,repo}
+  const pr={number:8,head,state:'closed',merged:true,updated_at:new Date().toISOString()}
+  const push=p=>send({repository:repo,pull_request:p},'pull_request')
+  expect(await push({...pr,head:{...head,repo:{full_name:'fork/demo'}}})).toBe(204)
+  expect(await push(pr)).toBe(200)
+  expect(calls[1].body).toMatchObject({type:'pull_request',number:8,state:'merged',sha:head.sha})
+},[],true))

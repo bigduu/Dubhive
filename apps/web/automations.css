@@ -62,3 +62,12 @@ dialog.wide.automation-editor { width: min(850px,95vw); }
   .auto-setup .stack + .stack { padding: 0; border: 0; }
   .auto-times { grid-template-columns: minmax(0,1fr); }
 }
+
+.project-tools {max-width:1000px;margin:20px auto;padding:0 16px;display:grid;gap:18px}
+.project-tools .auto-section {display:grid;gap:7px;border-top:1px solid var(--line);padding-top:16px}
+.project-tools .auto-row {min-height:65px;padding:10px}
+.usage-line {display:grid;grid-template-columns:2fr .7fr 1.25fr 1fr 1.3fr 1.25fr;gap:10px;align-items:center;padding:14px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.usage-errors summary {cursor:pointer;list-style:none;background:var(--hover)}
+.usage-errors summary .usage-line span:first-child:before {content:"› ";color:var(--muted)}
+.usage-errors[open] summary .usage-line span:first-child:before {content:"⌄ "}
+.usage-errors button {display:flex;margin:4px}

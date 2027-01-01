@@ -66,6 +66,7 @@ export const tags = row => row.labels?.length ? h("span","view-tags",row.labels.
 const missing = () => h("span","view-missing","—")
 function cell(r,key,mark) {
   if (key==="name") return h("span","project-name",mark(r),h("strong","truncate",r.name))
+  if (key==="stage") return r.stageName
   if (key==="title") return h("strong","truncate",r.title)
   if (key==="status") return mark?phase(r.status):statusLabel(r)
   if (key==="number") return h("code","",r.code)
@@ -145,6 +146,7 @@ export function workRows(ctx,items) {
     return h("div","index-item",h("button",{type:"button",className:"compact-issue index-row","data-ticket":r.id,title:r.title,onclick:e=>ctx.openTicket(r,ctx.tab,e)},
       h("code","",r.code),statusLabel(r),shown("priority") && r.priority!=="none" && priority(r.priority),title,
       shown("childCount") && r.childCount>0 && h("small","",icon("stack"),r.childAccepted+"/"+r.childCount),
+      m.local && (ctx.board.ticketFields || []).map(f=>shown(f.id) && r[f.id] && h("span",{className:"truncate row-goal",title:f.name+" · "+r[f.id]},r[f.id])),
       shown("labels") && tags(r),shown("startDate") && r.startDate && h("time","",r.startDate),
       shown("dueDate") && due(r),shown("project") && h("span","truncate row-project",r.project),
       shown("goal") && r.goalTitle && h("span","truncate row-goal",r.goalTitle),

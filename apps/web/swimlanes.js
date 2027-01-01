@@ -3,7 +3,7 @@ import { priorities, priority } from "./project-profile.js"
 import { editTicket, receipt } from "./ticket-edit.js"
 import { laneControls } from "./columns.js"
 
-const groups = [["assignee", "负责人 / 智能体"], ["bot", "执行智能体"], ["priority", "优先级"], ["goal", "目标"], ["parent","父工单"]]
+const groups = [["assignee", "负责人 / 智能体"], ["stage","流程阶段"], ["bot", "执行智能体"], ["priority", "优先级"], ["goal", "目标"], ["parent","父工单"]]
 
 export function swimControl(ctx, draw) {
   const { board, filters } = ctx
@@ -37,6 +37,8 @@ function groupRows(board, columns, group) {
   const assignments = new Map(board.assignments.map(a => [a.id, a]))
   const members = new Set(board.members?.map(m => m.id))
   function groupFor(ticket) {
+    if (group === "stage") return row(ticket.stage || "empty", ticket.stageName || "暂无工单",
+      "workflow", ticket.stageRank ?? 0)
     if (group === "parent") {
       return ticket.parentId ? row(ticket.parentId,ticket.parentTitle,"stack",1,{parentId:ticket.parentId}) :
         row("none","无父工单","stack",0,{parentId:null})
@@ -58,7 +60,7 @@ function groupRows(board, columns, group) {
     return group === "bot" ? row("none", "无执行智能体", "bot", 0, {})
       : row("none", "未指派", "person", 0, { assigneeId: null })
   }
-  if (group !== "priority") groupFor({ status: "backlog" })
+  if (group !== "priority" && group !== "stage") groupFor({ status: "backlog" })
   columns.forEach((column, i) => {
     for (const ticket of column.cards) {
       const target = groupFor(ticket)
@@ -106,7 +108,8 @@ export function swimBoard(ctx, columns, heading, cards) {
       } }, icon("right"), row.glyph ? [icon(row.glyph), h("strong", "truncate", row.name)] : priority(row.id),
     h("span", "hint", String(row.count)))
     for (const column of row.cells) {
-      column.changeRow = (item, id) => changeRow(ctx, item, rows.find(r => r.id === id))
+      column.changeRow = (item, id) => state.group === "stage" ?
+        { error: "流程阶段跟随真实交付自动更新。" } : changeRow(ctx, item, rows.find(r => r.id === id))
       const add = ctx.can("dispatch") && column.stage === "backlog" && row.defaults &&
         tool("在「" + row.name + "」添加工单", "plus", () => editTicket(ctx, null, { ...row.defaults, columnId: column.id }))
       cells.append(h("div", { className: "lane " + column.stage, "data-lane": column.id, "data-row": row.id },

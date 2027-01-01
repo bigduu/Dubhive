@@ -6,7 +6,7 @@ function configure(env) {
   const port = Number(env.PORT ?? 43951)
   const url = URL.parse(endpoint)
   if (!url || url.username || url.password || url.hash || url.search ||
-      !/^\/api\/hooks\/[a-f0-9-]{36}$/.test(url.pathname) ||
+      !/^\/api\/(?:hooks|links)\/[a-f0-9-]{36}$/.test(url.pathname) ||
       !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname))))
     throw new Error('DUBHIVE_HOOK_URL must be a local or HTTPS DubHive hook')
   if (!/^[\w-]{43}$/.test(token) || !secret || secret.length < 32 || secret === token)
@@ -71,10 +71,24 @@ export function startGitHubActions(env = process.env, log = console.info) {
       if (!authentic(raw,request.headers.get('x-hub-signature-256'),config.secret)) return reply(401)
       const kind = request.headers.get('x-github-event')
       if (kind === 'ping') return reply(200)
-      if (kind !== 'workflow_run') return reply(204)
+      const project = config.url.pathname.startsWith('/api/links/')
+      if (kind !== 'workflow_run' && !(project && kind === 'pull_request')) return reply(204)
       let payload
       try { payload = JSON.parse(raw.toString('utf8')) } catch { return reply(400) }
-      const event = signal(payload,config)
+      let event = signal(payload,config)
+      if(project && kind==='workflow_run' && event) {
+        Object.assign(event,{repo:config.repo,workflow:config.path,branch:payload.workflow_run.head_branch})
+      } else if(kind==='pull_request') {
+        const pr = payload?.pull_request
+        const matches = repo=>repo?.full_name?.toLowerCase()===config.repo.toLowerCase()
+        if(!matches(payload?.repository) || !matches(pr?.head?.repo) || !positive(pr.number) ||
+          typeof pr.head.ref!=='string' || !pr.head.ref.startsWith(config.prefix) ||
+          !/^[0-9a-f]{40}$/.test(pr.head.sha) || !['open','closed'].includes(pr.state) ||
+          !positive(Date.parse(pr.updated_at))) return reply(204)
+        event = {type:'pull_request', repo:config.repo, branch:pr.head.ref, sha:pr.head.sha,
+          number:pr.number, updated:Date.parse(pr.updated_at), state:pr.merged?'merged':pr.state,
+          eventId:'pr:'+pr.number+':'+Date.parse(pr.updated_at)+':'+pr.head.sha+':'+pr.state}
+      }
       if (!event) return reply(204)
       const status = await deliver(config,event)
       log(event.eventId,event.sha,event.status,'DubHive HTTP',status)

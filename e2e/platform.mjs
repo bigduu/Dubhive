@@ -151,7 +151,7 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
     await input('title').fill(title);
     await input('content').fill(content);
     await submit();
-    await page.getByText(title).waitFor();
+    await page.locator(".kb-preview").getByText(title).waitFor();
   }
 
   await tab('board');

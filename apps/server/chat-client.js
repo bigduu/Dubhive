@@ -1,4 +1,5 @@
 import { check, current, field, now } from './data.js'
+import { publishAssistance } from './collaboration.js'
 import { bindSession } from './threads.js'
 import { progressSnapshot } from './progress.js'
 
@@ -29,6 +30,10 @@ export function createChatClient(db, store, work, access, { authorized, paused }
       if (turn.progress) delete turn.progress.preview
     }
     store.put(p, 'chat-turn', turn)
+    if (turn.assist) {
+      if (!live(turn)) publishAssistance(store,p,turn)
+      return ok
+    }
     const chat = store.get(p, 'chat', turn.chatId)
     current(chat.lastId, turn.id)
     store.put(p, 'chat', { ...chat, revision:chat.revision + (status ? 1 : 0),
@@ -67,7 +72,7 @@ export function createChatClient(db, store, work, access, { authorized, paused }
     if (!ready || (t.harnessId && !b.harnesses && t.harnessId !== device.defaultHarnessId)) return { job:null }
     const job = { id:t.id, projectId:p, generation:t.generation, started:!!t.claimId }
     return { job:t.cancelled ? { ...job, revoked:true, stopRequested:true, prompt:'', skills:[], mcp:[] } :
-      { ...job, thread:t.thread, nativeSessions:true, retainSession:true, harnessId:t.harnessId,
+      { ...job, thread:t.thread, nativeSessions:true, retainSession:!t.assist, harnessId:t.harnessId,
         prompt:t.prompt, skills:t.skills, mcp:t.mcp } }
   }
 
@@ -80,8 +85,8 @@ export function createChatClient(db, store, work, access, { authorized, paused }
       return work.client(operation, auth, b)
     }
     // Neither message text nor tool events are broadcast to the project feed.
-    delete event.project
     const t = store.get(p,'chat-turn',b.id)
+    if (!t.assist) delete event.project
     check(t.deviceId === device.id, '没有此对话请求。',404)
     current(t.generation,b.generation)
     const claimId = field(b.claimId, '领取编号',160)

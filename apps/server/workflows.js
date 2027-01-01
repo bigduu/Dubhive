@@ -33,7 +33,7 @@ const presets = [
 // Projects have non-empty IDs. Only explicitly published templates use this namespace.
 const space = ''
 const documentKeys = ['operationId', 'id', 'revision', 'name', 'steps', 'maxReworks']
-const stepKeys = ['name', 'instructions', 'mode', 'onFailure', 'reviewRequired']
+const stepKeys = ['name', 'instructions', 'mode', 'onFailure', 'reviewRequired', 'boardStage', 'humanStep']
 const resourceId = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i
 
 function fields(data, allowed) {
@@ -47,14 +47,34 @@ function nameOf(value) {
   return name
 }
 
-export function createWorkflows(store) {
+export function createWorkflows(store, db) {
+  // A named human interlude requires a work product. Like an approval, only
+  // a current project reviewer can release it to the next agent.
+  const reviewers = db?.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r
+    ON r.userId=u.id WHERE r.projectId=? AND r.role IN ('owner','reviewer') ORDER BY u.name,u.id`)
+  function verifyHuman(p, key) {
+    const member = reviewers?.all(p).find(row => row.id === key)
+    check(member, '请选择当前项目中有验收权限的人工处理人。',409)
+    return member
+  }
+
+  function humanStep(p, value, publish) {
+    fields(value, publish ? ['name','instructions'] : ['name','instructions','memberId'])
+    const result = { name:nameOf(value.name), instructions:field(value.instructions,'人工处理要求',2000) }
+    if (!publish) {
+      const member = verifyHuman(p, field(value.memberId,'人工处理人',64))
+      Object.assign(result,{ memberId:member.id, memberName:member.name })
+    }
+    return result
+  }
   function settings(p) {
     const row = p && store.all(p, 'workflow-settings')[0]
     return { revision: row?.revision ?? 0, defaultId: row?.defaultId ?? null }
   }
 
-  function snapshot(p) {
+  function snapshot(p, manage = false) {
     return {
+      ...(p && manage && reviewers && { workflowReviewers:reviewers.all(p) }),
       workflowTemplates: p ? [...structuredClone(presets), ...store.all(space, 'workflow-template')] : [],
       workflows: p ? store.all(p, 'workflow') : [],
       workflowSettings: settings(p),
@@ -65,6 +85,7 @@ export function createWorkflows(store) {
     check(!flow.disabled, '工作流已停用。', 409)
     let repo
     for (const step of flow.steps) {
+      if (step.humanStep) verifyHuman(p,step.humanStep.memberId)
       const bot = store.get(p, 'bot', step.botId)
       current(bot.revision, step.botRevision)
       check(bot.deviceId, '请为每个步骤选择已绑定设备的智能体。', 409)
@@ -113,6 +134,11 @@ export function createWorkflows(store) {
     const steps = list(data.steps, '步骤', 8).map(item => {
       fields(item, publish ? stepKeys : [...stepKeys, 'botId', 'botRevision'])
       const step = { name: nameOf(item.name), instructions: field(item.instructions, '步骤说明', 2000, true) }
+      if (item.boardStage !== undefined) step.boardStage = nameOf(item.boardStage)
+      if (item.humanStep !== undefined) {
+        check(item.reviewRequired === true,'人工处理步骤须等待处理结果。')
+        step.humanStep = humanStep(p,item.humanStep,publish)
+      }
       if (item.mode !== undefined) {
         check(['text', 'write', 'read', 'test'].includes(item.mode), '步骤模式无效。')
         step.mode = item.mode

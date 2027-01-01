@@ -71,6 +71,7 @@ export function ticketProperties(ctx, ticket) {
       button("未分配", "bot", assign, "resource unassigned")
       : "未分配"),
     item("项目", link(p.name, "folder", "overview")),
+    (b.ticketFields || []).map(f=>edit(f.name,f.id,h("span",{className:"truncate", title:ticket.attributes?.[f.id]}, ticket.attributes?.[f.id] || "未设置"))),
     artifactShortcut(ctx, ticket),
     human ? item("交付方式", "人工交付") :
       item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),

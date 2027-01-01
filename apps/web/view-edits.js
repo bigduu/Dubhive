@@ -2,6 +2,19 @@ import { button, field, h, hint, select, submit, tool } from "./ui.js"
 import { priorities } from "./project-profile.js"
 import { receipt } from "./ticket-edit.js"
 
+let undo
+function undoButton(ctx) {
+  const record = undo
+  if (!record || record.actor !== ctx.board.user.id || (ctx.view.model.local && !record.projects.includes(ctx.board.projectId))) return null
+  const op = receipt()
+  return button("撤销上次编辑", "back", ()=>ctx.dialog({
+    title:"撤销"+fields[record.key]+"更改", eyebrow:record.changed+" 张工单 · "+record.projects.length+" 个项目",
+    fields:[hint("仅恢复修改前的字段值，不会重新启动智能分配。如有工单已变化，整批保留现状。")],
+    actions:[submit("确认撤销")],
+    onSubmit:()=>({...op("/tickets/undo",{undo:record.undo}),success:"已撤销工单更改",after:()=>{undo=null}}),
+  }),"quiet","undo-table-edit")
+}
+
 const fields = { priority:"优先级",startDate:"开始日期",dueDate:"截止日期",labels:"标签",assigneeId:"负责人",goalId:"目标" }
 export const editableCells = { priority:"priority",startDate:"startDate",dueDate:"dueDate",labels:"labels",assignee:"assigneeId",goal:"goalId" }
 function cellEditor(ctx,items,initial) {
@@ -19,8 +32,17 @@ function cellEditor(ctx,items,initial) {
         [["","未归类"],...ctx.board.goals.map(g=>[g.id,g.title])]
       control.replaceChildren(select(title,"next",opts,original || "",false))
     } else if (key==="labels") {
-      control.replaceChildren(field("标签","next",{value:original?.join("，"),optional:true,placeholder:"用逗号分隔，留空将清除标签"}),
-        !row ? hint("将替换所选工单的全部标签。"):h("span"))
+      const mode = select("标签操作","labelMode",[["add","添加"],["remove","移除"],["replace","全部替换"]],row?"replace":"add")
+      const tags = field("标签","next",{value:original?.join("，"),optional:true,placeholder:"多个标签用逗号分隔"})
+      const info = hint("")
+      function explain() {
+        const replace=mode.lastChild.value==="replace"
+        tags.lastChild.required=!replace
+        info.textContent=replace?"替换所有标签，留空将清除全部标签。":"保留其他标签。"
+      }
+      mode.lastChild.onchange=explain
+      explain()
+      control.replaceChildren(!row && mode,tags,info)
     } else control.replaceChildren(field(title,"next",{type:"date",value:original||"",optional:true}))
   }
   what.lastChild.onchange=set
@@ -39,7 +61,8 @@ function cellEditor(ctx,items,initial) {
       const key=initial || form.get("key")
       const text=form.get("next")
       const value=key==="labels"?[...new Set(text.split(/[,，]/).map(x=>x.trim()).filter(Boolean))]:text || null
-      return {...op("/tickets/edit",{rows,key,value}),success:"已更新 "+rows.length+" 张工单"}
+      return {...op("/tickets/edit",{rows,key,value,offerUndo:true,...(form.has("labelMode") && {labelMode:form.get("labelMode")})}),success:"已更新 "+rows.length+" 张工单",
+        after:result=>{if (result.undo) undo={...result,actor:ctx.board.user.id,key,projects:[...new Set(rows.map(r=>r.projectId))]}}}
     }
   })
 }
@@ -94,7 +117,7 @@ export function tableTools(ctx,items,table) {
     anchor.click()
     setTimeout(()=>URL.revokeObjectURL(url),1500)
   }
-  const controls=h("div","table-actions",count,cancel,edit,h("span","grow"),button("导出 CSV","download",exportRows,"quiet"))
+  const controls=h("div","table-actions",count,cancel,edit,!m.project && undoButton(ctx),h("span","grow"),button("导出 CSV","download",exportRows,"quiet"))
   refresh()
   function action(r,k) {
     const key=editableCells[k]

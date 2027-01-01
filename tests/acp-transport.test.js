@@ -47,7 +47,8 @@ for await (const line of createInterface({input:process.stdin})) {
     process.stdout.write(Buffer.concat([Buffer.from(done), stale.subarray(0, split)]));
     continue;
   }
-  emit({id,result:{sessionId:sid,stopReason:'end_turn'}});
+  const usage=input==='metered'?{totalTokens:321,cost:{amount:1.2,currency:'USD'}}:input==='missing'?{totalTokens:-1}:undefined;
+  emit({id,result:{sessionId:sid,stopReason:'end_turn',usage}});
   if (input === 'done') process.exit(0);
   update(chunk('late'));
   if (input === 'idle') setTimeout(() => process.exit(0), 30);
@@ -239,3 +240,10 @@ test('close before use is inert and final shutdown retires Unix launcher childre
   await f.conversation.close();
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });
+
+test('ACP accepts reported turn costs and leaves missing usage unknown', async()=>{
+  await using f=fixture()
+  const metered=await f.conversation.prompt('metered')
+  assert.deepEqual(metered.usage,{totalTokens:321,cost:{amount:1.2,currency:'USD'}})
+  assert.equal((await f.conversation.prompt('missing')).usage,undefined)
+})

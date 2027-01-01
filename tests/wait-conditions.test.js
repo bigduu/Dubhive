@@ -177,7 +177,7 @@ test('CI binds the reviewed head and resumes the original writer after QA, never
   expect((await f.board()).assignments).toHaveLength(3)
 })
 
-async function repairFixture(withReview = false) {
+async function repairFixture(withReview = false,projectLink = false) {
   const f = await fixture(true)
   const steps = [{...f.dispatch,mode:'write',name:'开发',reviewRequired:withReview}]
   if (withReview) steps.push({...f.dispatch,mode:'test',name:'QA',onFailure:0})
@@ -206,9 +206,12 @@ async function repairFixture(withReview = false) {
     await deliver(await f.poll(),sha)
   }
   const [review] = (await f.board()).tickets
-  const {id,token} = await f.wait(review,{ kind:'ci',ciMode:'repair',sha })
-  const hook = connection(f.server,token)
-  const send = (input,status) => hook.request('hooks/'+id,input,status)
+  const link=projectLink && await f.post('connections',{action:'create',name:'源仓库',kind:'github',
+    repo:'demo/repo',workflow:'.github/workflows/test.yml',alias:'source',prefix:'ci/'})
+  const {id,token} = await f.wait(review,{ kind:'ci',ciMode:'repair',sha,...(link&&{connectionId:link.id}) })
+  if(link) expect(token).toBeUndefined()
+  const hook = connection(f.server,link?link.token:token)
+  const send = (input,status) => hook.request(link?'links/'+link.id:'hooks/'+id,input,status)
   const failure = {eventId:'github:1:1',sha,status:'failure',runUrl:'https://github.com/demo/repo/actions/runs/1'}
   async function accept(status) {
     const [latest] = (await f.board()).tickets
@@ -300,6 +303,40 @@ test('early green for the replacement commit survives restart without skipping h
   expect((await f.rule(f.id)).status).toBe('waiting')
   await f.deliver(qa,sha)
   expect(await f.rule(f.id)).toMatchObject({status:'fired',sha,ciStatus:'success'})
+  expect((await f.board()).tickets[0].status).toBe('review')
+  await f.accept()
+})
+
+test('project GitHub callbacks require the bound branch, workflow and commit, then route revisions and PRs',async()=>{
+  await using f=await repairFixture(false,true)
+  const event={...f.failure,repo:'demo/repo',branch:'ci/'+f.first.git.runId,workflow:'.github/workflows/test.yml'}
+  for(const change of [{repo:'demo/else'},{branch:'ci/other'},{workflow:'other'},{sha:'0'.repeat(40)}])
+    await f.send({...event,...change},409)
+  await f.send(event)
+  const next=await f.poll()
+  expect(next.thread.previousId).toBe(f.first.id)
+  const sha='d'.repeat(40)
+  await f.deliver(next,sha)
+  await f.restart()
+  expect((await f.send(event)).duplicate).toBe(true)
+  const read=await f.post('connections',{action:'create',kind:'read',name:'发布查验'})
+  const lookup=async()=>(await connection(f.server,read.token).request('links/'+read.id,{action:'get',ticketId:f.ticket.id})).tickets[0]
+  const ci=(await lookup()).ci
+  expect(ci).toMatchObject({repo:event.repo,branch:event.branch,sha,alias:'source'})
+  const {publish}=await import('../apps/manage/publish.js')
+  const args={mirror:'/tmp/test',repo:ci.repo,branch:ci.branch,sha}
+  const calls=[]
+  const run=(file,argv)=>{calls.push(argv);return argv.includes('rev-parse')?sha:'https://github.com/demo/repo.git'}
+  expect(()=>publish(ci,{...args,sha:'a'.repeat(40)},run)).toThrow()
+  expect(calls).toHaveLength(0)
+  publish(ci,args,run)
+  expect(calls.at(-1).at(-1)).toBe(sha+':refs/heads/'+ci.branch)
+  await f.send({...event,eventId:'github:2:1',sha,status:'success'})
+  expect((await lookup()).ci).toBeUndefined()
+  const pull={type:'pull_request',repo:event.repo,branch:event.branch,eventId:'pr:12',number:12,updated:Date.now(),sha,state:'open'}
+  await f.send(pull)
+  await f.send({...pull,eventId:'pr:13',state:'merged',updated:pull.updated+1})
+  expect((await f.board()).pulls[0]).toMatchObject({ticketId:f.ticket.id,state:'merged',sha})
   expect((await f.board()).tickets[0].status).toBe('review')
   await f.accept()
 })

@@ -1,10 +1,11 @@
 import { check, distinct, field, id, list, now } from './data.js'
+import { ticketFields } from './ticket-fields.js'
 import { date, priorities } from './projects.js'
 
-const labels = { title: '标题', description: '说明', acceptance: '验收标准', goalId: '目标', parentId: '父工单',
+const labels = { attributes: '自定义属性', title: '标题', description: '说明', acceptance: '验收标准', goalId: '目标', parentId: '父工单',
   assigneeId: '负责人', priority: '优先级', startDate: '开始日期', dueDate: '截止日期', labels: '标签', dependencyIds: '前置工单' }
 const defaults = { assigneeId: null, assigneeName: null, parentId: null, startDate: null, dueDate: null,
-  labels: [], dependencyIds: [], priority: 'none' }
+  attributes: {}, labels: [], dependencyIds: [], priority: 'none' }
 const titleLimit = 160
 
 function titleFromDescription(description) {
@@ -155,7 +156,7 @@ export function createTickets(db, store) {
     const description = field(data.description, '任务描述', 4000, true)
     const canInferTitle = !previous && !!description
     const title = field(data.title, '工单标题', titleLimit, canInferTitle) || titleFromDescription(description)
-    const values = { title, description, acceptance: field(data.acceptance, '验收标准', 2000, true),
+    const values = { attributes: ticketFields(store, p, data.attributes), title, description, acceptance: field(data.acceptance, '验收标准', 2000, true),
       priority: data.priority, startDate, dueDate, labels: tags, goalId: goal?.id ?? null, assigneeId: data.assigneeId,
       assigneeName: assignee?.name ?? null, parentId: data.parentId, dependencyIds: dependencies(p, ticketId, data.dependencyIds) }
     let ticket

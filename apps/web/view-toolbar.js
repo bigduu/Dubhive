@@ -2,6 +2,7 @@ import { button, h, icon, select, tool } from "./ui.js"
 import { filterControls, floating } from "./view-filters.js"
 import { defaultDirection, shape, visibleRows, workScopes } from "./view-model.js"
 import { saveView, viewActions } from "./saved-views.js"
+import { fieldSettings } from "./ticket-fields.js"
 import { dismiss } from "./popup.js"
 
 const toggle = (list,id) => list.includes(id) ? list.filter(k=>k!==id) : [...list,id]
@@ -51,6 +52,7 @@ function displayMenu(ctx,change) {
   menu.append(h("div","view-layouts",modes))
   if (m.tab==="issues") menu.append(line("范围",field("工单范围","base",workScopes,"base")))
   if (v.mode!=="timeline") menu.append(line(groupTitle,groupsControl))
+  if (!p && board && v.boardGroup==="stage") menu.append(h("p","hint","阶段随执行结果更新。切回「状态」分组可手动移动工单。"))
   menu.append(line("排序",direction,sort))
   if (!m.project) menu.append(line("显示子工单",h("input",{type:"checkbox",checked:v.children,"aria-label":"显示子工单",onchange:e=>{v.children=e.target.checked;change()}})))
   if (v.mode==="gantt") menu.append(line("时间刻度",field("时间刻度","zoom",{day:"日",week:"周",month:"月"},"zoom")))
@@ -99,6 +101,7 @@ function displayMenu(ctx,change) {
     columns()
     menu.append(panel)
   } else if (v.mode==="list") menu.append(toggles("列表属性","props",m.props))
+  if (m.local && ctx.can("manage")) menu.append(button("工单属性","tag",()=>fieldSettings(ctx),"quiet","ticket-fields"))
   menu.append(viewActions(ctx))
   return { control:floating(display,menu,true),refreshSort }
 }
