@@ -1,3 +1,4 @@
+import { ticketSidebar } from "./ticket-sidebar.js"
 import { ticketTags } from "./ticket-fields.js"
 import { ticketChoice, ticketContent, ticketDate } from "./ticket-content.js"
 import { workspaceTicket } from "./ticket-entry.js"
@@ -202,31 +203,42 @@ export function ticketProperties(ctx, ticket) {
     optional(value,edit(f.name,f.id,h("span",{className:"truncate", title:value},value || "设置")))
   }
   const detail = document.querySelector("#ticket-detail")
-  return h("aside", "properties issue-side",
-    h("h2", "", "属性"),
-    item("状态", state),
-    owner,
-    human ? item("提交人", h("span", "truncate", current.submitterName)) :
-    item("智能体", current ? link(current.botName, "bot", "bots","agent",current.botId) : canAssign ?
-      button("未分配", "bot", assign, "resource unassigned")
-      : "未分配"),
-    item("项目", projectPicker(ctx, ticket, p, shared ? p.name : link(p.name, "folder", "overview"))),
-    shared && item("可见范围", "工作空间所有成员"),
-
-    current?.squad ? item("小队", h("span","truncate",current.squad.name+" · v"+current.squad.revision)) : null,
-    b.user.guest ? null : current?.autonomy ? item("交付方式","队长自动拆单") : human ? item("交付方式", "人工交付") :
-      item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? "单个智能体"), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
-    visible,
-    empty.length > 0 && h("details", { className:"optional-props", open:detail?.openProps,
+  const parent = b.tickets.find(t => t.id === ticket.parentId)
+  const children = b.tickets.filter(t => t.parentId === ticket.id)
+  const related = (name, target, caption) => item(name,button(h("span","truncate",caption),"doc",
+    event => ctx.openTicket({...target,projectId:b.projectId},"board",event),"resource"))
+  return ticketSidebar(ctx, {
+    properties:[
+      item("状态", state), owner,
+      item("项目", projectPicker(ctx, ticket, p, shared ? p.name : link(p.name, "folder", "overview"))),
+      shared && item("可见范围", "工作空间所有成员"),
+    ].filter(Boolean),
+    workflow:[
+      human ? item("提交人", h("span", "truncate", current.submitterName)) :
+        item("智能体", current ? link(current.botName, "bot", "bots","agent",current.botId) : canAssign ?
+          button("未分配", "bot", assign, "resource unassigned") : "未分配"),
+      current?.squad && item("小队", h("span","truncate",current.squad.name+" · v"+current.squad.revision)),
+      b.user.guest ? null : current?.autonomy ? item("交付方式","队长自动拆单") : human ? item("交付方式", "人工交付") :
+        item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? "单个智能体"), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
+    ].filter(Boolean),
+    planning:[...visible, empty.length > 0 && h("details", { className:"optional-props", open:detail?.openProps,
       ontoggle:event => { if (detail) detail.openProps = event.currentTarget.open } },
-      h("summary","",icon("plus"),"添加属性"),empty),
-    artifactShortcut(ctx, ticket),
-    current?.deviceName && item("执行设备", link(current.deviceName, "device", "devices","device",current.deviceId)),
-    (current?.machine || current?.git) && item("执行位置", executionLocation(current)),
-    current?.harness && item("执行端", current.harness),
-    current && item(human ? "提交时间" : "派工时间", stamp(current.createdAt)),
-    current?.runAt && item("预约时间", stamp(current.runAt)),
-    h("div", "rule"), hint("创建于 " + stamp(ticket.createdAt)), hint("更新于 " + stamp(ticket.updatedAt)))
+      h("summary","",icon("plus"),"添加属性"),empty)].filter(Boolean),
+    relations:[
+      parent && related("父工单",parent,code(parent)+" · "+parent.title),
+      children.length > 0 && item("子工单",button(children.filter(t => t.status === "accepted").length+" / "+children.length+" 已验收","group",
+        () => { ctx.closeModal(); document.querySelector(".ticket-family")?.scrollIntoView({block:"center"}) },"resource")),
+    ].filter(Boolean),
+    artifacts:[artifactShortcut(ctx,ticket)].filter(Boolean),
+    execution:[
+      current?.deviceName && item("执行设备", link(current.deviceName, "device", "devices","device",current.deviceId)),
+      (current?.machine || current?.git) && item("执行位置", executionLocation(current)),
+      current?.harness && item("执行端", current.harness),
+      current && item(human ? "提交时间" : "派工时间", stamp(current.createdAt)),
+      current?.runAt && item("预约时间", stamp(current.runAt)),
+    ].filter(Boolean),
+    metadata:[hint("创建于 " + stamp(ticket.createdAt)), hint("更新于 " + stamp(ticket.updatedAt))],
+  })
 }
 
 function family(ctx,ticket) {

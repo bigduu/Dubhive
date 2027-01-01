@@ -175,6 +175,7 @@ test("create a ticket from any workspace page and reset project-bound fields whe
   assert.equal(await restore.count(),0)
   await choose(mobile.name)
   await restore.click()
+  await page.waitForFunction(() => document.querySelector('#modal [name=title]')?.value === "仅限移动应用的草稿")
   assert.equal(await field("title").inputValue(),"仅限移动应用的草稿")
   await field("title").fill("")
   assert.equal(await field("description").inputValue(),"加载中继续编辑")

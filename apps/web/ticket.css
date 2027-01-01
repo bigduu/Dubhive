@@ -167,3 +167,22 @@ main:has(> .issue-side) .issue-fields > .ticket-attributes { display: none; }
   .ticket-compose .dialog-body > .ticket-edit-grid { grid-template-columns:minmax(0,1.55fr) minmax(0,.85fr) 150px; }
   .ticket-compose .dialog-body > .ticket-edit-grid > :last-child { grid-column:auto; }
 }
+
+.issue-side > header { margin-bottom: 6px; }
+.issue-side > header h2 { margin:0; }
+.issue-section + .issue-section { border-top:1px solid var(--line); margin-top:7px; padding-top:7px; }
+.issue-section[data-section=metadata] { display:grid; gap:6px; padding-top:14px; }
+.issue-side .sidebar-settings { width:min(286px,calc(100vw - 40px)); z-index:6; padding:10px; }
+.sidebar-settings .quiet, .sidebar-settings .primary { font-size:12px; min-height:26px; padding:4px 8px; }
+.sidebar-settings > .hint { display:block; margin:6px 4px; line-height:1.6; }
+.sidebar-settings > .row { padding-left:5px; }
+.sidebar-choice { display:flex; align-items:center; height:34px; gap:7px; padding-right:6px; border-radius:6px; }
+.sidebar-choice:hover { background:var(--hover); }
+.sidebar-choice.drop { box-shadow:inset 0 -2px var(--ink); }
+.sidebar-choice.drop.before { box-shadow:inset 0 2px var(--ink); }
+.sidebar-choice .grip { cursor:grab; width:22px; height:26px; }
+.sidebar-choice .grip::before { content:""; width:10px; height:15px; background:radial-gradient(var(--muted) 1px,transparent 1.3px) 0 0 / 5px 5px; }
+.sidebar-choice .sidebar-switch { width:26px; height:15px; min-height:0; padding:2px; border-radius:10px; background:var(--muted); display:block; }
+.sidebar-choice .sidebar-switch::after { content:""; display:block; background:var(--surface); border-radius:50%; width:11px; height:11px; }
+.sidebar-choice .sidebar-switch[aria-checked=true] { background:var(--ink); }
+.sidebar-choice .sidebar-switch[aria-checked=true]::after { margin-left:auto; }

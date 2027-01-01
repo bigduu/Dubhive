@@ -1,5 +1,12 @@
 import { check } from './data.js'
 
+const sidebarOrder = ['properties','workflow','planning','relations','artifacts','execution','metadata']
+function validateSidebar(value) {
+  const valid = items => Array.isArray(items) && items.length === new Set(items).size && items.every(k => sidebarOrder.includes(k))
+  check(value && Object.keys(value).length === 2 && valid(value.order) && value.order.length === sidebarOrder.length &&
+    valid(value.hidden) && !value.hidden.includes('properties'), '请保留工单属性并检查侧边栏顺序。')
+}
+
 const defaults = {
   theme: 'dark', density: 'standard', ticketOpen: 'page',
   shortcuts: { search: 'Mod+K', compose: 'C', rail: 'Mod+B', panel: '/', preferences: 'Mod+,' },
@@ -35,15 +42,16 @@ export function personalPreferences(db) {
     ON CONFLICT(userId) DO UPDATE SET revision=excluded.revision, settings=excluded.settings`)
   function read(id) {
     const row = get.get(id)
-    return { ...(row ? JSON.parse(row.settings) : defaults), revision: row?.revision ?? 0, defaultKeys: defaults.shortcuts }
+    return { ...(row ? JSON.parse(row.settings) : defaults), revision: row?.revision ?? 0, defaultKeys: defaults.shortcuts, sidebarOrder }
   }
   function save(user, data) {
     check(user, '请先登录。', 401)
     check(data.userId === user.id, '当前账号已更换，请刷新页面。', 403)
-    const { revision, defaultKeys, ...settings } = read(user.id)
+    const { revision, defaultKeys, sidebarOrder, ...settings } = read(user.id)
     check(data.revision === revision, '个人设置已更新，请重新选择。', 409)
     const { key, value } = data
     if (key === 'shortcuts') validate(value)
+    else if (key === 'ticketSidebar') validateSidebar(value)
     else check(Object.hasOwn(choices, key) && choices[key].includes(value), '不支持这项偏好设置。')
     settings[key] = value
     write.run(user.id, revision + 1, JSON.stringify(settings))

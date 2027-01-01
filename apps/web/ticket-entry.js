@@ -1,3 +1,4 @@
+import { ticketDraft } from "./ticket-draft.js"
 import { ticketFiles } from "./ticket-files.js"
 import { button, h, hint, icon, tool } from "./ui.js"
 import { picker } from "./triage-picker.js"
@@ -9,42 +10,6 @@ const valueFor = id => unscoped(id) ? "" : id
 const scopeFor = value => value === "" ? null : value
 const blank = { goals: [], tickets: [], devices: [], bots: [], workflows: [] }
 const portable = ["priority", "startDate", "dueDate", "labels"]
-
-// A navigation reset replaces filters. Do not write ticket text into browser
-// storage or carry dispatch targets, files or confirmations into another form.
-const draftsByView = new WeakMap()
-function ticketDraft(ctx, text, defaults) {
-  const drafts = draftsByView.get(ctx.filters) ?? new Map()
-  draftsByView.set(ctx.filters, drafts)
-  const fields = Object.values(text).map(field => field.lastChild)
-  const prompt = h("div","entry-draft")
-  let key, saved
-  function clear() {
-    if (saved) drafts.delete(saved)
-    saved = undefined
-    prompt.replaceChildren()
-  }
-  function capture() {
-    if (!key) return
-    clear()
-    if (fields.some(field => field.value.trim())) {
-      drafts.set(key,fields.map(field => field.value))
-      saved = key
-    }
-  }
-  function bind(board) {
-    key = board && JSON.stringify([board.user.id, board.projectId, defaults])
-    prompt.replaceChildren()
-    if (!key || !drafts.has(key) || fields.some(field => field.value.trim())) return
-    prompt.append(button("恢复文字草稿", "history", () => {
-      const values = drafts.get(key)
-      fields.forEach((field,i) => { field.value = values[i] })
-      fields.forEach(field => field.dispatchEvent(new Event("input",{bubbles:true})))
-      text.description.lastChild.focus()
-    }, "quiet"), tool("删除文字草稿","trash", () => { drafts.delete(key); prompt.replaceChildren() }))
-  }
-  return { prompt, bind, capture, clear }
-}
 
 // Reuse the same authorized options as the dispatch preview. A shortcut can
 // select a target, but can never confirm or submit a dispatch.
@@ -99,7 +64,6 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
   text.acceptance.lastChild.rows = 1
   const writing = h("div", "entry-writing", text.title, text.description, text.acceptance)
   writing.oninput = () => {
-    draft.capture()
     action.disabled = !text.title.lastChild.value.trim() && !text.description.lastChild.value.trim()
   }
   writing.oninput()

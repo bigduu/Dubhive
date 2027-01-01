@@ -7,6 +7,7 @@ import { mkdirSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { clientEndpoint, pairingCommands } from './client-endpoint.js'
 import { teamEndpoint, teamSignInGuard } from './team-endpoint.js'
+import { ticketDrafts } from './ticket-drafts.js'
 import { personalPreferences } from './preferences.js'
 import { createAccess } from './access.js'
 import { records, check } from './data.js'
@@ -84,6 +85,7 @@ export function createServer({
   const preferences = personalPreferences(db)
   const views = createViews(db, access)
   const { store, snapshot:executionSnapshot } = workspaceExecution(db,records(db))
+  const drafts = ticketDrafts(db, access, store)
   const catalog = createCatalog(db, store, access)
   const workflows = createWorkflows(store, db)
   const rules = automationStore(db)
@@ -198,6 +200,7 @@ export function createServer({
     }
     if (path==='/api/search') return search(access.snapshot(req),b.query)
     const user = access.current(req)
+    if (path === '/api/account/ticket-drafts') return drafts(user,b)
     if (path === '/api/account/preferences') return preferences.save(user,b)
     check(!user?.guest || path.startsWith('/api/projects/') || path==='/api/notifications',
       '访客只能查看已获授权的项目。',403)
