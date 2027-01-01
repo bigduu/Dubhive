@@ -45,6 +45,11 @@ export async function sourceFiles(checkout, paths, write) {
     } catch {
       return 'DUBHIVE_REWORK\n源码替换格式无效或原文不唯一，未应用修改。请检查交付格式与当前版本。';
     }
+    let finalBytes = 0;
+    for (const [path, source] of sources) {
+      finalBytes += Buffer.byteLength(changes.get(path) ?? source, 'utf8');
+      if (finalBytes > 128 * 1024) return 'DUBHIVE_REWORK\n替换后登记的源码合计超过 128 KiB，未应用任何修改。';
+    }
     for (const [path, content] of changes) await writeFile(join(checkout.cwd, path), content);
     return patch.summary;
   }
