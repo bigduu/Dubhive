@@ -47,7 +47,25 @@ function sharedAgents(db,store,user) {
   })
 }
 
-export function directory(db,store,access,{projects,user,users}) {
+// Use only the caller's *visible* grants. A bot authorized to a project
+// runs under its local binding, which is distinct from the workspace ID.
+// The activity feed never includes conversations or raw assignment payloads.
+function activity(db,item) {
+  const bindings = item.grants.map(g=>[g.projectId,g.targetResourceId])
+  if (!item.imported && (item.canEdit || item.canInvoke)) bindings.push([WORKSPACE_SCOPE,item.id])
+  return db.query(`SELECT NULLIF(a.project,?1) projectId, a.id,
+      a.body->>'$.ticketId' ticketId, a.body->>'$.generation' generation,
+      a.body->>'$.status' status, a.body->>'$.outcome' outcome,
+      a.body->>'$.thread.id' threadId, a.body->>'$.createdAt' createdAt,
+      a.body->>'$.startedAt' startedAt, a.body->>'$.completedAt' completedAt,
+      a.body->>'$.updatedAt' updatedAt
+    FROM json_each(?2) b JOIN entities a ON a.project=b.value->>0 AND a.kind='assignment'
+      AND a.body->>'$.botId'=b.value->>1
+    JOIN workspace_tickets t ON t.id=a.body->>'$.ticketId' AND t.scope=a.project
+    ORDER BY a.rowid DESC`).all(WORKSPACE_SCOPE,JSON.stringify(bindings))
+}
+
+export function directory(db,store,access,{projects,user,users},agent) {
   if (user.guest) return {managers:[],items:[],devices:[],bots:[],members:[],projectSkills:[],canCreate:false}
   const managers=projects.filter(p=>access.allowed(user.id,p.id,'manage')).map(p=>p.id)
   const visible=new Set(projects.map(p=>p.id))
@@ -140,5 +158,7 @@ export function directory(db,store,access,{projects,user,users}) {
       item.problem='当前运行时需要有效的直连授权，或更换支持跨项目执行的 Client。'
     }
   }
+  const selected = agent && result.items.find(item=>item.kind==='bot' && item.resourceId===agent)
+  if (selected) selected.activity=activity(db,selected)
   return result
 }

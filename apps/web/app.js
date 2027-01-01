@@ -167,7 +167,8 @@ function chooseProject(id, push = false) {
   const mine = tab==="documents" && url.searchParams.get("private")==="1"
   if (!mine) url.searchParams.delete("private")
   if (!(hub === "chat" && scopedHub) && (tab !== "chat" || url.searchParams.get("project") !== id)) url.searchParams.delete("chat")
-  if (tab !== "bots" || url.searchParams.get("project") !== id) url.searchParams.delete("agent")
+  const workspaceAgent = ["agents","myAgents"].includes(tab) && previous === tab && !push
+  if (!workspaceAgent && (tab !== "bots" || url.searchParams.get("project") !== id)) url.searchParams.delete("agent")
   if (!mine && !(hub === "doc" && scopedHub) && (tab !== "knowledge" || url.searchParams.get("project") !== id)) url.searchParams.delete("doc")
   if (tab !== "devices" || url.searchParams.get("project") !== id) url.searchParams.delete("device")
   if (tab !== "skills" || url.searchParams.get("project") !== id) {
@@ -359,11 +360,11 @@ function loadHub(id, reload = true) {
 async function activate(id, view = "overview", push = true) {
   if (saving || guardEditor()) return
   if (id === projectId) return navigate(view, push)
-  const { collections, expanded, openSaved, triageScope, notices } = filters
+  const { collections, expanded, openSaved, triageScope, notices, library, agentHistory } = filters
   tab = view
   chooseProject(id, push)
   reset(view)
-  filters = { collections, expanded, openSaved, triageScope, notices }
+  filters = { collections, expanded, openSaved, triageScope, notices, library, agentHistory }
   await refresh()
 }
 
@@ -462,6 +463,7 @@ function navigate(name, push = true) {
   if (hubKey(tab)) return selectInHub(null,hubKey(tab),null)
   if (target !== projectId && !board.user.guest) return activate(target, name, push)
   chooseProject(target, push)
+  if (["agents","myAgents"].includes(tab) && new URL(location.href).searchParams.has("agent")) return refresh(true)
   if (tab==="rules" || (needsLibrary(tab) && !board.library) || board.projectId !== projectId ||
       (tab === "ticket" && !board.tickets.some(t => t.id === ticketId))) return refresh(true)
   display()
@@ -524,7 +526,7 @@ function context() {
   return { board, tab, api, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openAutomation, openReview, openTicket, openResource, redraw: display, toast,
     newProject, newTicket, selectInHub, visit, menu, refresh, preference, toggleTheme, save: scopedSave, busyEditing, goBack, relocateTicket,
-    libraryCreate: (kind,item) => libraryCreate(context(),kind,item),
+    libraryCreate: (kind,item,focus) => libraryCreate(context(),kind,item,focus),
     libraryOpen: item => libraryOpen(context(),item,context),
     openDocument: doc => {
       if (guardEditor()) return
@@ -792,6 +794,8 @@ async function loadSnapshot(request) {
   const target = resolving ? request.destination.projectId : projectId
   const params = new URLSearchParams(board?.user?.guest && !target ? {} : contextParams(target))
   if (needsLibrary(tab)) params.set("library","1")
+  const agent = new URL(location.href).searchParams.get("agent")
+  if (agent && ["agents","myAgents"].includes(tab)) params.set("agent",agent)
   if (hubKey(tab) || tab==="rules") params.set("hub", tab)
   let next
   try {

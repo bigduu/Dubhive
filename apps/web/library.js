@@ -1,4 +1,5 @@
-import { avatar, button, h, hint, icon, submit, tool } from "./ui.js"
+import { agentActivity } from "./agent-activity.js"
+import { avatar, button, empty, h, hint, icon, submit, tool } from "./ui.js"
 import { picker } from "./triage-picker.js"
 import { inventory } from "./harnesses.js"
 import { receipt } from "./ticket-edit.js"
@@ -139,7 +140,8 @@ export function showWorkspaceAgent(ctx,id) {
     ctx.toast("智能体不可用或调用权限已变化。")
     return false
   }
-  detail(ctx,item)
+  if (byTab[ctx.tab]==="bot") openAgent(ctx,item)
+  else detail(ctx,item)
   return true
 }
 
@@ -280,8 +282,65 @@ function columns(board,kind) {
     item.grants.length>1 && h("small","","+"+(item.grants.length-1))) : h("span","hint",kind==="bot" ? "仅自己" : "尚未授权")]]
 }
 
+function openAgent(ctx,item,event) {
+  const url=new URL(location.href)
+  url.search=new URLSearchParams({view:ctx.tab,agent:item.resourceId})
+  if (event?.metaKey || event?.ctrlKey) return window.open(url,"_blank","noopener")
+  ctx.visit(url,{fromAgents:true})
+  return ctx.refresh(true)
+}
+
+function agentProfile(ctx,topbar,item) {
+  const {board:b}=ctx
+  const back=()=>history.state?.fromAgents ? history.back() : ctx.navigate(ctx.tab)
+  topbar.append(tool("返回智能体列表","back",back,"workspace-agent-back"))
+  if (!item) return empty("lock","智能体不可用","资源或你的访问权限已变化。",button("返回列表","back",back,"light"))
+  document.title=item.name+" · 智能体 · Dubhive"
+  const bot=item.canEdit && b.library.bots.find(row=>row.id===item.id)
+  const runnable=!item.imported && b.bots.some(row=>row.id===item.id && row.canInvoke)
+  const talk=item.allowChat || (bot && b.library.devices.some(d=>d.id===item.deviceId && d.sharedProjects))
+  const edit=()=>ctx.libraryCreate("bot",item)
+  const settings=()=>detail(ctx,item)
+  const grant=item.canShare && targets(b,item).length
+  const visible=item.grants
+  topbar.append(h("strong","truncate",item.name),h("span","grow"))
+  if (talk) topbar.append(tool("开始对话","chat",()=>{
+    ctx.filters.startConversation={id:item.id,revision:item.revision}
+    ctx.navigate("personal")
+  },"profile-chat"))
+  if (bot) topbar.append(tool("编辑智能体","edit",edit,"profile-edit"))
+  if (runnable && ctx.can("dispatch")) topbar.append(button("新建工单","plus",()=>ctx.createTicketForAgent(item.id),"primary","profile-create-ticket"))
+  const fact=(label,value)=>value && h("div","",h("dt","",label),h("dd","",value))
+  const access=bot?.access?.mode==="members"?"指定成员":bot?.access?.mode==="private"?"仅自己":"全部派工成员"
+  const group=(title,items)=>h("section","agent-part",h("h3","row",h("span","grow",title+" · "+items.length),
+    button("管理","edit",()=>ctx.libraryCreate("bot",item,title==="MCP"?"mcp":"skills"),"quiet")),items.length ? h("div","agent-chips",items.map(t=>h("span","",t))) : hint("尚未配置 "+title))
+  return h("article",{id:"agent-detail",className:"workspace-agent","data-agent-id":item.resourceId},
+    h("div","agent-split",
+      h("div","agent-main",
+        h("header","agent-identity",avatar(item),h("div","grow",h("h1","",item.name),item.description && h("p","",item.description))),
+        agentActivity(ctx,item.resourceId,item.activity ?? []),
+        bot && [h("section","agent-part",h("h3","row",h("span","grow","工作指令"),button("编辑","edit",()=>ctx.libraryCreate("bot",item,"instructions"),"quiet")),
+          h("p","prose agent-instructions",bot.instructions)),
+          group("Skills",item.skills),group("MCP",item.mcp)],
+        !bot && hint(item.imported?"这项智能体仅限授权项目使用。":"可用范围由智能体所有者管理。")),
+      h("aside","agent-meta",
+        h("section","agent-part",h("h3","","属性"),h("dl","",
+          fact("状态",state(item)),fact("所有者",owner(b,item)),fact("运行时",item.deviceName),
+          fact("执行端",item.harness),bot && fact("模型",item.modelId || "执行端默认"),
+          bot && fact("调用范围",access),!item.imported && fact("无项目派工",runnable ? "可使用" : "不可用"),
+          bot && fact("版本",version(item))),item.problem && hint(item.problem)),
+        bot && button("全部设置","display",edit,"agent-setting"),
+        (bot || visible.length>0) && h("section","agent-part agent-grant-list",
+          h("h3","row",h("span","grow","项目授权 · "+visible.length),grant>0 && tool("授权到项目","plus",()=>authorize(ctx,item),"profile-grant")),
+          !visible.length && hint("尚未授权给项目。"),
+          visible.map(g=>h("button",{type:"button",className:"agent-resource","data-open-project":g.projectId,
+            onclick:()=>ctx.libraryOpen({kind:"bot",projectId:g.projectId,id:g.targetResourceId})},
+            icon("folder"),h("span","truncate grow",projectName(b,g.projectId)),icon("right"))),
+          button(bot || visible.some(g=>g.canRevoke) ? "管理授权" : "查看授权","lock",settings,"quiet","agent-grants")))))
+}
+
 function tableRow(ctx,item,cols) {
-  const open=()=>detail(ctx,item)
+  const open=event=>item.kind==="bot" ? openAgent(ctx,item,event) : detail(ctx,item)
   const props={"data-kind":item.kind,"data-resource-id":item.resourceId,"data-id":item.id,"data-device":item.deviceId,
     className:"library-item",onclick:open}
   const cells=cols.map(([label,value],index)=>{
@@ -313,6 +372,8 @@ export function libraryPage(ctx,topbar) {
   const all=board.library.items.filter(item=>
     (item.kind===kind || (kind==="skill" && item.kind==="localSkill")) &&
     (tab!=="myAgents" || item.ownerId===board.user.id))
+  const agent=new URL(location.href).searchParams.get("agent")
+  if (kind==="bot" && agent) return agentProfile(ctx,topbar,all.find(item=>item.resourceId===agent))
   const state=(filters.library??={})[tab]??={term:"",project:""}
   if (state.project && !board.projects.some(p=>p.id===state.project)) state.project=""
   const input=h("input",{type:"search",name:"librarySearch",id:"library-search",value:state.term,

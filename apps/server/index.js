@@ -107,7 +107,7 @@ export function createServer({
   const repos = repositories(store,access,rules,db)
   const links = createConnections(db, store, access, work, layout, rules, automations, repos)
   const pool = runtimePool(db,store,policy,chats)
-  const board = db.transaction((req, selected, directory, hub) => {
+  const board = db.transaction((req, selected, directory, hub, agent) => {
     const state = access.snapshot(req, selected ?? (hub === 'personal' || hub === 'documents' ? WORKSPACE_SCOPE : null))
     if (!state.user) return state
     state.preferences = preferences.read(state.user.id)
@@ -149,7 +149,7 @@ export function createServer({
       ...executionSnapshot(state.user), knowledge:catalog.documentIndex(WORKSPACE_SCOPE)
     } : catalog.snapshot(state.projectId,manage,state.user.id)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...resources,
+    return notifications.project({ ...state, ...(directory && {library:library.snapshot(state, workspace && agent)}), savedViews: views.snapshot(state.user.id), ...resources,
       ...chats.snapshot(project), ...(workspace && chats.collaboration.snapshot(state)), ...automations.snapshot(state), ...links.snapshot(project),
       repositories: project.projectId ? store.all(project.projectId,'repository') : [],
       ...ticketCatalog(store,layout,state.projectId),
@@ -315,7 +315,7 @@ export function createServer({
         return response
       }
       if (path === '/api/board') {
-        const snapshot = board.immediate(req, selectedContext(url.searchParams), url.searchParams.get('library')==='1', url.searchParams.get('hub'))
+        const snapshot = board.immediate(req, selectedContext(url.searchParams), url.searchParams.get('library')==='1', url.searchParams.get('hub'), url.searchParams.get('agent'))
         if (teamRequest && snapshot.setup) return Response.json({ setup: false, localSetupRequired: true, user: null })
         if (snapshot.projectId === WORKSPACE_SCOPE) Object.assign(snapshot, {projectId:null,scope:'workspace'})
         return Response.json(snapshot)

@@ -129,7 +129,7 @@ test("workspace resources open without a project, allow scoped grants and honor 
   }
   const share = async (kind,names,project=target)=>{
     await row(kind).click()
-    await modal.locator("#library-grant").click()
+    await page.locator(kind==="bot" ? "#profile-grant" : "#modal #library-grant").click()
     const confirm = modal.locator("#library-confirm-grant")
     assert.ok(await confirm.isDisabled())
     const description = await modal.innerText()
@@ -141,6 +141,7 @@ test("workspace resources open without a project, allow scoped grants and honor 
     await confirm.click()
     assert.equal((await response).status(),200)
     await modal.waitFor({state:"hidden"})
+    if (kind==="bot") await page.locator("#workspace-agent-back").click()
     await row(kind).getByText(project===target ? target.name : "+1",{exact:true}).waitFor()
     assert.equal(await row(kind).count(),1)
   }
@@ -162,7 +163,7 @@ test("workspace resources open without a project, allow scoped grants and honor 
   const shared = destination.bots.find(b=>b.name===agent.name)
   assert.ok(shared && shared.id!==agent.id)
   await row("bot").click()
-  await modal.locator('[data-open-project="'+target.id+'"]').click()
+  await page.locator('#agent-detail [data-open-project="'+target.id+'"]').click()
   await page.locator('#agent-detail[data-agent-id="'+shared.id+'"]').waitFor()
   assert.equal(new URL(page.url()).searchParams.get("project"),target.id)
   assert.equal(new URL(page.url()).searchParams.get("agent"),shared.id)
@@ -211,6 +212,7 @@ test("workspace resources open without a project, allow scoped grants and honor 
   await reader.goto(url+"/?view=agents")
   await reader.locator(".library-item").click()
   assert.equal(await reader.locator("#library-grant").count(),0)
+  await reader.locator("#agent-grants").click()
   await reader.locator("#modal [data-revoke]").click()
   await reader.locator("#library-confirm-revoke").click()
   await reader.locator("#modal").waitFor({state:"hidden"})
@@ -239,6 +241,7 @@ test("workspace resources open without a project, allow scoped grants and honor 
   assert.notEqual(first.id,second.id)
   assert.notEqual(first.deviceId,second.deviceId)
   await row("bot").click()
+  await page.locator("#agent-grants").click()
   assert.equal(await modal.locator("[data-open-project]").count(),2)
   await modal.locator("#library-edit").click()
   assert.match(await modal.innerText(),/重新授权/)

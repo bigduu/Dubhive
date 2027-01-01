@@ -193,5 +193,5 @@ export function createLibrary(db, store, access, catalog, recheck) {
       .filter(g=>!manager(g.actor,g.target))
     rules.revokeAll([...dead,...invalid])
   }
-  return {command,registered,projectCommand,invalidate,snapshot:state=>directory(db,store,access,state)}
+  return {command,registered,projectCommand,invalidate,snapshot:(state,agent)=>directory(db,store,access,state,agent)}
 }

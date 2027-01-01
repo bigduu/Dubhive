@@ -21,6 +21,13 @@ export function libraryOpen(ctx,item,fresh) {
   const view = pageFor[item.kind]
   const key = view==="bots" ? "agent" : view==="skills" ? "skill" : "device"
   const id = item.kind==="localSkill" ? item.deviceId+"/"+item.id : item.kind==="mcp" ? item.deviceId : item.id
+  if (view==="bots") {
+    // A single transition keeps Back anchored on the workspace profile.
+    const url=new URL(location.href)
+    url.search=new URLSearchParams({project:item.projectId,view,agent:id})
+    ctx.visit(url,{fromResource:true})
+    return ctx.activate(item.projectId,view,false)
+  }
   return enter(ctx,fresh,item.projectId,view,next=>next.openResource(view,key,id))
 }
 
@@ -59,7 +66,7 @@ function workspaceEditor(ctx) {
   }
 }
 
-export function libraryCreate(ctx,kind,item) {
+export function libraryCreate(ctx,kind,item,focus) {
   const {library}=ctx.board
   if (!library?.canCreate) return
   const scope=workspaceEditor(ctx)
@@ -68,7 +75,7 @@ export function libraryCreate(ctx,kind,item) {
   if (kind==="bot") {
     const bot=item?.kind==="bot" ? library.bots.find(b=>b.id===item.id) : undefined
     if (item?.kind==="bot" && !bot) return ctx.toast("智能体配置不可用。")
-    return agentForm(scope,{bot,deviceId:item?.kind==="runtime" ? item.id : undefined,fromLibrary:true})
+    return agentForm(scope,{bot,focus,deviceId:item?.kind==="runtime" ? item.id : undefined,fromLibrary:true})
   }
   if (kind==="skill" || kind==="import") {
     const skill=item && library.projectSkills.find(s=>s.id===item.id)

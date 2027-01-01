@@ -157,7 +157,7 @@ function completed(ctx, id, connect, open) {
   })
 }
 
-export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary, after, proposal, projectSkill, deviceSkill }, connect) {
+export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary, after, proposal, projectSkill, deviceSkill, focus }, connect) {
   if (!ctx.can("manage") || bot?.canEdit===false || bot?.shared) return
   const project = ctx.workspace ? "工作空间 · 智能体" : ctx.board.projects.find(p => p.id === ctx.board.projectId).name
   const title = bot ? "编辑智能体" : source ? "复制智能体" : "新建智能体"
@@ -217,7 +217,16 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         hint(current.workspace ? "仅你可编辑配置。保存后可按项目授权，设备凭据保留在执行机器上。" : "由项目管理员维护配置，设备凭据保留在执行机器上。"),
       ],
       actions: [fields.status, save],
-      init: form => queueMicrotask(() => form.elements.namedItem("name")?.focus({ preventScroll: true })),
+      init: form => queueMicrotask(() => {
+        const section = focus==="skills" ? ".project-grants" : focus==="mcp" ? ".agent-scope" : null
+        const target = section && form.querySelector(section)
+        if (target) {
+          target.tabIndex = -1
+          target.focus({preventScroll:true})
+          target.scrollIntoView({block:"center"})
+        } else form.elements.namedItem(focus==="instructions" ? "instructions" : "name")?.focus({preventScroll:!focus})
+        focus = null
+      }),
       watch: b => [b.bots.find(item => item.id === bot?.id)?.revision,
         b.bots.find(item => item.id === bot?.id)?.sharingRevision, b.members,
         b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp])],

@@ -3,7 +3,7 @@ import { harnessFor, harnessState, bindings } from "./harnesses.js"
 import { settingsButton } from "./routing-settings.js"
 import { versionOf } from "./skills.js"
 import { phases } from "./work.js"
-import { code } from "./ticket-edit.js"
+import { agentActivity } from "./agent-activity.js"
 import { builderControls } from "./agent-builder.js"
 import { directoryTools } from "./collaboration.js"
 import { accessSummary } from "./agent-access.js"
@@ -90,42 +90,6 @@ function resources(b, { bot, device }) {
   return [section("项目 Skill · 固定版本",shared),section("本地 Skill",local),section("MCP 工具",mcp)]
 }
 
-function recent(ctx, { bot, runs }) {
-  const b = ctx.board
-  const tickets = new Map(b.tickets.map(t => [t.id,t]))
-  const rows = runs.filter(a => tickets.has(a.ticketId))
-  const unique = Array.from(new Set(rows.map(a => a.ticketId)), id => tickets.get(id))
-  const state = ctx.filters.agentHistory ??= new Map()
-  const head = h("div","agent-switch")
-  const body = h("div","agent-history")
-  function refresh(mode) {
-    state.set(bot.id, mode)
-    const sessions = mode === "runs"
-    for (const el of head.children) el.setAttribute("aria-pressed",String(el.value===mode))
-    const entries = (sessions ? rows : unique).map(item => {
-      const t = sessions ? tickets.get(item.ticketId) : item
-      const parts = sessions ? ["第 " + item.generation + " 轮", item.workflow?.name, item.deviceName, item.harness] : []
-      const target = sessions ? { href:address(b,{ view:"ticket",ticket:t.id,thread:item.thread?.id ?? item.id }),
-        "data-agent-run":item.id } : { type:"button", "data-agent-ticket":t.id,
-        onclick:e=>ctx.openTicket({ projectId:b.projectId, id:t.id }, "bots", e) }
-      return h(sessions ? "a" : "button",{ className:"agent-job", ...target },
-        h("code","",code(t)), h("span","agent-who",h("strong","truncate",t.title),
-          sessions && h("span","truncate",parts.filter(Boolean).join(" · "))),
-        h("span","",phases[item.status]),h("time","",stamp(item.updatedAt || item.createdAt)),icon("right"))
-    })
-    body.replaceChildren(...entries.slice(0,6))
-    if (entries.length>6) body.append(h("details","agent-more",
-      h("summary","","查看其余 "+(entries.length-6)+" 条"),entries.slice(6)))
-  }
-  for (const [key, title, count] of [["tickets","相关工单",unique.length],["runs","运行记录",rows.length]]) {
-    const tab = button([title,h("small","",count)],null,()=>refresh(key),"agent-tab")
-    tab.value = key
-    head.append(tab)
-  }
-  refresh(state.get(bot.id) ?? "tickets")
-  return h("section","agent-recent",head,body,!rows.length && hint("暂无派工记录"))
-}
-
 function detail(ctx, r, studio, connect, back) {
   const { board:b, can } = ctx
   const { bot, device, harness, usable } = r
@@ -147,7 +111,7 @@ function detail(ctx, r, studio, connect, back) {
     h("header","agent-identity",avatar(bot),h("div","grow",
       h("div","row",h("h1","",bot.name),h("small","","v"+bot.revision),bot.shared && hint("来自工作空间授权")),bot.description && h("p","",bot.description))),
     h("div","agent-split",
-      h("div","agent-main",recent(ctx,r),h("section","agent-part",h("h3","","工作指令"),h("p","prose",bot.instructions))),
+      h("div","agent-main",agentActivity(ctx,bot.id,r.runs),h("section","agent-part",h("h3","row",h("span","grow","工作指令"),manage && button("编辑","edit",()=>studio({bot}),"quiet")),h("p","prose agent-instructions",bot.instructions || "没有可查看的工作指令。"))),
       h("aside","agent-meta",h("section","agent-part",h("h3","","执行环境"),
         h("dl","",fact("状态",signal(r)),fact("调用范围",accessSummary(b,bot)),fact("设备",device && h("a",{
           className:"agent-resource",href:address(b,{ view:"devices",device:device.id })
