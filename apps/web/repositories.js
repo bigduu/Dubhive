@@ -136,6 +136,8 @@ function setup(ctx,{alias,entries,repo}) {
 function repository(ctx,row) {
   const {alias,entries,repo}=row
   const bound=entries.filter(e=>e.active)
+  // Existing direct registrations are already bound before the first explicit map.
+  const editing=!!repo || bound.length>0
   const stale=bound.some(e=>e.stale)
   const target=repo ?? entries[0]?.git
   const label=stale ? "需重新授权" : !entries.length ? "等待本机批准" :
@@ -150,7 +152,7 @@ function repository(ctx,row) {
     h("div","row",icon("git"),h("div","grow",h("strong","",repo?.name || alias),
       h("div","repo-branch",repo?.name!==alias && repo && h("code","",alias),
         h("span","",target?.branch || "仅登记提交"),target && h("code",{title:target.base},short(target.base)))),
-      entries.length ? button(repo ? "配置映射" : "绑定运行时",repo ? "edit" : "plus",()=>setup(ctx,row),"light") :
+      entries.length ? button(editing ? "配置映射" : "绑定运行时",editing ? "edit" : "plus",()=>setup(ctx,row),"light") :
         button("查看接入指南","terminal",()=>repositoryGuide(ctx),"quiet")),
     stale && hint("Client 撤回或变更了批准。请重新选择运行时，或解除旧绑定。"),
     entries.length ? detail : hint(label))
