@@ -38,6 +38,12 @@ test("personal agents, private chat history and explicitly shared tickets", { ti
   const project = await post("projects", { name: "桌面应用" })
   const base = "projects/" + project.id + "/"
   await post(base + "grants", { subjectType: "user", subjectId: member.id, role: "dispatcher" })
+  await page.goto(url + "/?project=" + project.id + "&view=chat")
+  await page.locator(".chat-history").getByText("项目对话",{exact:true}).waitFor()
+  assert.equal(await page.locator("#chat-new").count(),0)
+  await page.getByRole("button",{name:"查看项目智能体"}).click()
+  await page.locator("#page[data-view=bots]").waitFor()
+  assert.equal(new URL(page.url()).searchParams.get("project"),project.id)
   const { code } = await post(base + "pair", {})
   const { token, deviceId } = await post("client/register", { code, name: "Studio", workspace: "交付", harness: "Codex" })
   const agent = await post(base + "bots", { name: "工程师", deviceId, instructions: "按要求交付" })
@@ -68,6 +74,9 @@ test("personal agents, private chat history and explicitly shared tickets", { ti
     await message.press("Enter")
     await view.getByRole("article").getByText(text, { exact: true }).waitFor()
   }
+  await action("你能帮我做什么？").click()
+  assert.match(await message.inputValue(), /简要介绍/)
+  await message.fill("")
   await action("设为首选").click()
   await action("我的首选").waitFor()
   assert.equal((await board(page)).leadBotId, agent.id)

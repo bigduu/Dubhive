@@ -19,7 +19,7 @@
 .chat-none { padding:8px 20px; color:var(--muted); font-size:12px; }
 .chat-filter-empty { text-align:center; }
 #project-chat .chat-filter-empty .hint { padding-bottom:10px; }
-#project-chat .chat-prompt .icon { height:40px; width:40px; color:var(--faint); }
+#project-chat .chat-prompt > .icon { height:40px; width:40px; color:var(--faint); }
 #project-chat .chat-prompt .hint { font-size:14px; }
 #project-chat .chat-intro { min-width:0; flex:1; overflow:auto; justify-content:safe center; overflow-wrap:anywhere; }
 .chat-empty > .hint { max-width:460px; overflow-wrap:anywhere; }

@@ -104,6 +104,7 @@ function library(ctx) {
   const admin = canPublish(ctx)
   const bots = agents(b,true)
   const ready = [...bots.values()].some(bot=>bot.canInvoke !== false)
+  const canCreate = manage && ready
   const settings = b.workflowSettings
   const current = b.workflows.find(f => f.id === settings.defaultId)
   const write = writer(page)
@@ -154,36 +155,37 @@ function library(ctx) {
       h("div", "wf-tools", h("span", "wf-state grow", preset.builtin ? "内置" : "空间共享 · v" + preset.revision),
         admin && !preset.builtin && action(button("编辑模板", null, () => editor(ctx, preset, null, true), "quiet"), "edit"),
         space && isGit(preset) ? hint("需在项目中使用") :
-          manage && action(button("使用模板", "copy", () => editor(ctx, null, preset, false), "light"), "use"))))
+          canCreate && action(button("使用模板", "copy", () => editor(ctx, null, preset, false), "light"), "use"))))
   const fields = [
     overview,
     settings.defaultId && !current && hint("默认工作流已不可用。请检查智能体授权或重新选择默认工作流。"),
-    manage && !ready && configureAgents(ctx),
     h("section", "", h("div", "row", h("h3", "grow", space ? "工作空间工作流" : "项目工作流"),
       manage && !space && button("Git 仓库","git",()=>ctx.navigate("repositories"),"quiet","workflow-repositories"),
-      manage && !page && button("新建工作流", "plus", () => editWorkflow(ctx), "primary", "new-workflow")),
+      canCreate && !page && button("新建工作流", "plus", () => editWorkflow(ctx), "primary", "new-workflow")),
     hint(space ? "无项目工单可直接使用。项目获授权使用每一步的智能体后，可单独选择默认工作流。" :
       "项目获得所需智能体和人工处理人的授权后，可使用工作空间流程。请在工作空间编辑共享流程。"),
-    h("div", "wf-collection", rows.length ? rows : h("p", "wf-empty", manage ?
+    manage && !ready && configureAgents(ctx),
+    (rows.length || ready || !manage) && h("div", "wf-collection", rows.length ? rows : h("p", "wf-empty", manage ?
       "从空白开始，或使用下方模板创建工作流。" : "暂无可用工作流。"))),
     h("section", "", h("div", "row", h("h3", "grow", "空间模板"),
       admin && button("新建模板", "plus", () => editor(ctx, null, null, true), "quiet", "new-workflow-template")),
-    hint("复制步骤和交接规则后选择智能体。更新模板不会影响已有工作流。"), h("div","wf-collection",templates)),
+    hint(canCreate ? "复制步骤和交接规则后选择智能体。更新模板不会影响已有工作流。" : "展开模板查看执行步骤、交接规则和验收方式。"), h("div","wf-collection",templates)),
   ]
-  return {fields, onSubmit:(_,value)=>manage && commands.get(value)?.()}
+  return {fields, canCreate, onSubmit:(_,value)=>manage && commands.get(value)?.()}
 }
 
 export function workspaceWorkflows(ctx,topbar) {
   const page = {...ctx,workflowPage:true}
   topbar.append(h("span","grow"))
-  if (ctx.can("manage")) {
+  const {fields,canCreate} = library(page)
+  if (canCreate) {
     const templates = ctx.board.workflowTemplates.filter(t=>!isGit(t))
     topbar.append(popup(button(["新建工作流",icon("chevron")],"plus",null,"primary","new-workflow"),
       h("div","wf-new-menu",button("从空白开始","plus",()=>editWorkflow(page),"nav-link","workflow-blank"),
         h("div","rail-label","从模板创建"),templates.map(t=>
           button(h("span","truncate",t.name),"copy",()=>editWorkflow(page,t),"nav-link"))),"end"))
   }
-  return h("div","wf-library wf-page",library(page).fields)
+  return h("div","wf-library wf-page",fields)
 }
 
 export function workflowLibrary(ctx) {

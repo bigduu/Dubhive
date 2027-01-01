@@ -73,3 +73,8 @@ dialog.wide.automation-editor { width: min(850px,95vw); }
 .usage-errors button {display:flex;margin:4px}
 
 .project-tools .auto-section + .auto-section { margin-top: 0 }
+
+.auto-presets { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; margin-top:12px; }
+.auto-presets .light { display:grid; grid-template-columns:auto 1fr; text-align:left; column-gap:12px; padding:14px 18px; }
+.auto-presets .icon { grid-row:span 2; align-self:center; }
+.auto-presets small { font-weight:400; }

@@ -70,13 +70,13 @@ export function editor(ctx,folders,folder,entry,parent = entry?.folderId,target)
   function setLocation(id,parentId) {
     const tree = canChoose ? folderMap(sourceFor(board,id)) : folders
     destination.replaceChildren(folderPicker(tree,folder,entry,parentId))
-    if (!hub) return
+    if (mine) return
     const shared = id===workspace
     const project = destinations.find(p=>p.id===id)
     visibility.replaceChildren(icon(shared?"group":"lock"),hint(shared ?
       "工作区所有成员可见。创建者和工作区管理员可编辑。" :
       "仅「"+projectLabel(project,board.projects)+"」的项目成员可见。"))
-    if (!entry) save.textContent=shared ? "共享到工作区" : "保存到项目"
+    if (hub && !entry) save.textContent=shared ? "共享到工作区" : "保存到项目"
   }
   setLocation(initial,parent)
   if (scope) scope.onchange=()=>setLocation(scope.lastChild.value || workspace)
@@ -91,7 +91,7 @@ export function editor(ctx,folders,folder,entry,parent = entry?.folderId,target)
     title: (entry ? "编辑" : folder ? "新建" : "添加") + label, wide: !folder,
     fields: [field(folder?"文件夹名称":"知识标题","title",{ maxLength:160,value:entry?.title }),
       canChoose ? h("div","kb-destination",scope,destination) : destination,
-      hub && visibility,
+      !mine && visibility,
       !folder && field("正文","content",{ rows:13,value:entry?.content,placeholder:mine?"记下想法或参考资料":"写下团队约定、背景或参考资料" })],
     watch, eyebrow:mine ? "仅自己 · 不会用于项目派工" : null,
     actions: [save],
@@ -174,6 +174,13 @@ export function knowledge(ctx) {
   const notes = board.knowledge
   const doc = new URL(location.href).searchParams.get("doc")
   const current = notes.find(n=>n.id===doc)
+  if (!doc && !folders.size && !notes.length) {
+    return [empty("book", canEdit ? "添加第一份项目知识" : "项目还没有文档",
+      canEdit ? "仅项目成员可见。派工时可以附上指定版本的文档。" : "管理员添加文档后，你可以在这里查看内容和版本历史。",
+      canEdit && h("div","row",
+        button("添加知识","plus",()=>editor(ctx,folders,false),"primary","new-note"),
+        button("新建文件夹","folder",()=>editor(ctx,folders,true),"light","new-folder")))]
+  }
   const state = ctx.filters.knowledge ??= new Map()
   if (!state.has(board.projectId)) state.set(board.projectId,new Set())
   const closed = state.get(board.projectId)
@@ -264,8 +271,8 @@ export function preview(ctx,folders,current,doc,projectName) {
         hint([current.editor,stamp(current.updatedAt)].filter(Boolean).join(" · "))),h("div","kb-text",current.content),
       !ctx.privateDocs && discussion(ctx,current,revision=>versions(ctx,current,revision),{
         path:pathFor(scope),shared:scope===workspace,source:b=>sourceFor(b,scope)}))
-  } else article.append(empty("book",doc?"此项目找不到该文档":ctx.board.knowledge.length?"从目录选择文档":"添加第一份项目知识",
-    ctx.board.knowledge.length?"查看正文、编辑记录和历史版本。":"将项目约定和交付要求保存在这里。"))
+  } else article.append(empty("book",doc?"此项目找不到该文档":ctx.board.knowledge.length?"从目录选择文档":"项目还没有文档",
+    ctx.board.knowledge.length?"查看正文、编辑记录和历史版本。":"项目文档仅对项目成员可见。"))
   return article
 }
 

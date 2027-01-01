@@ -70,9 +70,9 @@ function message(ctx, chat, turn) {
 }
 
 function historyPane(rows, state, selected, choose, personal, canStart) {
-  const header = h("header", "row", h("strong", "grow", personal ? "聊天" : "个人对话"),
+  const header = h("header", "row", h("strong", "grow", personal ? "聊天" : "项目对话"),
     canStart && tool("新建对话", personal ? "plus" : "new", () => choose(null), "chat-new"))
-  if (personal && !rows.length) {
+  if (!rows.length) {
     state.query = ""
     return h("aside", "chat-history", header, h("p", "chat-none", "暂无历史对话"))
   }
@@ -205,7 +205,7 @@ function unavailableAgent(ctx) {
     "管理智能体", manage)
 }
 
-function personalWelcome(bot, first, input, blocked, ctx) {
+function welcome(bot, first, input, blocked, ctx) {
   const starters = [
     ["你能帮我做什么？", "简要介绍你擅长的工作和需要我提供的信息。"],
     ["建议第一个任务", "请推荐三个适合交给你的任务，并说明如何验收。"],
@@ -305,7 +305,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     if (personal) return ctx.selectInHub(row?.projectId ?? null, "chat", row?.id ?? null)
     ctx.redraw()
   }
-  const history = historyPane(rows, state, chat, choose, personal, !personal || !!bots.length)
+  const history = historyPane(rows, state, chat, choose, personal, !!bots.length)
   const page = body => h("section", { id: "project-chat" }, history, body)
   if (personal && !chat) {
     if (missing) return page(h("div", "chat-empty", icon("warning"),
@@ -313,8 +313,18 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
       button(bots.length ? "开始新对话" : "返回聊天", bots.length ? "plus" : "arrow", () => choose(null))))
     if (!bots.length) return page(unavailableAgent(ctx))
     if (!rows.length && !state.composing) {
-      return page(h("div", "chat-empty chat-prompt", icon("chat"), hint("选择一个对话，或点 + 新建")))
+      return page(h("div", "chat-empty chat-prompt", icon("chat"), hint("选择一个对话，或点 + 新建"),
+        button("开始新对话", "plus", () => choose(null), "primary")))
     }
+  }
+  if (!personal && !chat && !bots.length) {
+    const manage = ctx.can("manage")
+    return page(h("div", "chat-empty", icon(can ? "bot" : "lock"),
+      h("h2", "", can ? "本项目暂无可对话的智能体" : "需要项目派工权限"),
+      hint(!can ? "请联系项目管理员申请派工权限。" : manage
+        ? "为项目授权一个已绑定运行时的工作空间智能体，即可开始私密对话。"
+        : "请联系项目管理员授权可对话的智能体。"),
+      can && button("查看项目智能体", "bot", () => ctx.navigate("bots"), "primary")))
   }
   const toggle = tool("切换对话记录", "panel", () => {
     state.collapsed = !state.collapsed
@@ -372,9 +382,9 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
       () => update({ pinned: !chat.pinned })),
     chat && tool(chat.archived ? "恢复对话" : "归档对话", chat.archived ? "history" : "inbox",
       () => update({ archived: !chat.archived }, () => { state.archived = !chat.archived })),
-    (!personal || state.collapsed) && tool("开始新对话", "plus", () => choose(null)))
+    state.collapsed && !!bots.length && tool("开始新对话", "plus", () => choose(null)))
   const input = h("textarea", { rows: 2, maxLength: 12000, value: draft.message, id: "chat-message",
-    placeholder: bot && personal ? "给 " + bot.name + " 发消息…" : "输入消息，Shift + Enter 换行", "aria-label": "消息", autoComplete: "off" })
+    placeholder: bot ? "给 " + bot.name + " 发消息…" : "输入消息，Shift + Enter 换行", "aria-label": "消息", autoComplete: "off" })
   const send = submit("", "up")
   send.id = "chat-send"
   send.setAttribute("aria-label", "发送消息")
@@ -429,21 +439,11 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     chat && !bot ? "智能体不可用或调用权限已变更，历史消息仍可查看。" :
     !bot && (chat || !personal || !bots.length) ? "请选择可调用的智能体。" :
     chat && !chat.canSend ? "当前对话无法续接。请新建对话。" : null
-  const empty = () => h("div", "chat-empty",
-    bot ? avatar(bot) : icon("chat"),
-    h("h2", "", bot ? "和 " + bot.name + " 聊聊" : "新建对话"),
-    hint(bot ? "讨论方案、检查项目进展，或从回复中创建工单。" :
-      !can ? "请联系项目管理员申请派工权限。" :
-      bots.length ? "先选择智能体。" : "需要有调用权限且绑定普通执行端的智能体。"),
-    can && !bots.length && (ctx.can("manage")
-      ? button("创建智能体", "plus", () => ctx.newAgent())
-      : button("查看智能体", "bot", () => ctx.navigate("bots"))))
-  const content = chat ? conversation(ctx, chat, state) :
-    personal ? personalWelcome(bot, !rows.length, input, blocked, ctx) : empty()
-  const status = blocked && personal && chat && !active(chat) ? h("div", "chat-banner",
+  const content = chat ? conversation(ctx, chat, state) : welcome(bot, !rows.length, input, blocked, ctx)
+  const status = blocked && chat && !active(chat) ? h("div", "chat-banner",
     icon(chat.archived ? "inbox" : "warning"), hint(blocked),
     chat.status === "failed" && !chat.archived && bots.length > 0 && button("新建对话", "plus", () => choose(null), "light"),
-    !bot && button("管理智能体", "bot", () => ctx.navigate("agents"), "light")) : blocked && hint(blocked)
+    !bot && button("管理智能体", "bot", () => ctx.navigate(personal ? "agents" : "bots"), "light")) : blocked && hint(blocked)
   const body = h("section", "chat-stage", head, content,
     h("div", "chat-width chat-bottom",
       status || composer, h("small", "", "对话仅你可见。所选执行端会收到消息。")))

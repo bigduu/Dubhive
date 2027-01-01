@@ -1,5 +1,5 @@
 import { button, empty, field, h, hint, icon, select, stamp, submit, warning } from "./ui.js"
-import { scopeActions, ticketDestinations } from "./workspace-context.js"
+import { scopeActions, ticketDestination, ticketDestinations } from "./workspace-context.js"
 import { receipt, code } from "./ticket-edit.js"
 import { actionLink, automationTarget, canWait, createWait, showHook, waitLabel } from "./ticket-wait.js"
 
@@ -12,13 +12,21 @@ const stateName = rule => rule.status === "waiting" && routine(rule) ? "已开�
 const trigger = (b, rule) => routine(rule) ? intervals[rule.interval] ?? "Webhook" : waitLabel(b, rule)
 const fullDate = value => new Date(value).toLocaleString("zh-CN", { hour12: false })
 const timestamp = value => value && h("time", { dateTime: value, title: fullDate(value) }, stamp(value))
-const projectName = board => board.projects.find(p => p.id === board.projectId)?.name ?? "无项目 · 工作空间"
+const projectName = board => board.projectId ? ticketDestination(board).name : "无项目 · 工作空间"
+const presets = [
+  { name:"每周交付复盘", kind:"schedule", interval:"weekly",
+    title:"整理本周的交付进度", acceptance:"列出已完成事项、未解决的风险和下一步建议。" },
+  { name:"构建通知", kind:"webhook",
+    title:"核对构建结果", acceptance:"提供构建状态、失败原因和需要跟进的事项。" },
+]
 
-function createRule(ctx, state, original) {
+function createRule(ctx, state, original, preset) {
   const target = automationTarget(ctx)
   if (!target.available) return ctx.dialog({
-    title: "先绑定执行设备", eyebrow: "新建规则",
-    fields: [hint("需要一个可调用的普通智能体，或已完成绑定的工作流。无项目规则需要开启工作空间派工。Git 设备请通过项目工作流使用。")],
+    title: "暂无可用的执行目标", eyebrow: projectName(ctx.board),
+    fields: [hint(ctx.board.projectId ?
+      "请先为项目授权能执行任务的智能体，或配置项目工作流。Git 运行时需要通过工作流使用。" :
+      "请为智能体开启「允许工作空间派工」，或配置可执行的工作空间工作流。")],
     actions: [button("查看智能体", "bot", () => ctx.navigate(ctx.board.projectId?"bots":"agents"))],
   })
   const command = receipt()
@@ -51,6 +59,12 @@ function createRule(ctx, state, original) {
     field("说明", "description", { rows: 3, optional: true, maxLength: 4000 }),
     field("验收标准", "acceptance", { rows: 2, maxLength: 2000, placeholder: "智能体需要交付什么？" }),
   ]
+  if (preset) {
+    name.lastChild.value = preset.name
+    kind.lastChild.value = preset.kind
+    rate.lastChild.value = preset.interval ?? "daily"
+    for (const label of ticket) label.lastChild.value = preset[label.lastChild.name] ?? ""
+  }
   if(original){
     name.lastChild.value=original.name
     kind.lastChild.value=original.kind
@@ -166,7 +180,7 @@ function detail(ctx, id) {
   const pause = status === "waiting"
   const line = (label, content) => content && h("div", "auto-fact", h("span", "", label), h("div", "", content))
   const revision = rule.dispatch?.botRevision ?? rule.dispatch?.workflowRevision
-  ctx.dialog({ title: rule.name, eyebrow: kinds[rule.kind] + " · " + stateName(rule), drawer: true, className: "automation-detail",
+  ctx.dialog({ title: rule.name, eyebrow: projectName(ctx.board) + " · " + kinds[rule.kind] + " · " + stateName(rule), drawer: true, className: "automation-detail",
     fields: [
       controls && routine(rule) && h("div","row",
         rule.actor===ctx.board.user.id && button("编辑规则","edit",()=>createRule(ctx,null,rule),"quiet"),
@@ -226,37 +240,48 @@ function row(ctx, rule, ticket, scopeName) {
     toggle ? switcher : icon("right"))
 }
 
-export function automationEditor(ctx,id) {
-  const state=ctx.filters.automation ??= {tab:"rules",query:"",filter:"all"}
+function automationState({filters,board,tab}) {
+  const key = tab === "rules" ? "ruleIndex" : "automation"
+  const owner = board.user.id + "/" + board.projectId
+  if (filters[key]?.owner !== owner) filters[key] = { owner, tab:"rules", query:"", filter:"all", scope:"" }
+  return filters[key]
+}
+
+export function automationEditor(ctx,id,preset) {
+  const state = automationState(ctx)
   if (id) return detail(ctx,id)
-  if (ctx.can("manage")) createRule(ctx,state)
+  if (ctx.can("manage")) createRule(ctx,state,null,preset)
 }
 
 export function automationPage(ctx) {
-  const { board, filters } = ctx
+  const { board } = ctx
   const directory = ctx.tab==="rules"
   const scopes = ticketDestinations(board)
   const names = new Map(scopes.map(s=>[s.id,s.name]))
   const writable = scopes.filter(s=>scopeActions(board,s.id)?.manage)
   const rules = directory ? board.ruleDirectory : board.automations
-  const state = filters[directory?"ruleIndex":"automation"] ??= { tab: "rules", query: "", filter: "all" }
+  const state = automationState(ctx)
+  const scopeKey = s => s.id ?? "none"
+  if (!scopes.some(s => scopeKey(s) === state.scope)) state.scope = ""
+  const canCreate = () => directory ? writable.some(s => !state.scope || scopeKey(s) === state.scope) : ctx.can("manage")
   const tickets = new Map(board.tickets.map(t => [t.id, t]))
   const tabs = { rules:"自动化规则", ...(!directory && board.projectId && {waits:"工单等待"}), history:"运行记录" }
-  function add() {
-    if (!directory) return createRule(ctx,state)
-    const selected = writable.find(s=>(s.id ?? "none")===state.scope)
-    if (selected) return ctx.openAutomation(selected.id)
+  function add(preset) {
+    if (!canCreate()) return
+    if (!directory) return createRule(ctx,state,null,preset)
+    const selected = writable.find(s=>scopes.length === 1 || scopeKey(s)===state.scope)
+    if (selected) return ctx.openAutomation(selected.id,null,preset)
     ctx.dialog({title:"新建自动化规则",eyebrow:"选择目标范围",
       fields:[hint("规则在工作空间统一管理。每次触发只会使用目标范围内已授权的智能体和工作流。"),
         writable.map(s=>button(s.name,s.id?"folder":"stack",()=>{
           ctx.closeModal()
-          ctx.openAutomation(s.id)
+          ctx.openAutomation(s.id,null,preset)
         },"result"))],watch:b=>[b.projectActions,b.workspaceActions,b.projects]})
   }
   if (!Object.hasOwn(tabs,state.tab)) state.tab="rules"
   const bar = h("div", "row auto-bar")
   const results = h("div", { className: "auto-results", "aria-live": "polite" })
-  const root = h("section", { id: "automations", "aria-label": directory?"工作空间自动化":"项目自动化" },
+  const root = h("section", { id: "automations", "aria-label": directory?"工作空间自动化":board.projectId?"项目自动化":"无项目自动化" },
     h("div","row",directory ? [h("span","grow hint","定时或 Webhook 触发 · 每次创建独立工单"),
       button("查看单次预约","clock",()=>ctx.navigate("scheduled"),"quiet")] :
       [button("全部自动化","back",()=>ctx.navigate("rules"),"quiet"),hint(projectName(board))]),
@@ -283,20 +308,31 @@ export function automationPage(ctx) {
     type.onchange = () => { state.filter = type.value; draw() }
     const destination=h("select",{"aria-label":"筛选目标范围"},new Option("全部范围",""),
       scopes.map(s=>new Option(s.name,s.id??"none",false,(s.id??"none")===state.scope)))
-    destination.onchange=()=>{state.scope=destination.value;draw()}
+    destination.onchange=()=>{state.scope=destination.value;toolbar();draw()}
     const create = waits ? ctx.can("dispatch") && button("新建等待", "plus", () => chooseTicket(ctx), "primary")
-      : state.tab === "rules" && (directory?writable.length>0:ctx.can("manage")) && button("新建规则", "plus", add, "primary")
+      : state.tab === "rules" && canCreate() && button("新建规则", "plus", () => add(), "primary")
     bar.replaceChildren(...actions, h("span", "grow"), search, type)
     if (directory) bar.append(destination)
     if (create) bar.append(create)
   }
 
+  function noMatches() {
+    return empty("search", "没有匹配的结果", "请更换关键词或筛选条件。",
+      button("清除筛选", "cross", () => {
+        Object.assign(state,{query:"",filter:"all"})
+        query.value = ""
+        toolbar()
+        draw()
+      }, "light"))
+  }
+
   function draw() {
     const q = state.query.trim().toLowerCase()
+    const searching = q || state.filter !== "all"
     const matches = rule => (state.filter === "all" || state.filter === rule.kind)
     const text = rule => {
       const t = tickets.get(rule.ticketId)
-      return [rule.name, rule.actorName, rule.targetName, rule.template?.title, trigger(board, rule),
+      return [rule.name, names.get(rule.projectId), rule.actorName, rule.targetName, rule.template?.title, trigger(board, rule),
         t && code(t), t?.title].join(" ").toLowerCase()
     }
     const filtered = rules.filter(rule=>matches(rule) && (!state.scope || (rule.projectId??"none")===state.scope))
@@ -306,7 +342,7 @@ export function automationPage(ctx) {
         .sort((a, b) => b.run.at.localeCompare(a.run.at))
       results.replaceChildren(...(runs.length ? [hint("每条规则和等待显示最近 20 条记录。"),
         ...runs.map(({ rule, run }) => runRow(ctx, rule, run))] :
-        [empty("history", q ? "没有匹配的记录" : "暂无运行记录", "触发结果和关联工单会显示在这里。")]))
+        [searching ? noMatches() : empty("history", "暂无运行记录", "触发结果和关联工单会显示在这里。")]))
       return
     }
     const regular = state.tab === "rules"
@@ -318,9 +354,11 @@ export function automationPage(ctx) {
         group.map(rule => row(ctx, rule, tickets.get(rule.ticketId), directory && names.get(rule.projectId))))
     })
     if (!sections.length) sections.push(
-      q || state.filter !== "all" ? empty("search", "没有匹配的结果", "请更换关键词或筛选条件。") :
+      searching ? noMatches() :
       regular ? empty("clock", "还没有自动化规则",
-        (directory?writable.length:ctx.can("manage")) ? "设置定时或 Webhook 触发，按模板创建工单并派工。" : "项目管理员可添加定时和 Webhook 规则。") :
+        canCreate() ? "每次触发都会创建并派发工单。选择模板后可修改内容和执行目标。" : "管理员创建的规则会显示在这里。",
+        canCreate() && h("div","auto-presets",presets.map(preset =>
+          button([h("strong","",preset.name),h("small","hint",preset.title)],icons[preset.kind],()=>add(preset),"light")))) :
       empty("history", "还没有等待中的工单", "可在工单详情设置等待子工单、指定成员回复或 CI 通过。"))
     results.replaceChildren(...sections)
   }
