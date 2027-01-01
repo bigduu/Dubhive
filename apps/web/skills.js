@@ -29,7 +29,7 @@ export function editor(ctx, current, source = current, importing = false) {
   const references = packageFiles(source)
   const file = h("input", { type:"file", accept:".md,.json,text/markdown", "aria-label":"选择 SKILL.md" })
   const note = h("p", { className:"hint", role:"status" })
-  const action = submit(current ? "保存新版本" : "创建项目 Skill", "check")
+  const action = submit(current ? "保存新版本" : ctx.workspace ? "创建 Skill" : "创建项目 Skill", "check")
   const counter = () => {
     const size = [...text.lastChild.value].length
     count.textContent = size + " / 12,000"
@@ -54,19 +54,19 @@ export function editor(ctx, current, source = current, importing = false) {
       label.lastChild.value = [...meta.name].slice(0,120).join("")
       description.lastChild.value = [...meta.description].slice(0,500).join("")
       text.lastChild.value = pack ? meta.text : raw
-      note.textContent = "已在本地读取。请先核对内容，保存后项目成员才能看到。"
+      note.textContent = ctx.workspace ? "已在本地读取。请核对后保存到工作空间。" : "已在本地读取。请先核对内容，保存后项目成员才能看到。"
       counter()
     } catch (err) {
       file.value = ""
       note.textContent = err instanceof TypeError ? "请选择 UTF-8 编码的 Markdown 文件。" : err.message
     } finally { action.disabled = false }
   }
-  let pending, last
+  let pending, last, savedId
   ctx.dialog({
-    title: current ? "编辑项目 Skill" : importing ? "导入 SKILL.md" : "新建项目 Skill",
+    title: importing && !current ? "导入 SKILL.md" : (current ? "编辑" : "新建") + (ctx.workspace ? "工作空间" : "项目") + " Skill",
     className: "skill-editor", wide: true,
     fields: [importing && h("div", "skill-file", hint(current ? "选择新的源文件，核对后保存新版本。Markdown 保留原参考文件，JSON 包替换全部内容。" : "选择 SKILL.md 或导出的项目 Skill 包（JSON）"),file, note), label, description, text,
-      h("div", "row", hint("所有项目成员都能查看历史版本。请移除密钥、私人信息和不受信的指令。"), count),
+      h("div", "row", hint(ctx.workspace ? "授权项目会收到只读版本。请移除密钥、私人信息和不受信的指令。" : "所有项目成员都能查看历史版本。请移除密钥、私人信息和不受信的指令。"), count),
       references.field,
       current && hint("保存后，已绑定的智能体仍使用原版本。请在智能体中手动升级。")],
     actions: [action],
@@ -76,7 +76,10 @@ export function editor(ctx, current, source = current, importing = false) {
       if (current) Object.assign(body,{ id:current.id,revision:current.revision })
       const signature = JSON.stringify(body)
       if (signature!==last) { last = signature; pending = crypto.randomUUID() }
-      return { path:"skills",data:{ ...body,operationId:pending }, success:"项目 Skill 已保存",
+      const command = {path:"skills",data:{ ...body,operationId:pending }}
+      if (ctx.workspace) return { ...command,success:"工作空间 Skill 已保存",
+        after:saved=>{savedId=saved.id},reopen:fresh=>fresh.showResource("skill",savedId) }
+      return { ...command, success:"项目 Skill 已保存",
         after: saved => {
           const url = address({key:saved.id})
           if (!current) history.pushState({}, "", url)
@@ -104,8 +107,9 @@ function detail(ctx, item, studio, back) {
   const use = bot => studio(ctx, device ? { deviceId: device.id, deviceSkill:item, bot }
     : { projectSkill:{ id:item.id, revision:version.revision }, bot })
   const manageable = ctx.can("manage")
+  const editable = manageable && !item.shared && item.canEdit!==false
   const assign = () => {
-    const bots = ctx.board.bots.filter(b=>!device || b.deviceId===device.id)
+    const bots = ctx.board.bots.filter(b=>!b.shared && b.canEdit!==false && (!device || b.deviceId===device.id))
     if (!bots.length) return use()
     ctx.dialog({title:"将「"+title+"」用于智能体", fields:[hint("选定后进入配置，确认版本并保存才会生效。"),
       button("新建智能体","plus",()=>use(),"light","skill-new-agent"),
@@ -124,8 +128,8 @@ function detail(ctx, item, studio, back) {
     h("div","row skill-top",button("全部 Skill","back",back,"quiet","skill-back"),h("span","grow"),
       version && button("下载版本包","download",()=>downloadPack(version),"quiet","download-skill-package"),
       version && tool("下载此版本的 SKILL.md","download",download),
-      manageable && !item.shared && version && !old && button("从文件更新","refresh",()=>editor(ctx,item,version,true),"quiet","refresh-skill"),
-      manageable && !item.shared && version && button(old?"以此为基础编辑":"编辑","edit",()=>editor(ctx,item,version),"light","edit-skill"),
+      editable && version && !old && button("从文件更新","refresh",()=>editor(ctx,item,version,true),"quiet","refresh-skill"),
+      editable && version && button(old?"以此为基础编辑":"编辑","edit",()=>editor(ctx,item,version),"light","edit-skill"),
       manageable && !item.botOnly && button("用于智能体","bot",assign,"primary","use-skill")),
     h("div","skill-split",h("article","skill-body",
       h("h1","",title),h("div","row",badge(device?"设备本地":"项目共享"),
@@ -201,7 +205,8 @@ export function skills(ctx, studio) {
   draw()
   return [block("Skill","项目指引可锁定版本。设备本地指引只登记名称、ID 和版本。",
     manage && button("导入 SKILL.md 或版本包","download",()=>editor(ctx,null,null,true),"light","import-skill"),
-    manage && button("新建 Skill","plus",()=>editor(ctx),"primary","new-skill")),
+    manage && button("项目内新建","plus",()=>editor(ctx),"light","new-skill"),
+    manage && button("工作空间 Skill","skill",()=>ctx.navigate("librarySkills"),"primary","workspace-skills")),
     h("div","row skill-filters",tabs,h("span","grow"),h("label","view-search",icon("search"),search)),rows]
 }
 
@@ -210,8 +215,8 @@ export function projectGrants(ctx, pins) {
   const count = h("small")
   const area = h("div","grant-list")
   const manage = h("a", {className:"quiet",target:"_blank",rel:"noopener",
-    href:"/?project="+encodeURIComponent(ctx.board.projectId)+"&view=skills"},"管理 Skill",icon("expand"))
-  const title = h("div","row",h("strong","grow","项目 Skill"),count,manage)
+    href:ctx.workspace ? "/?view=librarySkills" : "/?project="+encodeURIComponent(ctx.board.projectId)+"&view=skills"},"管理 Skill",icon("expand"))
+  const title = h("div","row",h("strong","grow",ctx.workspace ? "工作空间 Skill" : "项目 Skill"),count,manage)
   const checked = () => [...pins].map(([id,revision])=>({id,revision}))
   const size = () => checked().reduce((total,s)=>total+lengthOf(versionOf(ctx.board,s)),0)
   function update() {
@@ -240,9 +245,9 @@ export function projectGrants(ctx, pins) {
   return {
     field:h("section","agent-grants project-grants",title,
       list.length ? [hint("首次派工附加选中版本。续接原生会话沿用原指引，自动分配阶段不使用。"),area] :
-        hint("暂时没有项目 Skill。可在新标签页创建，重新打开配置后选择。")),
+        hint("暂时没有可用的 Skill。可在新标签页创建，重新打开配置后选择。")),
     payload() {
-      if(pins.size>16 || size()>24000) throw new Error("项目 Skill 最多 16 项，合计不超过 24,000 字。")
+      if(pins.size>16 || size()>24000) throw new Error("Skill 最多 16 项，合计不超过 24,000 字。")
       return checked()
     },
   }

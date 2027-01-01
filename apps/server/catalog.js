@@ -1,10 +1,14 @@
+import { WORKSPACE_ID } from '../../packages/resource-wire.js'
 import { createKnowledge } from './knowledge.js'
+import { hasRuntimeGrants, runtimeSeen } from './runtime-pool.js'
 import { registration } from './git.js'
 import { invocationPolicy, visibleBot } from './bot-access.js'
 import { inventory, selectHarness } from './harnesses.js'
 import { createProjectSkills, resolveProjectSkills } from './project-skills.js'
 import { randomBytes } from 'node:crypto'
 import { check, current, digest, distinct, field, id, list, now, requireRole, secret } from './data.js'
+
+export { WORKSPACE_ID }
 
 function key(value) {
   const s = field(value, '能力标识', 100)
@@ -49,19 +53,26 @@ export function createCatalog(db, store, access) {
     db.exec('ALTER TABLE pairings ADD COLUMN pairingId TEXT')
   }
 
+  function canPair(owner, project) {
+    return project === WORKSPACE_ID
+      ? !!db.query('SELECT 1 FROM access_users WHERE id=? AND NOT disabled').get(owner)
+      : access.allowed(owner, project, 'manage')
+  }
+
   function invalidatePairings() {
     for (const row of db.query('SELECT fingerprint,owner,project FROM pairings').all()) {
-      if (!access.allowed(row.owner, row.project, 'manage')) {
+      if (!canPair(row.owner, row.project)) {
         db.query('DELETE FROM pairings WHERE fingerprint=?').run(row.fingerprint)
       }
     }
   }
 
-  function register(data) {
+  function register(data, onRegistered) {
     const hash = digest(field(data.code, '配对码', 100))
     const pair = db.query('SELECT * FROM pairings WHERE fingerprint=?').get(hash)
-    check(pair && pair.expires > Date.now() && access.allowed(pair.owner, pair.project, 'manage'),
-      '配对码已失效，请在项目内重新生成。', 403)
+    check(pair && pair.expires > Date.now() && canPair(pair.owner, pair.project),
+      '配对码已失效，请重新生成。', 403)
+    check(pair.project !== WORKSPACE_ID || data.git == null, 'Git 工作区需在项目内单独登记。', 409)
     const skills = list(data.skills ?? [], 'Skill').map(s => ({
       id: key(s?.id), name: field(s.name, 'Skill 名称'), version: field(s.version, '版本', 80)
     }))
@@ -72,24 +83,31 @@ export function createCatalog(db, store, access) {
     // remain the source of identity and authority, including across hosts.
     const machine = data.machine === undefined ? null : field(data.machine, '机器名称', 64)
     check(!machine || (machine === data.machine && !/[\p{Cc}/\\]/u.test(machine)), '机器名称无效。')
-    const device = store.put(pair.project, 'device', {
+    const device = {
       ...(machine && { machine }),
       id: id(), pairingId: pair.pairingId, name: field(data.name, '设备名称'), workspace: field(data.workspace, '工作区别名', 255),
       harness: field(data.harness, '执行端'), createdAt: now(), revoked: false,
       skills: distinct(skills, 'Skill', s => s.id), mcp: distinct(mcp, 'MCP', m => m.id),
       supportsMcp: data.supportsMcp === true, ...inventory(data), ...registration(data.git),
-    })
+    }
+    if (pair.project !== WORKSPACE_ID) store.put(pair.project, 'device', device)
     const token = secret()
     db.query('DELETE FROM pairings WHERE fingerprint=?').run(hash)
     db.query('INSERT INTO devices VALUES(?,?,?,NULL)').run(digest(token), pair.project, device.id)
+    onRegistered(pair.owner, pair.project, device)
     return { deviceId: device.id, token, projectId: pair.project, projectName: pair.projectName }
   }
 
   function authenticate(auth, operation) {
     const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(auth)?.[1]
-    const row = token && db.query('SELECT * FROM devices WHERE fingerprint=?').get(digest(token))
+    // devices.project is a wire identity, never evidence of an active grant.
+    // The original project and its local device projection may no longer exist.
+    const row = token && db.query(`SELECT d.project,d.device,d.seen,r.body
+      FROM devices d JOIN workspace_resources r ON r.id=d.device AND r.kind='runtime'
+      WHERE d.fingerprint=?`).get(digest(token))
     check(row, '设备未注册。', 401)
-    const device = store.get(row.project, 'device', row.device)
+    const device = JSON.parse(row.body)
+    check(device.id === row.device, '运行时登记已变化。', 403)
     // A revoked device may still deliver the final receipt of its own started job.
     check(!device.revoked || operation === 'report', '设备授权已撤销。', 403)
     if (operation !== 'identity' && !device.revoked && (!row.seen || row.seen < Date.now() - 4000)) {
@@ -98,61 +116,73 @@ export function createCatalog(db, store, access) {
     return { project: row.project, device }
   }
 
-  function refresh({ project, device }, data) {
+  function refresh({ device }, data) {
     const update = inventory(data, device)
     const sharing = data.sharedProjects === true && !device.git
     const changed = sharing !== !!device.sharedProjects
     if (changed) device.sharedProjects = sharing
-    if (!update) {
-      if (changed) store.put(project,'device',device)
-      return changed
+    if (!update && !changed) return false
+    if (update) {
+      const capable = data.supportsRefresh === true
+      const completed = capable && device.refreshId && data.refreshed === device.refreshId
+      if (!changed && !completed && capable === !!device.supportsRefresh &&
+          JSON.stringify(update.harnesses) === JSON.stringify(device.harnesses)) return false
+      Object.assign(device, update, { supportsRefresh: capable })
+      if (completed) {
+        delete device.refreshId
+        device.refreshedAt = now()
+      }
     }
-    const capable = data.supportsRefresh === true
-    const completed = capable && device.refreshId && data.refreshed === device.refreshId
-    if (!changed && !completed && capable === !!device.supportsRefresh &&
-        JSON.stringify(update.harnesses) === JSON.stringify(device.harnesses)) return false
-    Object.assign(device, update, { supportsRefresh: capable })
-    if (completed) {
-      delete device.refreshId
-      device.refreshedAt = now()
-    }
-    store.put(project, 'device', device)
+    db.query("UPDATE workspace_resources SET body=? WHERE id=? AND kind='runtime'")
+      .run(JSON.stringify(device),device.id)
     return true
   }
 
   function snapshot(project, manage, userId) {
     const dispatch = access.allowed(userId, project, 'dispatch')
-    const seen = new Map(db.query('SELECT device,seen FROM devices WHERE project=?').all(project)
-      .map(r => [r.device, r.seen]))
-    const links = db.query(`SELECT DISTINCT binding,seen FROM resource_grants g JOIN devices d ON g.device=d.device
-      WHERE target=? AND revokedAt IS NULL`).all(project)
-    for (const row of links) seen.set(row.binding,row.seen)
-    const imported = new Map(db.query(`SELECT json_extract(pin.value,'$.id') id, g.kind FROM resource_grants g, json_each(g.refs) pin
-      WHERE g.target=? AND g.revokedAt IS NULL`).all(project).map(s=>[s.id,s.kind]))
+    const seen = runtimeSeen(db,project)
+    const imported = new Map(hasRuntimeGrants(db) ? db.query(`SELECT json_extract(pin.value,'$.id') id, g.kind FROM resource_grants g, json_each(g.refs) pin
+      WHERE g.target=? AND g.revokedAt IS NULL`).all(project).map(s=>[s.id,s.kind]) : [])
+    const readOnly = new Set(manage && hasRuntimeGrants(db) ? db.query(`SELECT r.id FROM workspace_resources r
+      JOIN resource_grants g ON g.resourceId=r.id WHERE g.target=? AND g.direct=1 AND g.revokedAt IS NULL AND r.owner<>?`)
+      .all(project,userId).map(r=>r.id) : [])
     const bots = store.all(project,'bot').filter(bot=>!bot.revoked).map(bot=>visibleBot(bot,manage,userId,dispatch))
     // A private grant is callable only by its owner. Other target members see
     // the identity for work history, never the private recipe or dependencies.
     const hiddenDevices = new Set(), hiddenSkills = new Set()
     for (const bot of bots) {
-      if (!bot.shared || bot.access.mode!=='private' || bot.ownerId===userId) continue
-      hiddenDevices.add(bot.deviceId)
-      for (const ref of bot.projectSkills) hiddenSkills.add(ref.id)
+      if (readOnly.has(bot.id)) bot.canEdit=false
+      if (bot.access.mode==='project' || bot.canInvoke || bot.ownerId===userId) continue
+      if (bot.shared && store.get(project,'device',bot.deviceId).botOnly) hiddenDevices.add(bot.deviceId)
+      if (bot.shared) for (const ref of bot.projectSkills) hiddenSkills.add(ref.id)
       Object.assign(bot,{instructions:'',projectSkills:[],skills:[],mcp:[]})
     }
     return {
       devices: store.all(project, 'device').map(d => {
         const stamp = seen.get(d.id)
+        if (readOnly.has(d.id)) d.canEdit=false
         if (!manage) delete d.pairingId
         if (hiddenDevices.has(d.id)) Object.assign(d,{skills:[],mcp:[]})
         return { ...d, lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
           online: Boolean(!d.revoked && stamp && stamp > Date.now() - 20000) }
       }),
       bots,
-      projectSkills: sharedSkills.snapshot(project).filter(s=>!hiddenSkills.has(s.id)).map(s=>imported.has(s.id) ? {...s,shared:true,botOnly:imported.get(s.id)==='bot'} : s),
+      projectSkills: sharedSkills.snapshot(project).filter(s=>!hiddenSkills.has(s.id)).map(s=>imported.has(s.id) ? {...s,shared:true,botOnly:imported.get(s.id)==='bot'} : readOnly.has(s.id) ? {...s,canEdit:false} : s),
       knowledge: store.all(project, 'knowledge'),
       knowledgeFolders: store.all(project, 'knowledge-folder'),
       knowledgeActivity: knowledge.activity(project),
     }
+  }
+
+  function pair(user,origin,p=WORKSPACE_ID,name='Workspace') {
+    const code = randomBytes(18).toString('base64url')
+    const pairingId = id()
+    const expires = Date.now() + 600000
+    db.query('DELETE FROM pairings WHERE expires<=?').run(Date.now())
+    db.query('INSERT INTO pairings VALUES(?,?,?,?,?,?)')
+      .run(digest(code), p, name, user.id, expires, pairingId)
+    return { code, pairingId, expiresAt: new Date(expires).toISOString(),
+      command: 'dubhive setup --server ' + origin + ' --code=' + code + ' --workspace /absolute/path/to/workspace' }
   }
 
   function manage(board, path, data, origin) {
@@ -162,19 +192,14 @@ export function createCatalog(db, store, access) {
     const sharedPin = key => typeof key === 'string' && db.query(`SELECT g.kind FROM resource_grants g, json_each(g.refs) pin
       WHERE target=? AND g.revokedAt IS NULL AND json_extract(pin.value,'$.id')=?`).get(p,key)
     if (path === 'skills') {
-      check(!sharedPin(data.id),'共享 Skill 为固定版本，请在来源项目维护。',403)
-      return sharedSkills.save(p, board.user, data)
+      check(!sharedPin(data.id),'共享 Skill 为固定版本，请在工作空间维护。',403)
+      return sharedSkills.save(p, board.user, data, () => {
+        if (typeof data.id !== 'string') return
+        const resource=db.query("SELECT json_extract(body,'$.revision') revision FROM workspace_resources WHERE kind='skill' AND id=?").get(data.id)
+        if (resource) current(resource.revision,data.revision)
+      })
     }
-    if (path === 'pair') {
-      const code = randomBytes(18).toString('base64url')
-      const pairingId = id()
-      const expires = Date.now() + 600000
-      db.query('DELETE FROM pairings WHERE expires<=?').run(Date.now())
-      db.query('INSERT INTO pairings VALUES(?,?,?,?,?,?)')
-        .run(digest(code), p, board.projects.find(pr => pr.id === p).name, board.user.id, expires, pairingId)
-      return { code, pairingId, expiresAt: new Date(expires).toISOString(),
-        command: 'dubhive setup --server ' + origin + ' --code=' + code + ' --workspace /absolute/path/to/workspace' }
-    }
+    if (path === 'pair') return pair(board.user,origin,p,board.projects.find(pr=>pr.id===p).name)
     const refreshRequest = /^devices\/([^/]+)\/refresh$/.exec(path)
     if (refreshRequest) {
       check(Object.keys(data).every(key => key === 'operationId'), '重新发现不接受任何参数。')
@@ -199,28 +224,33 @@ export function createCatalog(db, store, access) {
     check(path === 'bots', '此操作不存在。', 404)
     const kind = 'bot'
     const prior = data.id == null ? null : store.get(p, kind, data.id)
-    check(!prior?.shared,'共享智能体只能在来源项目编辑。',403)
-    if (prior) current(prior.revision, data.revision)
-    const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, updatedAt: now() }
+    check(!prior?.shared,'共享智能体只能在工作空间编辑。',403)
     const device = data.deviceId == null ? null : store.get(p, 'device', data.deviceId)
-    check(!device?.botOnly,'此运行时只供已授权智能体使用。',403)
-    check(!device?.revoked, '该设备已停用。', 409)
-    const harnessId = data.harnessId ?? (device && prior?.deviceId === device.id ? prior.harnessId : undefined)
-    const selected = selectHarness(device, { harnessId, mcp: data.mcp })
-    const description = data.description === undefined ? prior?.description ?? '' : data.description
-    check(typeof description === 'string', '请填写智能体简介或留空。')
-    const pins = data.projectSkills === undefined ? prior?.projectSkills : data.projectSkills
-    const modelId = field(data.modelId === undefined ? prior?.modelId : data.modelId, 'ACP 模型 ID', 120, true)
-    check(!/\s/.test(modelId), '模型 ID 请勿包含空白字符。')
-    const projectSkills = resolveProjectSkills(db, p, pins).map(({ id, revision }) => ({ id, revision }))
-    check(projectSkills.every(pin=>sharedPin(pin.id)?.kind!=='bot'),'该 Skill 仅供已授权智能体使用。',403)
-    return store.put(p, kind, { ...entry, deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
-      ...invocationPolicy(access, board, prior, data.access),
-      description: field(description, '智能体简介', 500, true), projectSkills,
-      ...(selected.id && { harnessId: selected.id }),
-      ...(modelId && {modelId}),
-      instructions: field(data.instructions, 'Bot 指引', 4000), ...authorizedResources(device, data) })
+    const bot = defineBot(access,board,prior,data,device,pins=>resolveProjectSkills(db,p,pins))
+    check(bot.projectSkills.every(pin=>sharedPin(pin.id)?.kind!=='bot'),'该 Skill 仅供已授权智能体使用。',403)
+    return store.put(p,kind,bot)
   }
 
-  return { register, authenticate, refresh, snapshot, manage, invalidatePairings }
+  return { pair, register, authenticate, refresh, snapshot, manage, invalidatePairings }
+}
+
+export function defineBot(access,board,prior,data,device,resolve) {
+  if (prior) current(prior.revision, data.revision)
+  const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, updatedAt: now() }
+  check(!device?.botOnly,'此运行时只供已授权智能体使用。',403)
+  check(!device?.revoked, '该设备已停用。', 409)
+  const harnessId = data.harnessId ?? (device && prior?.deviceId === device.id ? prior.harnessId : undefined)
+  const selected = selectHarness(device, { harnessId, mcp: data.mcp })
+  const description = data.description === undefined ? prior?.description ?? '' : data.description
+  check(typeof description === 'string', '请填写智能体简介或留空。')
+  const pins = data.projectSkills === undefined ? prior?.projectSkills : data.projectSkills
+  const modelId = field(data.modelId === undefined ? prior?.modelId : data.modelId, 'ACP 模型 ID', 120, true)
+  check(!/\s/.test(modelId), '模型 ID 请勿包含空白字符。')
+  const projectSkills = resolve(pins).map(({id,revision})=>({id,revision}))
+  return { ...entry, deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
+    ...invocationPolicy(access, board, prior, data.access),
+    description: field(description, '智能体简介', 500, true), projectSkills,
+    ...(selected.id && { harnessId: selected.id }),
+    ...(modelId && {modelId}),
+    instructions: field(data.instructions, 'Bot 指引', 4000), ...authorizedResources(device, data) }
 }

@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { WORKSPACE_ID } from '../../packages/resource-wire.js';
 import { lockWorkspace, openJournal } from './journal.js';
 import { discoverHarnesses } from './discovery.js';
 import { check, enableDiscovery, label, scan } from './local.js';
@@ -12,7 +13,7 @@ import { installService, serviceStatus, uninstallService } from './autostart.js'
 import { readSkill, skills, skillsUsage } from './skills.js';
 
 const usage = [
-  'dubhive [--profile NAME] <命令>  用独立的登记、默认工作区、会话与自启服务连接其他项目。',
+  'dubhive [--profile NAME] <命令>  每个配置独立登记运行时，使用各自的工作目录、会话和自启服务。',
   '示例 dubhive --profile qa status。名称为 1–48 个小写字母、数字、下划线或连字符，首字符为字母或数字。',
   'dubhive connect --server URL (--code CODE | --code-stdin) [--pin SHA256] [--foreground | --login-shell]',
   '  可选 --name 设备名 --workspace /absolute/path [--skill ./SKILL.md | --config /absolute/client.json] --bamboo /absolute/bamboo',
@@ -28,8 +29,8 @@ const usage = [
   'dubhive harnesses [--refresh]  查看本机执行端，--refresh 通知已登记的后台 Client 在空闲时重新发现。',
   'dubhive daemon start',
   '使用 --code-stdin 从标准输入读取单行配对码。',
-  '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个来源项目。',
-  '非 Git 设备可经项目授权共享。每条共享会话使用独立目录，仍继承本机执行程序和账号的权限。',
+  '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个运行时。',
+  '工作空间运行时只接收已授权项目的任务，每条会话使用独立目录。Git 工作区仅限原项目。',
   'daemon start 在前台运行。派工将使用本机执行端、账号和工具权限，请只绑定信任的项目和工作区。',
 ].join('\n');
 
@@ -51,7 +52,8 @@ function showHarnesses(entries) {
 function status(journal, profile) {
   const { seen, last, receipt } = journal.status();
   console.log('设备', profile.name, profile.deviceId);
-  console.log('项目', profile.projectName, profile.projectId, profile.server);
+  if (profile.projectId === WORKSPACE_ID) console.log('工作空间', profile.server);
+  else console.log('登记项目', profile.projectName, profile.projectId, profile.server);
   console.log('执行端', profile.harness.name, label(profile.agent.version) ? profile.agent.version : '');
   if (profile.harnesses) showHarnesses(profile.harnesses);
   const supportsMcp = profile.harnesses?.some(row => row.supportsMcp) ?? profile.supportsMcp;
@@ -186,7 +188,7 @@ async function main(argv) {
         const profile = journal.profile();
         journal.updateHarnesses(profile, await enableDiscovery(profile));
         showHarnesses(profile.harnesses);
-        return console.log('已启用自动发现。启动 Client 后将更新项目。');
+        return console.log('已启用自动发现。启动 Client 后将更新运行时。');
       } finally { journal.close(); }
     }
     if (!refresh && verify === undefined) return showHarnesses(await discoverHarnesses(process.cwd()));

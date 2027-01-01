@@ -15,8 +15,7 @@ export function studioSteps(current) {
 // Selection is always an explicit device + harness pair, even across a live refresh.
 export function chooseRuntime(ctx, options) {
   const { title, project, state, configure, connect, restore, editing } = options
-  const choices = options.choices ?? active
-  const devices = choices(ctx.board).sort((a, b) => Number(b.online) - Number(a.online))
+  const devices = active(ctx.board).sort((a, b) => Number(b.online) - Number(a.online))
   const list = h("div", "runtime-groups")
   const search = h("input", { id: "runtime-search", type: "search", placeholder: "搜索机器、设备、执行端或仓库",
     "aria-label": "搜索运行环境", value: state.search ?? "" })
@@ -53,7 +52,7 @@ export function chooseRuntime(ctx, options) {
         !usable && h("span", "runtime-status", label), input)
       return { row, keywords: [device.name, environment(device), item.id, item.name].join(" ").toLowerCase() }
     })
-    const group = h("details", {className:"runtime-group", open:!options.choices || devices.length===1 || state.deviceId===device.id},
+    const group = h("details", {className:"runtime-group", open:!ctx.workspace || devices.length===1 || state.deviceId===device.id},
       h("summary","row", icon("device"),h("div", "grow", h("strong", "", device.name), hint(environment(device))),
         h("small","",items.filter(item=>item.status==="ready").length+" 个可用"),online(device),icon("chevron")),
       rows.map(r => r.row))
@@ -62,7 +61,7 @@ export function chooseRuntime(ctx, options) {
   })
   const empty = h("div", "runtime-empty", icon(devices.length ? "search" : "device"),
     h("strong", "", devices.length ? "没有匹配的运行环境" : "还没有接入设备"),
-    hint(devices.length ? "试试设备名或执行端名称。" : "连接一台设备，或先填写配置，保存为项目草稿。"))
+    hint(devices.length ? "试试设备名或执行端名称。" : ctx.workspace ? "连接运行时，或先保存智能体草稿。" : "连接一台设备，或先填写配置，保存为项目草稿。"))
   search.oninput = () => {
     state.search = search.value
     const term = search.value.trim().toLowerCase()
@@ -98,7 +97,7 @@ export function chooseRuntime(ctx, options) {
     ],
     actions: [status, button(editing ? "暂不绑定" : "先创建草稿", null, () => configure(ctx, {}), devices.length ? "quiet" : "primary", "agent-draft"),
       !!devices.length && next],
-    watch: b => choices(b).map(d => [d.id, d.online, d.harnesses]),
+    watch: b => active(b).map(d => [d.id, d.online, d.harnesses]),
     live: fresh => chooseRuntime(fresh, options),
   })
 }
@@ -122,7 +121,7 @@ function grantList(title, rows, detail) {
 
 export function runtimeSettings(board, { bot, source, state, grants, onChange }) {
   const devices = active(board)
-  const location = select("执行设备", "deviceId", [["", "暂不绑定 · 项目草稿"], ...devices.map(d =>
+  const location = select("执行设备", "deviceId", [["", board.workspace ? "暂不绑定 · 草稿" : "暂不绑定 · 项目草稿"], ...devices.map(d =>
     [d.id, [d.name, environment(d)].join(" · ")])], state.deviceId ?? "", false)
   const target = h("div", "agent-target", location)
   const resources = h("section", { className: "agent-capabilities", "aria-live": "polite" })
@@ -142,9 +141,9 @@ export function runtimeSettings(board, { bot, source, state, grants, onChange })
     onChange(device)
     if (!device) {
       resources.replaceChildren(origin?.deviceId && !devices.some(d => d.id === origin.deviceId)
-        ? warning("原设备已撤销。请重新选择，或保存为未绑定的项目草稿。")
-        : bot?.deviceId ? warning("保存为草稿将解除原设备绑定，清空设备本地 Skill 和 MCP。项目 Skill 保留。")
-        : hint("草稿对项目成员可见，绑定设备后才能派工。"))
+        ? warning("原设备已撤销。请重新选择，或保存为未绑定的草稿。")
+        : bot?.deviceId ? warning("保存为草稿将解除原设备绑定，清空设备本地 Skill 和 MCP。其他 Skill 保留。")
+        : hint(board.workspace ? "草稿仅自己可见。绑定运行时后可以授权给项目。" : "草稿对项目成员可见，绑定设备后才能派工。"))
       return
     }
     const same = origin?.deviceId === device.id

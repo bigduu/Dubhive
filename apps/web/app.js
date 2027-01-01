@@ -423,7 +423,7 @@ function context() {
   return { board, tab, api, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openReview, openTicket, openResource, redraw: display, toast,
     newProject, newTicket, scope, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
-    libraryCreate: kind => libraryCreate(context(),kind,context),
+    libraryCreate: (kind,item) => libraryCreate(context(),kind,item),
     libraryOpen: item => libraryOpen(context(),item,context),
     newAgent: (after, proposal) => configureAgent(context(), typeof after === "function" ? after : null, proposal),
     createTicketForAgent: botId => editTicket(context(),null,{ botId }),

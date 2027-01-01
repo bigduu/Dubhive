@@ -1,11 +1,12 @@
 import { avatar, button, h, hint, icon, submit, tool } from "./ui.js"
 import { picker } from "./triage-picker.js"
+import { inventory } from "./harnesses.js"
 import { receipt } from "./ticket-edit.js"
 
 const kinds = {
-  bot: ["智能体", "bot", "新建智能体", "选择运行时，设置工作指令，再把智能体授权给其他项目。"],
+  bot: ["智能体", "bot", "新建智能体", "选择运行时，设置工作指令，按需授权给项目。"],
   runtime: ["运行时", "device", "添加运行时", "连接一台电脑或服务器，让智能体使用机器上已安装的执行端。"],
-  skill: ["Skill", "skill", "新建 Skill", "编写项目指引或接入本地 Skill。其他项目可使用你授权的版本。"],
+  skill: ["Skill", "skill", "新建 Skill", "编写指引或接入本地 Skill。项目只会收到你授权的版本。"],
   localSkill: ["本地 Skill", "terminal"],
   mcp: ["MCP", "workflow", "接入 MCP", "先在 Client 配置 MCP 和允许调用的工具，再连接运行时。"],
 }
@@ -16,11 +17,19 @@ const owner = (board, item) => item.ownerId === board.user.id ? "我" :
 const runtime = item => [item.deviceName, item.harness].filter(Boolean).join(" · ")
 const harnesses = item => item.harnesses?.filter(h => !h.status || h.status === "ready").map(h => h.name).join("、") || item.harness
 const version = item => item.version || "v" + item.revision
-const grants = item => item.grants ?? []
-const same = (a,b) => a.kind === b.kind && a.id === b.id && a.projectId === b.projectId && a.deviceId === b.deviceId
-const find = (board,item) => board.library?.items.find(candidate => same(candidate,item))
-const targets = (board,item) => board.projects.filter(p => board.library.managers.includes(p.id) &&
-  p.id !== item.projectId && !grants(item).some(g => g.projectId === p.id))
+const grants = item => item?.grants ?? []
+const find = (board,item) => board.library?.items.find(r=>r.resourceId===item.resourceId)
+const deviceFor = (board,item) => item.canEdit && item.kind==="runtime" && board.library.devices.find(d=>d.id===item.id)
+const needsDevice = item => ["localSkill","mcp"].includes(item.kind)
+const prerequisite = (board,item) => needsDevice(item) &&
+  board.library.items.find(row=>row.kind==="runtime" && row.id===item.deviceId && row.canEdit)
+function targets(board,item) {
+  const runtime=prerequisite(board,item)
+  return board.projects.filter(p=>board.library.managers.includes(p.id) &&
+    (!item.allowedProjects || item.allowedProjects.includes(p.id)) &&
+    (!needsDevice(item) || grants(runtime).some(g=>g.projectId===p.id)) &&
+    !grants(item).some(g=>g.projectId===p.id))
+}
 
 function marker(item) {
   return item.kind === "bot" ? avatar(item) : h("span","lib-icon",icon(kinds[item.kind][1]))
@@ -28,14 +37,17 @@ function marker(item) {
 
 function summary(board,item) {
   const fact = (name,value) => value && h("div","",h("dt","",name),h("dd","",value))
+  const access = item.canEdit && item.kind==="bot" && board.library.bots.find(b=>b.id===item.id)?.access
+  const scope = access?.mode==="members" ? ["所有者", ...access.memberIds.map(id=>(board.library.members ?? board.users).find(u=>u.id===id)?.name || "不可用成员")].join("、") :
+    item.personal ? "仅所有者" : access ? "已授权项目的派工成员" : ""
   const chips = (name,list) => list?.length ? fact(name,h("div","lib-chips",list.map(v => h("span","",v)))) : null
   return h("div","lib-summary",
     h("div","lib-identity",marker(item),h("strong","",item.name)),
     item.description && hint(item.description),
     h("dl","lib-properties",
-      fact(item.imported ? "使用项目" : "所属项目", projectName(board,item.projectId)),
-      item.kind === "bot" && fact("所有者",owner(board,item)),
-      item.personal && fact("调用范围","仅所有者"),
+      fact("所有者",owner(board,item)),
+      fact("调用范围",scope),
+      item.allowedProjects && fact("可授权范围",item.allowedProjects.map(id=>projectName(board,id)).join("、")),
       ["skill","localSkill","bot"].includes(item.kind) && fact("版本",version(item)),
       item.kind === "runtime" ? fact("执行端",harnesses(item)) : fact("运行时",runtime(item)),
       item.kind === "bot" && fact("模型",item.modelId || "执行端默认"),
@@ -48,14 +60,14 @@ function watchEntry(board,item) {
   const row=find(board,item)
   if (!row) return null
   const {online, ...settings}=row
-  return [settings,board.library.managers,board.projects.map(p=>[p.id,p.name])]
+  return [settings,deviceFor(board,row)?.refreshId,grants(prerequisite(board,row)),board.library.managers,board.projects.map(p=>[p.id,p.name])]
 }
 
 function authorize(ctx,item) {
   const board=ctx.board
   const options=targets(board,item)
   if (!item.canShare || !options.length) return
-  const data={ projectId:item.projectId, kind:item.kind, id:item.id, deviceId:item.deviceId ?? null, revision:item.revision }
+  const data={resourceId:item.resourceId,revision:item.revision}
   const to=picker("目标项目","targetId",[["","选择可管理的项目"],...options.map(p=>[p.id,p.name])],"",options.length>6)
   const confirm=submit("确认授权","check")
   confirm.id="library-confirm-grant"
@@ -63,16 +75,15 @@ function authorize(ctx,item) {
   to.onchange=()=>{confirm.disabled=!to.lastChild.value}
   const save=receipt()
   const policy={
-    bot:(item.personal ? "仅你可调用这个私有智能体，仍需目标项目派工权限。" : "目标项目有派工权限的成员可以调用这个智能体。")+
-      "随附的运行时、Skill 和 MCP 仅供它使用。修改源智能体后需重新授权。",
+    bot:"调用者须满足智能体调用权限和目标项目派工权限。"+(item.localOnly ? "仅可使用当前项目已直连的运行时。" : "随附的运行时、Skill 和 MCP 仅供它使用。")+"修改智能体后需重新授权。",
     runtime:"只授权运行时。要使用本地 Skill 或 MCP，需要单独授权。",
-    localSkill:"同时授权关联的运行时。目标项目可以为智能体配置此版本的本地 Skill。",
+    localSkill:"仅列出已获运行时授权的项目。目标项目可以为智能体配置此版本的本地 Skill。",
     skill:"目标项目获得只读版本。后续修改不会自动替换已授权的内容。",
-    mcp:"同时授权关联的运行时和上面列出的整组工具。请核对工具可访问的数据和服务。",
+    mcp:"仅列出已获运行时授权的项目。将开放上面列出的整组工具。请核对工具可访问的数据和服务。",
   }
   ctx.dialog({title:"授权到项目",eyebrow:kinds[item.kind][0],className:"lib-modal",
     fields:[summary(board,item),to,h("div","lib-scope",icon("lock"),
-      h("div","",h("p","",policy[item.kind]),hint("项目之间隔离会话和工作目录。授权不包含源项目的 Git 仓库。")))],
+      h("div","",h("p","",policy[item.kind]),hint(item.localOnly ? "不会向其他项目开放会话、工作目录或 Git 仓库。" : "项目之间隔离会话和工作目录。授权不包含 Git 仓库。")))],
     actions:[confirm], watch: next=>watchEntry(next,item),
     onSubmit:form=>{
       const targetId=form.get("targetId")
@@ -87,19 +98,53 @@ function revoke(ctx,item,grant) {
   confirm.id="library-confirm-revoke"
   ctx.dialog({title:"撤销项目授权",eyebrow:kinds[item.kind][0],className:"lib-modal",
     fields:[h("div","lib-identity",marker(item),h("strong","",item.name)),
-      h("p","","「"+projectName(ctx.board,grant.projectId)+"」将失去这项授权。请先核对依赖它的智能体和工作流。")],
+      h("p","","「"+projectName(ctx.board,grant.projectId)+"」将失去这项授权。请先核对依赖它的智能体和工作流。"),
+      item.kind==="runtime" && hint("依赖这项运行时授权的本地 Skill 和 MCP 会同时撤销。")],
     actions:[confirm],watch: next=>watchEntry(next,item),
     onSubmit:()=>({...save("/library/revoke",{grantId:grant.id}),success:"已撤销项目授权"})})
 }
 
+export function showResource(ctx,kind,id,grant=false) {
+  const item=ctx.board.library?.items.find(row=>row.kind===kind && row.id===id && row.canEdit)
+  if (!item) return ctx.toast("资源或访问权限已变化，请刷新目录。")
+  if (grant && item.canShare && targets(ctx.board,item).length) return authorize(ctx,item)
+  detail(ctx,item)
+}
+
+function disconnect(ctx,item) {
+  const save=receipt()
+  ctx.dialog({title:"断开运行时",eyebrow:"工作空间",
+    fields:[h("strong","",item.name),hint("依赖此运行时的智能体和项目将无法再使用它。在执行机器上核对已启动的任务，重新连接需再次配对。")],
+    actions:[submit("断开连接",null,"","danger")],watch:next=>watchEntry(next,item),
+    onSubmit:()=>({...save("/library/devices/"+encodeURIComponent(item.id)+"/revoke",{}),success:"已断开运行时"})})
+}
+
+function configuration(ctx,item,device) {
+  const {library}=ctx.board
+  if (device && !device.revoked) return h("section","lib-config",
+    inventory(device),hint("工作区 · "+device.workspace),
+    h("div","row",device.harnesses && (!device.supportsRefresh ? hint("升级 Client 后可远程刷新。") :
+      device.refreshId ? hint("等待 Client 空闲时刷新。") : submit("重新发现执行端","refresh","","light")),
+      button("断开连接",null,()=>disconnect(ctx,item),"quiet","library-disconnect")))
+  const bot=item.kind==="bot" && library.bots.find(row=>row.id===item.id)
+  const skill=item.kind==="skill" ? library.projectSkills.find(row=>row.id===item.id) : null
+  const text=bot?.instructions || skill?.versions.find(v=>v.revision===item.revision)?.text
+  if (text) return h("details","lib-preview",h("summary","",bot ? "工作指令":"指引正文"),h("pre","",text))
+}
+
 function detail(ctx,item) {
   const board=ctx.board
-  const eligible=item.canShare && !item.imported
+  const eligible=item.canShare
+  const device=deviceFor(board,item)
+  const runtime=prerequisite(board,item)
+  const needsRuntime=eligible && runtime && targets(board,runtime).length>0
+  const refresh=device && !device.revoked && device.supportsRefresh && !device.refreshId
+  const save=receipt()
   const available=eligible && targets(board,item).length>0
   const projectRows=grants(item).map(grant=>h("div","lib-project",icon("folder"),
     h("span","grow",projectName(board,grant.projectId)),
     item.kind==="skill" && grant.revision && h("span","hint","固定 v"+grant.revision),
-    !item.imported && grant.targetResourceId && h("button",{
+    grant.targetResourceId && h("button",{
       type:"button",className:"light","data-open-project":grant.projectId,
       "aria-label":"在「"+projectName(board,grant.projectId)+"」中打开",
       onclick:()=>ctx.libraryOpen({kind:item.kind,projectId:grant.projectId,
@@ -107,15 +152,24 @@ function detail(ctx,item) {
     },"打开",icon("arrow")),
     grant.canRevoke && h("button",{type:"button",className:"quiet","data-revoke":grant.id,
       onclick:()=>revoke(ctx,item,grant)},"撤销授权")))
-  ctx.dialog({title:kinds[item.kind][0]+"详情",eyebrow:"团队资源",drawer:true,className:"lib-modal",
-    fields:[summary(board,item),
+  const actions=[
+    item.canEdit && ["bot","skill"].includes(item.kind) &&
+      button("编辑","edit",()=>ctx.libraryCreate(item.kind,item),"light","library-edit"),
+    device && !device.revoked && button("新建智能体","bot",()=>ctx.libraryCreate("bot",item),"light","library-bot"),
+    needsRuntime && button("授权运行时","device",()=>authorize(ctx,runtime),"light","library-prerequisite"),
+    eligible && !board.projects.length && button("新建项目","plus",ctx.newProject,"primary"),
+    available && button("授权到项目","plus",()=>authorize(ctx,item),"primary","library-grant"),
+  ].filter(Boolean)
+  ctx.dialog({title:kinds[item.kind][0]+"详情",eyebrow:"工作空间",drawer:true,className:"lib-modal",
+    fields:[summary(board,item),item.canEdit && configuration(ctx,item,device),
       h("section","lib-grants",h("h3","","项目授权"),projectRows.length ? projectRows :
-        hint(item.imported ? "此资源由其他项目授权，无法再次授权。" : "暂无其他项目的授权记录。")),
-      item.problem ? hint(item.problem) : eligible && !available && !projectRows.length &&
-        hint("需要同时管理来源项目和目标项目才能授权。")],
-    actions:[button(item.imported ? "在项目中查看":"打开来源项目","arrow",()=>ctx.libraryOpen(item),"light","library-open"),
-      available && button("授权到项目","plus",()=>authorize(ctx,item),"primary","library-grant")],
-    watch:next=>watchEntry(next,item),
+        hint("尚未授权。创建资源不会自动开放给项目。")),
+      item.problem ? hint(item.problem) : eligible && board.projects.length>0 && !board.library.managers.length ?
+        hint("有可管理的项目后，即可在这里授权。") :
+        needsRuntime && hint("先把「"+runtime.name+"」授权给目标项目，再单独授权这项能力。")],
+    actions,watch:next=>watchEntry(next,item),
+    onSubmit:refresh ? ()=>({...save("/library/devices/"+encodeURIComponent(item.id)+"/refresh",{}),
+      success:"已请求刷新，Client 将在空闲时重新检测。",reopen:fresh=>showResource(fresh,item.kind,item.id)}) : null,
     live:fresh=>{
       const latest=find(fresh.board,item)
       if (latest) return detail(fresh,latest)
@@ -135,17 +189,17 @@ function columns(board,kind) {
   const extras={
     bot:[["状态",state],["所有者",item=>owner(board,item)],["运行时",item=>runtime(item)],["模型",item=>item.modelId || "默认"]],
     runtime:[["状态",state],["执行端",harnesses]],
-    skill:[["来源",item=>item.kind==="localSkill" ? item.deviceName : "项目"],["版本",version]],
+    skill:[["来源",item=>item.kind==="localSkill" ? item.deviceName : "工作空间"],["版本",version]],
     mcp:[["运行时",item=>item.deviceName],["工具",item=>item.tools?.join("、")]],
   }
-  return [name,...extras[kind],["项目",item=>h("span","lib-origin",
-    h("span","truncate",projectName(board,item.projectId)),
-    item.imported ? h("small","","已授权") : grants(item).length>0 && h("small","","+"+grants(item).length))]]
+  return [name,...extras[kind],["授权项目",item=>grants(item).length ? h("span","lib-origin",
+    h("span","truncate",projectName(board,item.grants[0].projectId)),
+    item.grants.length>1 && h("small","","+"+(item.grants.length-1))) : h("span","hint","尚未授权")]]
 }
 
 function tableRow(ctx,item,cols) {
   const open=()=>detail(ctx,item)
-  const props={"data-kind":item.kind,"data-project":item.projectId,"data-id":item.id,"data-device":item.deviceId,
+  const props={"data-kind":item.kind,"data-resource-id":item.resourceId,"data-id":item.id,"data-device":item.deviceId,
     className:"library-item",onclick:open}
   const cells=cols.map(([label,value],index)=>{
     const node=value(item)
@@ -153,7 +207,7 @@ function tableRow(ctx,item,cols) {
     cell.title=cell.textContent
     return cell
   })
-  const share=item.canShare && !item.imported && targets(ctx.board,item).length>0
+  const share=item.canShare && targets(ctx.board,item).length>0
   const action=share ? tool("授权到项目","plus",event=>{event.stopPropagation();authorize(ctx,item)}) : tool("查看详情","right",null)
   action.dataset.action=share ? "grant":"open"
   return h("tr",props,cells,h("td","lib-action",action))
@@ -162,12 +216,11 @@ function tableRow(ctx,item,cols) {
 function introduction(ctx,kind) {
   const [title,glyph,create,help]=kinds[kind]
   const mine=ctx.tab==="myAgents"
-  const manager=ctx.board.library.managers.length>0
+  const manager=ctx.board.library.canCreate
   return h("div","lib-intro",h("div","lib-icon",icon(glyph)),
     h("h2","",mine ? "你还没有创建智能体" : "还没有"+title),
-    hint(manager ? help : ctx.board.projects.length ? "请联系项目管理员添加资源或为项目授权。" : "先创建项目，再为团队添加资源。"),
-    manager && button(create,"plus",()=>ctx.libraryCreate(kind),"primary"),
-    !ctx.board.projects.length && button("新建项目","plus",ctx.newProject,"primary"))
+    hint(manager ? help : "请联系资源所有者为项目授权。"),
+    manager && button(create,"plus",()=>ctx.libraryCreate(kind),"primary"))
 }
 
 export function libraryPage(ctx,topbar) {
@@ -185,9 +238,11 @@ export function libraryPage(ctx,topbar) {
     state.project,board.projects.length>6)
   scope.classList.add("lib-filter")
   const count=h("span",{className:"lib-count","aria-live":"polite"})
-  if (all.length) topbar.append(scope,h("label","lib-search",icon("search"),input),count)
+  if (all.length && board.projects.length) topbar.append(scope)
+  if (all.length) topbar.append(h("label","lib-search",icon("search"),input),count)
   topbar.append(h("span","grow"))
-  if (board.library.managers.length) {
+  if (board.library.canCreate) {
+    if (kind==="skill") topbar.append(tool("导入 SKILL.md 或版本包","download",()=>ctx.libraryCreate("import"),"library-import"))
     if (kind==="runtime") topbar.append(tool("Client CLI 接入指南","terminal",()=>ctx.libraryCreate("cli"),"library-cli"))
     const add=button(h("span","",create),"plus",()=>ctx.libraryCreate(kind),"primary","library-create")
     add.setAttribute("aria-label",create)
@@ -206,7 +261,7 @@ export function libraryPage(ctx,topbar) {
   function draw() {
     const term=state.term.trim().toLocaleLowerCase()
     const rows=all.filter(item=>{
-      const projects=[item.projectId,...grants(item).map(g=>g.projectId)]
+      const projects=grants(item).map(g=>g.projectId)
       if (state.project && !projects.includes(state.project)) return false
       return !term || [item.name,item.description,item.deviceName,item.harness,item.modelId,item.version,
         owner(board,item),harnesses(item),...projects.map(id=>projectName(board,id)),

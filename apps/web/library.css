@@ -82,6 +82,11 @@
 .lib-intro .hint { max-width: 325px; font-size: 14px; line-height: 1.75; margin-bottom: 5px; }
 .lib-empty > .icon { color: var(--muted); }
 
+.lib-modal.drawer { border-radius: var(--radius-menu) 0 0 var(--radius-menu); }
+.lib-modal.drawer[open] + #toast { left: calc((100vw - 555px) / 2); max-width: calc(100vw - 595px); }
+@media (max-width: 800px) {
+  .lib-modal.drawer[open] + #toast { visibility: hidden; }
+}
 .lib-modal.drawer fieldset { height: 100dvh; }
 .lib-modal.drawer .dialog-body { overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 .lib-modal .lib-summary, .lib-properties, .lib-grants { display: grid; gap: 12px; min-width: 0; }
@@ -96,8 +101,17 @@
   max-width: 100%; padding: 2px 8px; border-radius: var(--radius-chip);
   font-size: 12px; color: var(--copy); background: var(--active);
 }
+.lib-config { display: grid; gap: 12px; }
+.lib-config .row { flex-wrap: wrap; }
+.lib-preview { padding: 10px 12px; background: var(--hover); border-radius: var(--radius-control); font-size: 13px; }
+.lib-preview summary { cursor: pointer; }
+.lib-preview pre {
+  max-height: 240px; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere;
+  color: var(--copy); padding: 10px 0; line-height: 1.6;
+}
 .lib-grants { border-top: 1px solid var(--line); padding-top: 20px; gap: 8px; }
 .lib-grants h3 { font-size: 13px; margin-bottom: 4px; }
+.lib-modal :is(.lib-project,.lib-identity,.lib-summary,.lib-config) { overflow-wrap: anywhere; }
 .lib-project { display: flex; align-items: center; font-size: 13px; gap: 8px; }
 .lib-project .icon, .lib-scope .icon { color: var(--muted); }
 .lib-project :is(.quiet,.light) { min-height: 28px; gap: 4px; padding: 4px 8px; font-size: 12px; }

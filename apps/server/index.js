@@ -91,7 +91,7 @@ export function createServer({
 
   const repos = repositories(store,access,rules)
   const links = createConnections(db, store, access, work, layout, rules, automations, repos)
-  const library = createLibrary(db,store,access,p=>{
+  const library = createLibrary(db,store,access,catalog,p=>{
     work.recheck(p)
     chats.recheck(p)
     automations.recheck(p)
@@ -120,18 +120,22 @@ export function createServer({
   function mutate(req, path, b, origin, event) {
     const client = clientPath.exec(path)
     if (client) {
-      if (client[1] === 'register') return catalog.register(b)
+      if (client[1] === 'register') return catalog.register(b,library.registered)
       const auth = catalog.authenticate(req.headers.get('authorization'), client[1])
-      if (client[1] === 'poll') automations.tick(auth.project)
+      const original=pool.direct(auth)
+      if (client[1] === 'poll' && original) automations.tick(original.project)
       if (client[1] !== 'poll' || catalog.refresh(auth, b)) {
         if (client[1] === 'poll') pool.sync(auth.device)
-        Object.assign(event, { project: auth.project, action: client[1] })
+        if (original) Object.assign(event, { project: original.project, action: client[1] })
       }
       if (client[1] === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
-      if (client[1] === 'publication') return repos.acknowledge(auth,b)
+      if (client[1] === 'publication') {
+        check(original,'没有可用的 Git 工作区授权。',403)
+        return repos.acknowledge(original,b)
+      }
       const result = pool.route(client[1], auth, b, event)
-      if (client[1] === 'poll' && b.canPublish === true && !b.executing && !result.job) {
-        const publication = repos.offer(auth)
+      if (client[1] === 'poll' && original && b.canPublish === true && !b.executing && !result.job) {
+        const publication = repos.offer(original)
         if(publication) return {...result,publication}
       }
       if (client[1] === 'poll' && b.supportsRefresh === true && !b.executing && !result.job && auth.device.refreshId) {
@@ -139,8 +143,15 @@ export function createServer({
       }
       return result
     }
-    const resource = /^\/api\/library\/(grant|revoke)$/.exec(path)
-    if (resource) return library.command(access.current(req),resource[1],b,event)
+    const resource = /^\/api\/library\/(grant|revoke|pair|skills|bots|devices\/[^/]+\/(?:refresh|revoke))$/.exec(path)
+    if (resource) {
+      const result=library.command(access.current(req),resource[1],b,event,origin)
+      if (resource[1]==='pair') {
+        if (devices) result.clientPort=devices.port
+        pairingCommands(result,origin,remote)
+      }
+      return result
+    }
     if (path === '/api/tickets/undo') return tableUndo(req, b, access, work, store, event)
     if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)
     if (path === '/api/notifications') return notifications.command(access.current(req), b)
@@ -187,13 +198,12 @@ export function createServer({
       if (route === 'tickets/intake' && b.paused === false) automations.tick(p)
       return work.command({ ...scope, ...layout.snapshot(p) }, route, b)
     }
-    const result = catalog.manage(scope, route, b, origin)
+    const result = library.projectCommand(scope, route, b, origin, event)
     if (route === 'pair') {
       if (devices) result.clientPort = devices.port
       pairingCommands(result, origin, remote)
     }
     if (route === 'bots' || route.endsWith('/revoke')) {
-      event.projects = library.invalidate(p)
       work.recheck(p)
       chats.recheck(p)
       automations.recheck(p)

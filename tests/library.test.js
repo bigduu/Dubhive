@@ -146,7 +146,7 @@ test('runtime, MCP and Skill grants compose without widening capabilities or fol
   expect(await f.poll()).toBeNull()
 })
 
-test('changes to the source bot or grantor immediately invalidate the target and prevent stale session reuse',async()=>{
+test('edited configurations invalidate sessions, and removing an unrelated project role does not revoke a workspace grant',async()=>{
   await using f=await setup()
   const {a,b,write,owner,grant,bot,poll,base,member}=f
   await poll()
@@ -158,9 +158,15 @@ test('changes to the source bot or grantor immediately invalidate the target and
   expect((await owner.board(b)).bots).toHaveLength(0)
   expect(await poll()).toBeNull()
   await f.role(a,'owner')
-  await grant('skill',f.skill.id,{},200,member)
-  await f.role(a,'viewer')
-  await f.role(a,'owner')
+  await grant('skill',f.skill.id,{},409,member)
+  const skill=await write(a,'skills',{name:'协作规范',text:'独立的工作空间文档'},200,member)
+  const share=targetId=>member.request('library/grant',{operationId:uid(),resourceId:skill.id,revision:1,targetId})
+  await share(b.id)
+  await f.role(a,null)
+  expect((await owner.board(b)).projectSkills[0].text).toBe('独立的工作空间文档')
+  expect((await f.list(member)).find(r=>r.id===skill.id).canEdit).toBe(true)
+  await f.role(b,'viewer')
+  await f.role(b,'owner')
   expect((await owner.board(b)).projectSkills).toEqual([])
 })
 

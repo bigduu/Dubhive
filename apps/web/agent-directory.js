@@ -65,7 +65,7 @@ function card(ctx, r, studio, manage) {
       device && h("span", "truncate", device.name)), signal(r),
     h("span", "agent-volume", summary))
   return h("article", { className:"agent-card", "data-agent-id":bot.id }, link,
-    manage && !bot.shared && h("div", "agent-tools", tool("复制智能体","copy",()=>studio({ source:bot })),
+    manage && !bot.shared && bot.canEdit!==false && h("div", "agent-tools", tool("复制智能体","copy",()=>studio({ source:bot })),
       tool("编辑智能体","edit",()=>studio({ bot }))))
 }
 
@@ -129,7 +129,7 @@ function recent(ctx, { bot, runs }) {
 function detail(ctx, r, studio, connect, back) {
   const { board:b, can } = ctx
   const { bot, device, harness, usable } = r
-  const manage = can("manage") && !bot.shared
+  const manage = can("manage") && !bot.shared && bot.canEdit!==false
   const bind = () => b.devices.some(d=>!d.revoked) ? studio({ bot }) : connect(bot.id)
   const dispatch = usable && bot.canInvoke !== false && !device.git && can("dispatch") && !b.intake?.paused
   const note = bot.missingBinding ? "共享资源已撤销。请重新选择运行时、Skill 和 MCP 并保存。" : !usable ? !bot.deviceId ? "草稿需绑定设备和执行端后才能派工。"
@@ -145,7 +145,7 @@ function detail(ctx, r, studio, connect, back) {
       dispatch && ctx.openChat && button("发起对话","chat",()=>ctx.openChat(bot.id),"light","agent-chat"),
       dispatch && button("新建工单","plus",()=>ctx.createTicketForAgent(bot.id),"primary","agent-ticket")),
     h("header","agent-identity",avatar(bot),h("div","grow",
-      h("div","row",h("h1","",bot.name),h("small","","v"+bot.revision),bot.shared && hint("来自团队授权")),bot.description && h("p","",bot.description))),
+      h("div","row",h("h1","",bot.name),h("small","","v"+bot.revision),bot.shared && hint("来自工作空间授权")),bot.description && h("p","",bot.description))),
     h("div","agent-split",
       h("div","agent-main",recent(ctx,r),h("section","agent-part",h("h3","","工作指令"),h("p","prose",bot.instructions))),
       h("aside","agent-meta",h("section","agent-part",h("h3","","执行环境"),
@@ -154,7 +154,7 @@ function detail(ctx, r, studio, connect, back) {
         },device.name,icon("right"))),fact("执行端",harness?.name || bot.harnessId),
           fact("模型",bot.modelId || "执行端默认"),fact("工作区",device?.workspace),fact("执行位置",executionLocation(device)),fact("最近在线",stamp(device?.lastSeenAt))),
         bot.canInvoke === false && hint("你没有该智能体的调用权限。"),
-        note && hint(note),!manage && hint("配置只读，修改请联系项目管理员。")),
+        note && hint(note),!manage && hint(bot.shared || bot.canEdit===false ? "配置只读，修改请联系资源所有者。" : "配置只读，修改请联系项目管理员。")),
         resources(b,r))))
 }
 
@@ -169,13 +169,14 @@ export function agentDirectory(ctx, studio, connect) {
     return [entry ? detail(ctx,entry,studio,connect,back) : empty("bot","当前项目中找不到这个智能体",
       "请检查项目和访问权限。",button("全部智能体","back",back))]
   }
-  const create = manage && button("新建智能体","plus",()=>studio({}),"primary","new-bot")
+  const library = button("工作空间智能体","bot",()=>ctx.navigate("agents"),"primary","workspace-agents")
+  const create = manage && button("项目内新建","plus",()=>studio({}),"light","new-bot")
   const register = manage && !b.devices.some(d=>!d.revoked) && button("注册设备","device",()=>connect(),"light")
   const routing = settingsButton(ctx)
   if (!all.length) return [h("section","agent-empty",h("div","agent-symbol",icon("bot")),
     h("h2","",manage ? "为项目添加智能体" : "项目还没有智能体"),
-    hint(manage ? "选择执行设备，写下工作指令，再指派第一张工单。"+(register?"没有设备也可以先保存草稿。":"")
-      : "请联系项目管理员创建智能体并绑定设备。"),manage && h("div","actions",create,register,routing))]
+    hint(manage ? "在工作空间创建智能体并授权给本项目，或直接在项目内创建。"
+      : "请联系项目管理员创建智能体并绑定设备。"),manage && h("div","actions",library,create,register,routing))]
   const state = filters.agentList ??= { term:"", key:"all" }
   const search = h("input",{ id:"agent-search",name:"agentSearch",type:"search",value:state.term,
     placeholder:"搜索名称、简介或设备", "aria-label":"搜索智能体" })
@@ -201,6 +202,6 @@ export function agentDirectory(ctx, studio, connect) {
   search.oninput = () => { state.term=search.value;draw() }
   draw()
   return [h("section",{id:"agent-directory"},
-    h("div","agent-top",h("h1","grow","智能体"),directoryTools(ctx),manage && builderControls(ctx),routing,register,create),
+    h("div","agent-top",h("h1","grow","智能体"),directoryTools(ctx),manage && builderControls(ctx),routing,register,create,manage && library),
     h("div","agent-find",tabs,h("label","search",icon("search"),search)), list)]
 }

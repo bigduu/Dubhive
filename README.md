@@ -25,11 +25,11 @@ Expand a project in the sidebar to see its tickets. **全部工单** lists ticke
 
 ## Workspace resources
 
-Open **团队 · 智能体** to browse agents, runtimes, Skills and MCP across accessible projects. Choose a machine and runtime to create an agent. The runtime's home project maintains the configuration. Project boards do not include other projects' resource inventories.
+Open **团队 · 智能体** even in an empty workspace. Pair a runtime, create Skills and agents, and choose the MCP tools registered on that runtime. The owner can authorize a resource for projects they manage. Project creation shortcuts create a workspace resource and grant it to the current project in the same transaction.
 
-A manager of both projects can authorize a resource for a destination project. The recipient needs its own dispatch permission. Private agents remain owner-only. Member lists are never transferred. A shared agent includes its pinned dependencies for that agent alone. A runtime grant alone gives no tools. Local Skills and MCP tool groups require explicit grants and include the corresponding runtime. Project Skills are read-only version pins. Either project's manager can revoke a grant. Editing a source agent or losing the grantor's authority invalidates the affected grants.
+A grant does not give anyone project access. Calling an agent requires project dispatch permission and membership in its invocation policy. A private agent is owner-only. The resource owner or target manager can revoke the project grant. Editing a workspace agent withdraws its old grants. A change to a Skill leaves previously approved versions pinned. A runtime grant gives no local tools. Grant each local Skill or MCP group after the runtime, or authorize a configured agent with its own scoped dependencies.
 
-Upgrade non-Git Clients in place with their existing client home. Older Clients and Git workspaces remain project-local. Shared conversations use separate local directories and native session bindings. Local processes and MCP servers still run with their operating-system identities. Use separate users or VMs for untrusted workloads.
+On first launch the server transactionally migrates the existing database. Back up SQLite before switching versions. Keep the existing Client home. Old project handles, device credentials, version history and session IDs are preserved. Existing creators retain ownership. For records without a creator, migration uses the earliest active direct project owner. Upgrade non-Git Clients in place before using additional projects. Git checkouts stay local to their existing project. New shared executions have separate working directories and use the project, binding and thread to verify native resume. For OS-level isolation use separate accounts or VMs.
 
 ## Coordinate human work and agent execution
 
@@ -49,7 +49,7 @@ Open **对话** in a project or **发起对话** on an agent. Each member can se
 
 Messages, replies and tool activity are private to the initiating account in DubHive. The selected device receives the prompt and has access to configured Skills and MCP tools. Account isolation does not isolate the device filesystem. **项目巡检** includes the numbers, titles, states and due dates of up to 50 recently updated open tickets. Follow-ups require the original native session. To share a reply, choose **转为工单**, review the three public fields and confirm. Each reply can create one project ticket, subject to normal Triage settings.
 
-Project managers can restrict invocation to an agent's owner or selected dispatchers. Existing agents default to project dispatchers. The first manager to restrict a legacy agent becomes its owner. Ownership never grants project permissions. Checks cover chat, direct assignment, every workflow step, Triage and continuation. Shared ticket history retains project visibility.
+Resource owners can restrict invocation to an agent's owner or selected dispatchers. Existing agents default to project dispatchers. Ownership never grants project permissions. Checks cover chat, direct assignment, every workflow step, Triage and continuation. Shared ticket history retains project visibility.
 
 ## Configure a project Triage Agent
 

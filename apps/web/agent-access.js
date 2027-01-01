@@ -21,7 +21,7 @@ export function accessEditor(board, bot) {
   const ownerId = bot?.ownerId ?? board.user.id
   const selected = new Set(bot?.access?.memberIds)
   let mode = bot?.access?.mode ?? "project"
-  const choices = { ...titles, private: ownerId === board.user.id ? "仅自己" : "仅所有者" }
+  const choices = { ...titles, project:board.workspace ? "已授权项目的派工成员" : titles.project, private: ownerId === board.user.id ? "仅自己" : "仅所有者" }
   const members = board.members.filter(person => person.id !== ownerId)
   const unavailable = [...selected].filter(id => !members.some(person => person.id === id))
   const owner = ownerId === board.user.id ? "你" : ownerOf(board, ownerId)
@@ -41,26 +41,27 @@ export function accessEditor(board, bot) {
     }
     return { person, input, row:h("label","",avatar(person),h("span","grow truncate",person.name),input) }
   })
-  const empty = hint(people.length ? "没有匹配的成员。" : "暂无其他派工成员，请先在项目中授权。")
+  const empty = hint(people.length ? "没有匹配的成员。" : board.workspace ? "暂无其他工作空间成员。" : "暂无其他派工成员，请先在项目中授权。")
   empty.hidden = !!people.length
-  const search = h("input", { type:"search", "aria-label":"搜索派工成员", placeholder:"搜索派工成员",
+  const placeholder = board.workspace ? "搜索工作空间成员" : "搜索派工成员"
+  const search = h("input", { type:"search", "aria-label":placeholder, placeholder,
     onkeydown: e => { if (e.key === "Enter") e.preventDefault() } })
   search.oninput = () => {
     const term = search.value.trim().toLocaleLowerCase()
     for (const {row,person} of people) row.hidden = !person.name.toLocaleLowerCase().includes(term)
     empty.hidden = people.some(({row}) => !row.hidden)
   }
-  const error = h("p",{ role:"alert", className:"error", hidden:true },"请至少选择一名派工成员，或更改调用范围。")
+  const error = h("p",{ role:"alert", className:"error", hidden:true },board.workspace ? "请至少选择一名工作空间成员，或更改调用范围。" : "请至少选择一名派工成员，或更改调用范围。")
   const panel = h("div","agent-access-picker",
     people.length > 6 && h("label","search",icon("search"),search),
     h("div","agent-access-list",people.map(p => p.row),empty),
-    unavailable.length > 0 && hint(unavailable.length + " 名成员已失去派工权限，保存时从名单移除。"),error)
+    unavailable.length > 0 && hint(unavailable.length + (board.workspace ? " 名成员已停用，保存时从名单移除。" : " 名成员已失去派工权限，保存时从名单移除。")),error)
   const ids = () => people.filter(p => selected.has(p.person.id)).map(p => p.person.id)
   function update() {
     error.hidden = true
     panel.hidden = mode !== "members"
     count.textContent = panel.hidden ? "" : "已选 " + ids().length + " 人"
-    info.textContent = mode === "project" ? "项目中有派工权限的成员可以通过对话、工单和工作流调用。" :
+    info.textContent = mode === "project" ? board.workspace ? "项目获授权后，有派工权限的成员可以调用。" : "项目中有派工权限的成员可以通过对话、工单和工作流调用。" :
       (mode === "private" ? "仅限" + owner + "调用。" : owner + "和下列选中的成员可以调用。") +
       "仍需项目派工权限。项目工单和交付物沿用原有可见范围。"
   }

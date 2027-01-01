@@ -23,6 +23,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
     const d = board.devices.find(d=>d.id===id)
     if(!d) return [empty("device","本项目中没有该设备",null,back())]
     const bots = users(d)
+    const editable = manage && !d.shared && d.canEdit!==false && !d.revoked
     const refresh = () => ctx.save({ path:"devices/"+d.id+"/refresh", data:{operationId:crypto.randomUUID()},
       success:"已请求重新发现，Client 将在空闲时更新执行端。" })
     const row = (text,value)=>h("div","device-property",hint(text),h("span","",value))
@@ -33,7 +34,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
       h("div","skill-split",h("article","skill-body",
         h("h1","",d.name),h("div","row",status(d),executionLocation(d),badge(d.workspace)),
         !d.revoked && (inventory(d) || h("div","device-native",h("h3","","执行端"),hint(d.harness))),
-        manage && !d.revoked && d.harnesses && h("div","row",
+        editable && d.harnesses && h("div","row",
           !d.supportsRefresh ? hint("升级 Client 后可远程刷新执行端。") :
           d.refreshId ? hint("已请求重新发现 · 等待 Client 空闲") :
           button("重新发现执行端","refresh",refresh,"light","refresh-harnesses"),
@@ -47,8 +48,8 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
         row("最近在线",stamp(d.lastSeenAt)||"尚未连接"),row("工作区",d.workspace),
         d.git && [row("仓库",d.git.repository),row("基准提交",d.git.base),row("本机测试",d.git.check||"未登记")],
         row("设备 ID",d.id),!d.online && !d.revoked && hint("离线时已安排的任务会等待重连。可在执行机运行 ./dubhive status。"),
-        d.shared && hint(d.botOnly?"由团队授权，仅供指定智能体使用。":"团队授权的运行时，使用独立项目工作区。"),
-        manage && !d.shared && !d.revoked && button("撤销设备授权",null,()=>revoke(d),"quiet","revoke-device"))))]
+        d.shared && hint(d.botOnly?"由团队授权，仅供指定智能体使用。":"由工作空间授权，使用独立项目工作区。"),
+        editable && button("撤销设备授权",null,()=>revoke(d),"quiet","revoke-device"))))]
   }
   const state = ctx.filters.deviceDirectory ??= { term:"",filter:"active" }
   const search = h("input",{type:"search",name:"deviceQuery","aria-label":"查找设备或执行端",placeholder:"查找设备或执行端",value:state.term})
@@ -67,7 +68,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
         h("span","hint",users(d).length+" 个智能体"),status(d),icon("right")),
         !d.revoked && d.harnesses && h("details","device-list-probe",h("summary","","执行端检测 · "+ready.length+" / "+d.harnesses.length+" 可用"),inventory(d)))
     }) : [empty("device",board.devices.length?"没有匹配的设备":"还没有执行设备",
-      board.devices.length?"调整搜索内容或切换设备状态。":manage?"点击「注册设备」生成命令，连接后在此选择运行环境。":"请联系项目管理员登记。")]))
+      board.devices.length?"调整搜索内容或切换设备状态。":manage?"可授权工作空间运行时，或在本项目内注册设备。":"请联系项目管理员登记。")]))
   }
   for(const [value,label] of [["active","已登记 "+active.length],["online","在线 "+active.filter(d=>d.online).length],
     ["revoked","已撤销 "+(board.devices.length-active.length)]]) {
@@ -78,7 +79,8 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
   search.oninput=()=>{state.term=search.value;show()}
   show()
   return [block("执行设备","点击设备查看运行环境、项目绑定和最近在线时间。",cli(),
-    manage && button("注册设备","plus",()=>pair(ctx),"primary","pair-device")),
+    manage && button("项目内注册","plus",()=>pair(ctx),"light","pair-device"),
+    manage && button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"primary","workspace-runtimes")),
     h("div","row skill-filters",tabs,h("span","grow"),h("label","view-search",icon("search"),search)),directory,
     manage && !active.length && download(board)]
 }

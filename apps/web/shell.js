@@ -158,7 +158,7 @@ export function renderShell(ctx, project) {
   const isTeam = Object.hasOwn(libraryTabs,tab) || tab === "teams"
   if (isTeam) rail.replaceChildren(
     h("div","rail-head",h("strong","","团队"),tool("收起导航","panel",()=>menu(false))),
-    h("div","rail-label","智能体",b.library.managers.length && tool("新建智能体","plus",()=>ctx.libraryCreate("bot")) || null),
+    h("div","rail-label","智能体",b.library.canCreate && tool("新建智能体","plus",()=>ctx.libraryCreate("bot")) || null),
     nav("agents"),nav("myAgents"),
     b.user.admin ? h("div","rail-label","成员") : h("span",{hidden:true}),
     ...(b.user.admin ? [nav("teams")] : []),

@@ -3,6 +3,7 @@ import { mkdir, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { privateDirectory } from '../../packages/acp/session-home.js';
 import { check, label } from './local.js';
+import { WORKSPACE_ID } from '../../packages/resource-wire.js';
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
 
@@ -20,8 +21,12 @@ export function wireKey(row) {
 
 export function authorizedJob(profile, job) {
   if (!label(job?.id) || !Number.isSafeInteger(job.generation) || job.generation < 1) return false;
-  if (job.projectId === profile.projectId) return job.bindingId === undefined;
-  return !profile.git && !job.git && uuid(job.projectId) && uuid(job.bindingId);
+  if (job.projectId === WORKSPACE_ID) return false;
+  if (job.bindingId === undefined) return job.projectId === profile.projectId;
+  // Reauthorization to the old project can use a new binding. It must
+  // receive the same fresh workspace as a grant to any other project.
+  return !profile.git && !job.git && uuid(job.projectId) && uuid(job.bindingId) &&
+    job.bindingId !== profile.deviceId;
 }
 
 // Only a local record can select an existing working directory. Distinct

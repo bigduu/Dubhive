@@ -11,6 +11,7 @@ import { createColumns, manualColumn } from './columns.js'
 import { laneOf } from './order.js'
 import { progressSnapshot } from './progress.js'
 import { createControls } from './controls.js'
+import { runtimeSeen } from './runtime-pool.js'
 import { createRouting } from './routing.js'
 import { isRouting } from './routing-client.js'
 import { canInvoke } from './bot-access.js'
@@ -148,8 +149,16 @@ export function createWork(db, store, access, workflows, rules) {
         if (selected) selected.source.canContinue = true
       }
     }
+    const restricted = new Set(store.all(p,'bot').filter(bot=>bot.access?.mode &&
+      bot.access.mode!=='project' && !(canDispatch && canInvoke(bot,scope?.user?.id))).map(bot=>bot.id))
+    const deliveries = assignments.map(a=>{
+      const item=publicAssignment(a)
+      if (!restricted.has(a.botId)) return item
+      delete item.sessionId
+      return {...item,skills:[],projectSkills:[],mcp:[]}
+    })
     return { ...(scope && { ...planning.snapshot(scope, tickets), ...routing.snapshot(scope) }), intake: controls.intake(p),
-      goals: store.all(p, 'goal'), tickets, assignments: assignments.map(publicAssignment) }
+      goals: store.all(p, 'goal'), tickets, assignments: deliveries }
   }
 
   // Match the partial busy index so a live refresh skips the project's history.
@@ -224,8 +233,8 @@ export function createWork(db, store, access, workflows, rules) {
       if (id === projectId) selectedRouting = routes
       const rows = indexed.all(user.id, id)
       const { boardColumns } = columns.snapshot(id)
-      const online = new Set(db.query('SELECT device FROM devices WHERE project=? AND seen>?')
-        .all(id, Date.now() - 20000).map(r => r.device))
+      const seen = runtimeSeen(db,id)
+      const onlineAfter = Date.now() - 20000
       const counts = { total: rows.length, accepted: 0, review: 0, running: 0 }
       attachHierarchy(rows)
       for (const row of rows) {
@@ -250,7 +259,7 @@ export function createWork(db, store, access, workflows, rules) {
         if (step) Object.assign(item, { workflowStage:step.boardStage || step.name, stepNumber:row.stepNumber,
           ...(interrupted && { handoffStopped:true }), ...(handler && { humanStage:handler.name,
             handlerId:handler.memberId, handlerName:handler.memberName }) })
-        const checking = item.status === 'unknown' || (item.status === 'running' && row.squadPhase !== 'waiting' && (stopRequestedAt || !online.has(deviceId)))
+        const checking = item.status === 'unknown' || (item.status === 'running' && row.squadPhase !== 'waiting' && (stopRequestedAt || (seen.get(deviceId) ?? 0) <= onlineAfter))
         const personal = personalFlags(row.version, row)
         if (id === projectId) Object.assign(ticketActions[row.id], personal)
         workIndex.push({ ...item, ...human, ...classification, createdAt: row.createdAt ?? row.updatedAt,

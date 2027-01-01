@@ -27,6 +27,19 @@ function decode(row) {
   return row
 }
 
+export function skillContent(data, inherited = data.files) {
+  const name = field(data.name, 'Skill 名称')
+  check(!/\p{Cc}/u.test(name), 'Skill 名称不能包含控制字符。')
+  const description = field(data.description, 'Skill 简介', 500, true)
+  // Keep indentation and trailing whitespace significant to Markdown.
+  const text = data.text
+  check(typeof text === 'string' && text.trim() && text.isWellFormed() && !text.includes('\0') && [...text].length <= 12000,
+    '请填写有效的 Markdown 正文，最多 12000 个字符。')
+  const files = references(inherited)
+  check([...text].length+fileSize(files)<=24000,'Skill 包总计不能超过 24000 字。')
+  return {name, description, text, files}
+}
+
 // A revision is an immutable project document. Editing a Skill never edits a
 // Bot binding, an earlier prompt or the content available to a later step.
 export function createProjectSkills(db, store) {
@@ -63,29 +76,24 @@ export function createProjectSkills(db, store) {
       check(latest.revision, '当前项目中找不到该 Skill。', 404)
       current(latest.revision, data.revision)
     }
-    const name = field(data.name, 'Skill 名称')
-    check(!/\p{Cc}/u.test(name), 'Skill 名称不能包含控制字符。')
-    const description = field(data.description, 'Skill 简介', 500, true)
-    // Keep indentation and trailing whitespace significant to Markdown.
-    const text = data.text
-    check(typeof text === 'string' && text.trim() && text.isWellFormed() && !text.includes('\0') && [...text].length <= 12000,
-      '请填写有效的 Markdown 正文，最多 12000 个字符。')
     const key = data.id ?? id(), revision = (data.revision ?? 0) + 1
     // Old single-file editors do not know about references. Preserve them on
     // edits unless the caller explicitly supplies a replacement array.
     const inherited = !creating && data.files === undefined
       ? JSON.parse(db.query('SELECT files FROM project_skill_versions WHERE project=? AND id=? AND revision=?')
         .get(project,key,data.revision).files) : data.files
-    const files = references(inherited)
-    check([...text].length+fileSize(files)<=24000,'Skill 包总计不能超过 24000 字。')
+    const {name,description,text,files}=skillContent(data,inherited)
     db.query('INSERT INTO project_skill_versions(project,id,revision,name,description,text,createdAt,files) VALUES(?,?,?,?,?,?,?,?)')
       .run(project, key, revision, name, description, text, now(), JSON.stringify(files))
     return { id: key, revision }
   }
 
-  function save(project, user, data) {
+  function save(project, user, data, beforeWrite) {
     // Store just the immutable pointer for a replay, not a second copy of the history.
-    const write = () => append(project, data)
+    const write = () => {
+      beforeWrite?.()
+      return append(project, data)
+    }
     const ref = data.operationId === undefined ? write() : store.once(project, user.id, 'skills', data, write)
     return documents(history.all(project, ref.id, ref.revision))[0]
   }
@@ -94,12 +102,7 @@ export function createProjectSkills(db, store) {
 }
 
 export function resolveProjectSkills(db, project, pins = []) {
-  const refs = list(pins, '项目 Skill', 16)
-  distinct(refs, '项目 Skill', pin => pin?.id)
-  let size = 0
-  return refs.map(pin => {
-    check(validId(pin?.id) && validRevision(pin.revision) && Object.keys(pin).length === 2,
-      '请选择项目 Skill 及其具体版本。')
+  return validatePins(pins, pin => {
     const row = db.query('SELECT id,revision,name,text,files FROM project_skill_versions WHERE project=? AND id=? AND revision=?')
       .get(project, pin.id, pin.revision)
     if (!row) {
@@ -107,7 +110,18 @@ export function resolveProjectSkills(db, project, pins = []) {
         '当前项目中找不到该 Skill。', 404)
       check(false, '找不到指定的项目 Skill 版本。', 409)
     }
-    decode(row)
+    return decode(row)
+  })
+}
+
+export function validatePins(pins = [], resolve) {
+  const refs = list(pins, '项目 Skill', 16)
+  distinct(refs, '项目 Skill', pin => pin?.id)
+  let size = 0
+  return refs.map(pin => {
+    check(validId(pin?.id) && validRevision(pin.revision) && Object.keys(pin).length === 2,
+      '请选择项目 Skill 及其具体版本。')
+    const row = resolve(pin)
     size += [...row.text].length + fileSize(row.files??[])
     check(size <= 24000, '所选项目 Skill 正文合计不能超过 24000 个字符。')
     return row

@@ -1,212 +1,158 @@
 import { check, current, id, now } from './data.js'
-import { canInvoke } from './bot-access.js'
+import { defineBot, WORKSPACE_ID } from './catalog.js'
+import { skillContent, validatePins } from './project-skills.js'
+import { workspaceStore } from './workspace-store.js'
+import { directory } from './workspace-directory.js'
+import { workspaceGrants } from './workspace-grants.js'
 
-// Resources retain a single home. Only a grant creates a target-local handle.
-// Physical device credentials, source paths and session IDs never enter this projection.
-export function createLibrary(db, store, access, recheck) {
-  db.exec(`CREATE TABLE IF NOT EXISTS resource_grants (
-    id TEXT PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL, actor TEXT NOT NULL,
-    kind TEXT NOT NULL, resource TEXT NOT NULL, revision INTEGER NOT NULL,
-    device TEXT NOT NULL, binding TEXT, refs TEXT NOT NULL, createdAt TEXT NOT NULL, revokedAt TEXT
-  ) STRICT;
-  CREATE UNIQUE INDEX IF NOT EXISTS one_grant ON resource_grants(source,target,kind,resource,device) WHERE revokedAt IS NULL;
-  CREATE INDEX IF NOT EXISTS granted_device ON resource_grants(device,binding);
-  CREATE INDEX IF NOT EXISTS granted_target ON resource_grants(target) WHERE revokedAt IS NULL;`)
-  const active = db.query('SELECT * FROM resource_grants WHERE revokedAt IS NULL')
-  const skills = db.query(`SELECT id,name,description,revision FROM project_skill_versions
-    WHERE project=? ORDER BY rowid`)
-  const seen = db.query('SELECT seen FROM devices WHERE device=?')
-  const manager = (user,p) => access.allowed(user,p,'manage')
-  const refsOf = grant => JSON.parse(grant.refs)
-  const matches = (g,r) => g.source === r.projectId && g.kind === r.kind && g.resource === r.id &&
-    g.device === (r.deviceId ?? '')
+// Project entities are execution handles. A workspace command can be completed
+// with zero projects; a grant consults only its destination's current policy.
+export function createLibrary(db, store, access, catalog, recheck) {
+  const resources=workspaceStore(db,store)
+  const rules=workspaceGrants(db,store,resources,recheck)
+  const manager=(user,p)=>typeof p==='string' && access.allowed(user,p,'manage')
+  const enabled=db.query('SELECT 1 FROM access_users WHERE id=? AND NOT disabled')
+  const getGrant=db.query('SELECT * FROM resource_grants WHERE id=?')
 
-  function entries(p, user, manage, grants) {
-    const rows = []
-    const devices = store.all(p,'device').filter(d => !d.revoked)
-    const byId = new Map(devices.map(d => [d.id,d]))
-    const incoming = grants.filter(g => g.target === p)
-    const importedPins = new Map(incoming.flatMap(g => refsOf(g).map(pin => [pin.id,g])))
-    const mine = skills.all(p)
-    const documents = new Map(mine.map(s => [s.id,s]))
-    function add(item, d, parent, problem) {
-      const binding = d?.id
-      const incomingRow = parent ?? incoming.find(g => g.binding === binding && g.kind === item.kind &&
-        (item.kind === 'runtime' || item.kind === 'bot' || g.resource === item.id))
-      const imported = !!(parent || (d?.shared && (item.kind!=='bot' || d.botOnly)))
-      if (imported && !incomingRow) return
-      const stamp = d && seen.get(incoming.find(g=>g.binding===d.id)?.device ?? d.id)?.seen
-      const issue = problem || (imported ? '共享资源不能再次转授。' : d?.git ? 'Git 工作区只在原项目中使用。' :
-        d && !d.sharedProjects ? '请先升级并连接支持项目隔离的 Client。' : '')
-      const row = { projectId:p, revision:1, ...item, ...(d && {deviceId:d.id,deviceName:d.name,
-        online:!!stamp && stamp > Date.now()-20000, harness:item.harness ?? d.harness}), imported,
-        canShare:manage && !issue, ...(issue && {problem:issue}), grants:[] }
-      if (imported) row.grantId = incomingRow.id
-      rows.push(row)
-    }
-    for (const d of devices) {
-      if (d.botOnly) continue
-      add({kind:'runtime',id:d.id,name:d.name,harnesses:d.harnesses,defaultHarnessId:d.defaultHarnessId},d)
-      for (const s of d.skills) add({kind:'localSkill',...s},d)
-      for (const m of d.mcp) add({kind:'mcp',...m},d)
-    }
-    for (const s of documents.values()) {
-      const parent = importedPins.get(s.id)
-      if (parent?.kind !== 'bot') add({kind:'skill',...s},null,parent)
-    }
-    for (const bot of store.all(p,'bot')) {
-      if (bot.revoked) continue
-      const d = byId.get(bot.deviceId)
-      const pins = bot.projectSkills ?? []
-      const personal = bot.access?.mode === 'private'
-      const restricted = bot.access?.mode === 'members' || (personal && bot.ownerId !== user.id)
-      if (!manage && !canInvoke(bot,user.id)) continue
-      const problem = restricted ? '仅所有者可授权私有智能体；指定成员名单不跨项目继承。' :
-        !d ? '请先绑定可用运行时。' : bot.missingBinding || (d.shared && !bot.shared) || pins.some(s => importedPins.has(s.id)) ?
-          '请先解除对其他共享资源的依赖。' : ''
-      add({kind:'bot',personal,id:bot.id,name:bot.name,revision:bot.revision,description:bot.description,
-        ownerId:bot.ownerId, modelId:bot.modelId,
-        harness:d?.harnesses?.find(h=>h.id===bot.harnessId)?.name,
-        skills:[...pins.map(s => mine.find(m=>m.id===s.id && m.revision===s.revision)?.name),
-          ...(bot.skills??[]).map(s=>d?.skills.find(m=>m.id===s.id)?.name ?? s.id)].filter(Boolean),
-        mcp:(bot.mcp??[]).map(m=>d?.mcp.find(x=>x.id===m.id)?.name ?? m.id)},
-        d,null,problem)
-    }
-    return rows
+  function own(user,key,kind) {
+    const row=resources.read(key)
+    check(row && row.owner===user.id && (!kind || row.kind===kind) && !row.body.revoked,'找不到工作空间资源。',404)
+    return row
   }
 
-  function snapshot({projects,user,users}) {
-    const managers = projects.filter(p=>manager(user.id,p.id)).map(p=>p.id)
-    const grants = active.all()
-    const visible = new Set(projects.map(p=>p.id))
-    const items = []
-    for (const {id:p} of projects) {
-      const manage = managers.includes(p)
-      for (const item of entries(p,user,manage,grants)) {
-        if (item.personal && item.imported && item.ownerId !== user.id) {
-          item.skills=[]
-          item.mcp=[]
-        }
-        if (item.ownerId) item.ownerName = users.find(u=>u.id===item.ownerId)?.name
-        const incoming = grants.find(g=>g.id === item.grantId)
-        if (incoming && visible.has(incoming.source)) continue
-        delete item.grantId
-        for (const g of incoming ? [incoming] : grants.filter(g=>matches(g,item))) {
-          if (visible.has(g.target)) item.grants.push({
-            id:g.id,projectId:g.target,revision:g.revision,canRevoke:manage || managers.includes(g.target),
-            targetDeviceId:g.binding,
-            targetResourceId:g.kind==='bot' ? g.id : g.kind==='runtime' ? g.binding :
-              g.kind==='skill' ? refsOf(g)[0].id : g.resource,
-          })
-        }
-        items.push(item)
-      }
-    }
-    return {managers,items}
+  function registered(owner,p,d) {
+    const workspace=p===WORKSPACE_ID
+    resources.addDevice(owner,workspace ? null : p,d)
   }
 
-  // Pin just the approved version; never copy project history or follow future edits.
-  function pin(source,target,ref) {
-    const key = id()
-    const copied = db.query(`INSERT INTO project_skill_versions(project,id,revision,name,description,text,createdAt,files)
-      SELECT ?,?,revision,name,description,text,createdAt,files FROM project_skill_versions
-      WHERE project=? AND id=? AND revision=?`).run(target,key,source,ref.id,ref.revision)
-    check(copied.changes===1,'Skill 已变化，请刷新。',409)
-    return {id:key,revision:ref.revision}
+  function saveSkill(user,data) {
+    const prior=data.id===undefined ? null : own(user,data.id,'skill').body
+    current(prior?.revision,data.revision)
+    const {files,...content}=skillContent(data,data.files===undefined ? prior?.files : data.files)
+    const version={...content,revision:(prior?.revision??0)+1,createdAt:now(),...(files.length && {files})}
+    const skill={id:prior?.id??id(),...version,versions:[...(prior?.versions??[]),version]}
+    resources.save('skill',user.id,skill)
+    return skill
   }
 
-  function grant(user,input) {
-    const {projectId:source,targetId:target,kind,revision,deviceId} = input
-    check(source!==target && manager(user.id,source) && manager(user.id,target),'需要同时管理来源和目标项目。',403)
-    const all = active.all()
-    const row = entries(source,user,true,all).find(r=>r.id===input.id && r.kind===kind && (r.deviceId??null)===(deviceId??null))
-    check(row,'找不到可授权的资源。',404)
-    check(row.canShare,row.problem || '此资源不能共享。',409)
-    current(row.revision,revision)
-    check(!all.some(g=>matches(g,row) && g.target===target),'该项目已获得此授权。',409)
-    const key = id()
-    const bot = kind==='bot' && store.get(source,'bot',row.id)
-    const pins = (bot ? bot.projectSkills ?? [] : kind==='skill' ? [row] : []).map(s=>pin(source,target,s))
-    let binding = null
-    if (deviceId) {
-      const machine = store.get(source,'device',deviceId)
-      const same = !bot && all.find(g=>g.source===source && g.target===target && g.device===deviceId && g.kind!=='bot')
-      binding = same ? same.binding : id()
-      const device = same ? store.get(target,'device',binding) : {
-        id:binding, name:machine.name, workspace:'独立项目工作区', shared:true, createdAt:now(),
-        revoked:false, skills:[], mcp:[], ...(bot && {botOnly:true}),
-        harness:machine.harness, defaultHarnessId:machine.defaultHarnessId,
-        harnesses:machine.harnesses, supportsMcp:machine.supportsMcp }
-      for (const [field,type] of [['skills','localSkill'],['mcp','mcp']]) {
-        const allowed = bot ? bot[field].map(x=>x.id) : type===kind ? [row.id] : []
-        device[field].push(...machine[field].filter(x=>allowed.includes(x.id)))
-      }
-      store.put(target,'device',device)
-    }
-    if (bot) store.put(target,'bot',{...bot,id:key,deviceId:binding,ownerId:user.id,shared:true,
-      access:{mode:row.personal?'private':'project',memberIds:[]},projectSkills:pins,updatedAt:now()})
-    db.query('INSERT INTO resource_grants VALUES (?,?,?,?,?,?,?,?,?,?,?,NULL)')
-      .run(key,source,target,user.id,kind,row.id,revision,deviceId??'',binding,JSON.stringify(pins),now())
-    return {id:key,bindingId:binding,projectSkills:pins}
+  function saveBot(user,data,event) {
+    const prior=data.id==null ? null : own(user,data.id,'bot').body
+    const device=data.deviceId==null ? null : own(user,data.deviceId,'runtime').body
+    const members={allowed:key=>!!enabled.get(key)}
+    const bot=defineBot(members,{user},prior,data,device,pins=>validatePins(pins,pin=>{
+      const doc=own(user,pin.id,'skill').body
+      const version=doc.versions.find(v=>v.revision===pin.revision)
+      check(version,'找不到指定的 Skill 版本。',409)
+      return {id:doc.id,...version}
+    }))
+    bot.ownerId=user.id
+    // A changed recipe must never silently replace an approved one, even
+    // for an upgraded project that retained its historical local IDs.
+    if (prior) event.projects=rules.revokeAll(rules.byResource.all(bot.id))
+    resources.save('bot',user.id,bot)
+    return bot
   }
 
-  function withdraw(g) {
-    const p=g.target
-    const pins=refsOf(g)
-    db.query('UPDATE resource_grants SET revokedAt=? WHERE id=?').run(now(),g.id)
-    for (const pin of pins) db.query('DELETE FROM project_skill_versions WHERE project=? AND id=?').run(p,pin.id)
-    if (g.binding) {
-      const d=store.get(p,'device',g.binding)
-      if (g.kind==='mcp') d.mcp=d.mcp.filter(x=>x.id!==g.resource)
-      if (g.kind==='localSkill') d.skills=d.skills.filter(x=>x.id!==g.resource)
-      if (!db.query('SELECT 1 FROM resource_grants WHERE binding=? AND revokedAt IS NULL').get(g.binding)) {
-        d.revoked=true
-        d.revokedAt=now()
-      }
-      store.put(p,'device',d)
-    }
-    for (const bot of store.all(p,'bot')) {
-      const uses = bot.deviceId===g.binding && g.binding && (g.kind==='mcp' ? bot.mcp.some(m=>m.id===g.resource)
-        : g.kind==='localSkill' ? bot.skills.some(s=>s.id===g.resource) : store.get(p,'device',g.binding).revoked)
-      if (!uses && !bot.projectSkills?.some(s=>pins.some(pin=>pin.id===s.id))) continue
-      for (const row of db.query(`SELECT body FROM entities WHERE project=? AND kind='assignment'
-        AND json_extract(body,'$.botId')=? AND json_extract(body,'$.status')='running'`).all(p,bot.id)) {
-        const a=JSON.parse(row.body)
-        if (!a.stopRequest) store.put(p,'assignment',{...a,handoffStopped:true,
-          stopRequest:{by:'团队资源',at:now(),reason:'项目授权已撤销。'}})
-      }
-      store.put(p,'bot',{...bot,revision:bot.revision+1,updatedAt:now(),
-        ...(bot.shared ? {revoked:true} : {missingBinding:true})})
-    }
-    recheck(p)
+  function disable(device,event) {
+    resources.save('runtime',device.owner,{...device.body,revoked:true,revokedAt:now()})
+    event.projects=rules.revokeAll(rules.byDevice.all(device.id))
+    return {ok:true}
   }
 
-  function command(user,action,data,event) {
+  // Compatibility for a pre-upgrade browser addressing a direct projection.
+  // Selecting a project cannot confer workspace ownership or enable re-grant.
+  function legacyResource(user,data) {
+    check(manager(user.id,data.projectId) && data.targetId!==data.projectId,'不能从此项目授权。',403)
+    const grant=db.query(`SELECT * FROM resource_grants WHERE target=? AND kind=? AND resource=?
+      AND device=? AND direct=1 AND revokedAt IS NULL`).get(data.projectId,data.kind,data.id,data.deviceId??'')
+    const row=grant && resources.read(grant.resourceId)
+    check(row && row.owner===user.id && row.body.access?.mode!=='members','请由资源所有者在工作空间授权。',409)
+    return row
+  }
+  function command(user,action,data,event,origin) {
     check(user,'请先登录。',401)
-    const row = action==='revoke' && typeof data.grantId==='string' &&
-      db.query('SELECT * FROM resource_grants WHERE id=?').get(data.grantId)
-    if (action==='revoke') check(row && (manager(user.id,row.source)||manager(user.id,row.target)),'不能撤销该授权。',403)
-    else check(typeof data.projectId==='string' && typeof data.targetId==='string' &&
-      manager(user.id,data.projectId) && manager(user.id,data.targetId),'需要同时管理来源和目标项目。',403)
-    event.projects = row ? [row.source,row.target] : [data.projectId,data.targetId]
-    return store.once(event.projects[0],user.id,'library/'+action,data,()=>{
-      if (!row) return grant(user,data)
-      if (!row.revokedAt) withdraw(row)
-      return {ok:true}
-    })
+    if (action==='pair') return catalog.pair(user,origin)
+    const device=/^devices\/([^/]+)\/(refresh|revoke)$/.exec(action)
+    const row=device && own(user,device[1],'runtime')
+    const g=action==='revoke' && typeof data.grantId==='string' && getGrant.get(data.grantId)
+    if (action==='revoke') check(g && (manager(user.id,g.target) || resources.read(g.resourceId)?.owner===user.id),
+      '不能撤销该授权。',403)
+    let resource
+    if (action==='grant') {
+      check(manager(user.id,data.targetId),'需要管理目标项目。',403)
+      resource=data.resourceId===undefined ? legacyResource(user,data) : own(user,data.resourceId)
+    }
+    const run=()=>{
+      if (action==='grant') {
+        event.projects=[data.targetId]
+        return rules.grant(user,resource,data.targetId,data.revision)
+      }
+      if (action==='revoke') {
+        event.projects=[g.target]
+        if (!g.revokedAt) rules.withdraw(g)
+        return {ok:true}
+      }
+      if (action==='skills') return saveSkill(user,data)
+      if (action==='bots') return saveBot(user,data,event)
+      if (device) {
+        if (device[2]==='revoke') return disable(row,event)
+        const d=row.body
+        check(d.supportsRefresh && d.harnesses,'请更新 Client 并启用自动发现。',409)
+        if (!d.refreshId) {
+          check(!d.refreshRequestedAt || Date.now()-Date.parse(d.refreshRequestedAt)>=30000,'刚刚请求过重新发现，请稍后重试。',429)
+          resources.save('runtime',user.id,{...d,refreshId:id(),refreshRequestedAt:now()})
+        }
+        return {ok:true}
+      }
+      check(false,'操作不存在。',404)
+    }
+    if (data.operationId===undefined && ['skills','bots'].includes(action)) return run()
+    return store.once(WORKSPACE_ID,user.id,'library/'+action,data,run)
   }
 
-  function invalidate(project) {
-    const targets = new Set()
-    for (const g of active.all()) {
-      if (project && g.source!==project) continue
-      if (manager(g.actor,g.source) && manager(g.actor,g.target) &&
-          (!g.device || !store.get(g.source,'device',g.device).revoked) &&
-          (g.kind!=='bot' || store.get(g.source,'bot',g.resource).revision===g.revision)) continue
-      withdraw(g)
-      targets.add(g.target)
+  // Existing project UI and older clients still create-and-authorize in one
+  // transaction. Their local records never serve as a resource lookup root.
+  function projectCommand(scope,path,data,origin,event) {
+    const p=scope.projectId, user=scope.user
+    const device=/^devices\/([^/]+)\/(refresh|revoke)$/.exec(path)
+    const key=device?.[1] ?? (['bots','skills'].includes(path) && data.id)
+    const r=key && resources.read(key)
+    if (r) {
+      check(scope.permissions.includes('manage'),'缺少此项目的操作权限。',403)
+      if (device) {
+        const projection=store.get(p,'device',key)
+        if (projection.revoked && device[2]==='revoke') return {ok:true}
+        check(!projection.revoked,'该运行时已停用。',409)
+      }
+      check(rules.byResource.all(key).some(g=>g.target===p && g.direct),'此项目找不到该资源。',404)
+      check(r.owner===user.id,'请由工作空间资源所有者编辑。',403)
+      if (device?.[2]==='revoke') check(!rules.byDevice.all(key).some(g=>g.target!==p),
+        '运行时正在跨项目使用，请在工作空间中管理授权。',409)
     }
-    return [...targets]
+    const saved=catalog.manage(scope,path,data,origin)
+    if (path==='bots') {
+      resources.attach(user.id,p,'bot',saved,saved.deviceId)
+      event.projects=rules.revokeAll(rules.byResource.all(saved.id).filter(g=>!g.direct))
+    }
+    if (path==='skills') {
+      const latest=resources.read(saved?.id)
+      check(saved,'此项目找不到该资源。',404)
+      if (!latest || latest.body.revision<saved.revision) resources.attach(user.id,p,'skill',saved)
+    }
+    if (device) {
+      check(r && r.kind==='runtime','共享运行时请在工作空间管理。',403)
+      if (device[2]==='revoke') return disable(r,event)
+      const {refreshId,refreshRequestedAt}=store.get(p,'device',key)
+      resources.save('runtime',r.owner,{...r.body,refreshId,refreshRequestedAt})
+    }
+    return saved
   }
-  return {command,snapshot,invalidate}
+  function invalidate() {
+    const dead=db.query(`SELECT g.* FROM resource_grants g JOIN workspace_resources r ON g.resourceId=r.id
+      JOIN access_users u ON u.id=r.owner WHERE g.revokedAt IS NULL AND u.disabled`).all()
+    const invalid=db.query('SELECT * FROM resource_grants WHERE direct=0 AND revokedAt IS NULL').all()
+      .filter(g=>!manager(g.actor,g.target))
+    rules.revokeAll([...dead,...invalid])
+  }
+  return {command,registered,projectCommand,invalidate,snapshot:state=>directory(db,store,access,state)}
 }

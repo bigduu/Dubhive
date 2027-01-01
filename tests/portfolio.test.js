@@ -162,5 +162,9 @@ test('owners can correlate identical devices with pairings but board responses n
   expect(limited.devices).toHaveLength(2)
   for (const device of limited.devices) expect(device).not.toHaveProperty('pairingId')
   for (const pair of [first, second]) expect(JSON.stringify(limited)).not.toContain(pair.pairingId)
-  expect((await read(owner)).devices).toEqual(devices)
+  const own = (await read(owner)).devices
+  expect(own.find(d=>d.id===two.deviceId).canEdit).toBe(false)
+  expect(devices.find(d=>d.id===one.deviceId).canEdit).toBe(false)
+  const registration = ({canEdit,...record})=>record
+  expect(own.map(registration)).toEqual(devices.map(registration))
 })

@@ -1,18 +1,19 @@
 import { h, button, hint } from "./ui.js"
-import { agentForm, registerDevice } from "./settings.js"
+import { agentForm, download, registerDevice } from "./settings.js"
 import { editor } from "./skills.js"
-import { chooseRuntime } from "./agent-runtime.js"
+import { showResource } from "./library.js"
+import { receipt } from "./ticket-edit.js"
 
 const pageFor = {bot:"bots",skill:"skills",localSkill:"skills",runtime:"devices",mcp:"devices"}
 
 // Change context only after a specific resource is chosen. Re-read project
 // permissions after the asynchronous switch before opening a scoped editor.
-async function enter(ctx,fresh,p,view,show,manage=false) {
+async function enter(ctx,fresh,p,view,show) {
   ctx.closeModal()
   await ctx.activate(p,view)
   const next = fresh()
   if (next.board?.projectId !== p || next.board.user.id !== ctx.board.user.id ||
-      next.tab !== view || (manage && !next.can("manage"))) return ctx.toast("项目或权限已变化，请重新选择。")
+      next.tab !== view) return ctx.toast("项目或权限已变化，请重新选择。")
   show(next)
 }
 
@@ -23,42 +24,66 @@ export function libraryOpen(ctx,item,fresh) {
   return enter(ctx,fresh,item.projectId,view,next=>next.openResource(view,key,id))
 }
 
-function owningProject(ctx,title,action) {
-  const {board} = ctx
-  const projects = board.projects.filter(p=>board.library.managers.includes(p.id))
-  if (!projects.length) return ctx.newProject()
-  if (projects.length===1) return action(projects[0].id)
-  ctx.dialog({ title, eyebrow:"团队资源",
-    fields:[hint("选择负责维护的项目。创建后可在团队目录中授权给其他项目。"),
-      h("div","results",projects.map(p=>button(p.name,"folder",()=>action(p.id),"result")))],
-    watch:b=>[b.projects,b.library.managers],
-  })
+// Give the shared editors only the owner's workspace configuration, even if
+// the user has a project open in another view. Live updates use the same scope.
+function configuration(board) {
+  const {user,users,library,cliAvailable,cliPlatform}=board
+  return {workspace:true,user,cliAvailable,cliPlatform,library,
+    members:(library.members ?? users).filter(person=>!person.disabled),workflows:[],
+    devices:library.devices,bots:library.bots,projectSkills:library.projectSkills}
 }
 
-const choices = b => b.library.items.filter(r=>r.kind==="runtime" && b.library.managers.includes(r.projectId))
-  .map(r=>({...r,workspace:b.projects.find(p=>p.id===r.projectId)?.name}))
-
-export function libraryCreate(ctx,kind,fresh) {
-  if (kind==="bot") {
-    return chooseRuntime(ctx,{
-      title:"新建智能体",project:"团队 · 智能体",state:{},choices,restore:()=>null,
-      connect:next=>libraryCreate(next,"runtime",fresh),
-      configure:(next,selection)=>{
-        const start=p=>enter(next,fresh,p,"bots",current=>agentForm(current,{...selection,fromLibrary:true}),true)
-        if (!selection.deviceId) return owningProject(next,"保存智能体草稿",start)
-        const binding = choices(next.board).find(r=>r.id===selection.deviceId)
-        if (!binding) return next.toast("运行时已变化，请重新选择。")
-        return start(binding.projectId)
-      },
-    })
+function workspaceEditor(ctx) {
+  const board=configuration(ctx.board)
+  return {
+    board,workspace:true,tab:ctx.tab,navigate:ctx.navigate,closeModal:ctx.closeModal,toast:ctx.toast,
+    can:action=>action==="manage" && board.library.canCreate,
+    showResource:(kind,id,grant)=>showResource(ctx,kind,id,grant),
+    dialog(options) {
+      const {watch,live,sync,onSubmit}=options
+      const save=receipt()
+      ctx.dialog({...options,
+        watch:watch && (next=>watch(configuration(next))),
+        live:live && (next=>live(workspaceEditor(next))),
+        sync:sync && ((next,fields)=>sync(workspaceEditor(next),fields)),
+        onSubmit:onSubmit && ((...args)=>{
+          const command=onSubmit(...args)
+          if (!command) return
+          if (!["bots","skills","pair"].includes(command.path)) throw Error("工作空间不支持这项操作。")
+          const path="/library/"+command.path
+          return {...command,...(command.path==="bots" ? save(path,command.data) : {path}),
+            reopen:command.reopen && (next=>command.reopen(workspaceEditor(next)))}
+        }),
+      })
+    },
   }
-  if (kind==="cli") return owningProject(ctx,"Client CLI 接入指南",p=>enter(ctx,fresh,p,"cli",()=>{},true))
-  const title = {skill:"新建 Skill",runtime:"添加运行时",mcp:"接入 MCP"}[kind]
-  return owningProject(ctx,title,p=>enter(ctx,fresh,p,pageFor[kind],next=>{
-    if (kind==="skill") return editor(next)
-    if (kind==="mcp") return next.dialog({title,eyebrow:"运行时 · 本机配置",
-      fields:[hint("在 Client 所在机器登记 MCP 服务和允许的工具。服务地址与凭据保存在本机。已有的 MCP 可直接从团队目录授权给其他项目。")],
-      actions:[button("打开 CLI 接入指南","terminal",()=>next.navigate("cli"),"primary")]})
-    registerDevice(next)
-  },true))
+}
+
+export function libraryCreate(ctx,kind,item) {
+  const {library}=ctx.board
+  if (!library?.canCreate) return
+  const scope=workspaceEditor(ctx)
+  if (item && !library.items.some(row=>row.resourceId===item.resourceId && row.canEdit &&
+      row.kind===item.kind && row.revision===item.revision)) return ctx.toast("资源或权限已变化，请重新打开。")
+  if (kind==="bot") {
+    const bot=item?.kind==="bot" ? library.bots.find(b=>b.id===item.id) : undefined
+    if (item?.kind==="bot" && !bot) return ctx.toast("智能体配置不可用。")
+    return agentForm(scope,{bot,deviceId:item?.kind==="runtime" ? item.id : undefined,fromLibrary:true})
+  }
+  if (kind==="skill" || kind==="import") {
+    const skill=item && library.projectSkills.find(s=>s.id===item.id)
+    if (item && !skill) return ctx.toast("Skill 配置不可用。")
+    return editor(scope,skill,skill?.versions.find(v=>v.revision===skill.revision),kind==="import")
+  }
+  if (kind==="runtime") return registerDevice(scope)
+  const mcp=kind==="mcp"
+  ctx.dialog({title:mcp ? "接入 MCP" : "Client CLI 接入指南",eyebrow:"工作空间 · 运行时",
+    fields:[download(scope.board),
+      h("p","","在执行机器上运行一次连接命令。Client 会发现本机执行端，可在多个项目中复用。"),
+      h("div","lib-scope",h("div","",
+        h("strong","",mcp ? "登记 MCP 服务" : "附加本机能力"),
+        hint("在连接命令末尾加 --config /path/to/config.json，指定本机 MCP 服务与允许的工具。地址和凭据保存在本机。"),
+        !mcp && hint("如果只需登记本机 Skill，可改用 --skill ./SKILL.md。"))),
+      hint("连接后可以直接配置智能体。单独共享 MCP 或本地 Skill 时，先将运行时授权给目标项目。")],
+    actions:[button("添加运行时","plus",()=>registerDevice(scope),"primary")]})
 }

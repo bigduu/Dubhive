@@ -105,7 +105,7 @@ function access({ board, dialog }) {
   ]
 }
 
-function download(board) {
+export function download(board) {
   return board.cliAvailable
     ? h("a", { className: "light", href: "/api/download/cli", download: "dubhive" },
       icon("download"), "下载 CLI · " + board.cliPlatform)
@@ -123,7 +123,7 @@ function pairRequest(ctx, botId) {
 
 function heading(ctx, title) {
   const { board } = ctx
-  return { title, className: "connect-dialog", eyebrow: board.projects.find(p => p.id === board.projectId).name }
+  return { title, className: "connect-dialog", eyebrow: ctx.workspace ? "工作空间 · 运行时" : board.projects.find(p => p.id === board.projectId).name }
 }
 const downloadStep = board => step(1, "下载到执行设备",
   h("div", "connect-download", download(board), board.cliAvailable && hint("已下载可跳过")))
@@ -137,7 +137,7 @@ export function registerDevice(ctx, botId) {
     fields: [h("div", "connect-flow", downloadStep(ctx.board),
       step(2, "运行一条连接命令",
         hint("自动创建独立工作区，尝试设置后台自启。客户端断线后会自动重连。"))),
-    hint("命令仅限本项目使用，10 分钟内有效。请只在可信设备上运行。")],
+    hint(ctx.workspace ? "连接命令 10 分钟内有效，仅用于登记工作空间运行时。配对后按需授权给项目。" : "命令仅限本项目使用，10 分钟内有效。请只在可信设备上运行。")],
     actions: [submit("生成连接命令", "arrow")],
     onSubmit: () => pairRequest(ctx, botId),
   })
@@ -235,8 +235,8 @@ function guide(ctx, pairingId, pending, botId) {
   const canBind = active && (!device.harnesses || device.harnesses.some(item => item.status === "ready"))
   const title = device.revoked ? "设备授权已撤销" : active ? "设备已在线" : device.lastSeenAt ? "设备已离线" : "设备已注册"
   const configure = () => {
-    navigate("bots")
-    agentForm(ctx, { bot: board.bots.find(b => b.id === botId), deviceId: device.id })
+    if (!ctx.workspace) navigate("bots")
+    agentForm(ctx, { fromLibrary:ctx.workspace, bot: board.bots.find(b => b.id === botId), deviceId: device.id })
   }
   dialog({
     ...heading(ctx, title),
@@ -254,6 +254,7 @@ function guide(ctx, pairingId, pending, botId) {
     ],
     actions: [
       !device.revoked && state(active ? "已收到心跳" : device.lastSeenAt ? "等待重连" : "等待上线", active),
+      ctx.workspace && !device.revoked ? button("查看授权","folder",()=>ctx.showResource("runtime",device.id),"light","paired-runtime") :
       button(ctx.tab === "devices" ? "返回设备列表" : ctx.tab === "cli" ? "返回 CLI" : "返回智能体", null, closeModal),
       canBind && button(botId ? "绑定智能体" : "新建智能体", botId ? "arrow" : "plus", configure, "primary", "paired-bot"),
     ],

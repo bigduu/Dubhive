@@ -1,4 +1,5 @@
 import { check, current, field, now } from './data.js'
+import { runtimeSeen } from './runtime-pool.js'
 
 const audit = (user, input) => ({
   byId: user.id, by: user.name, at: now(), reason: field(input.reason, '操作原因', 2000),
@@ -32,7 +33,7 @@ export function createControls(db, store, update) {
   function resolve(p, a, user, input) {
     current(a.id, input.assignmentId)
     check(input.confirmed === true, '请先核实原执行已终止，并检查工作区及交付。')
-    const seen = db.query('SELECT seen FROM devices WHERE project=? AND device=?').get(p, a.deviceId)?.seen
+    const seen = runtimeSeen(db,p).get(a.deviceId)
     check(a.status === 'unknown' || (a.status === 'running' &&
       (a.stopRequest || !seen || seen <= Date.now() - 20000)), '执行仍在线，请先请求停止。', 409)
     a.resolution = { ...audit(user, input), previousStatus: a.status, ...(a.notice && { previousNotice: a.notice }) }

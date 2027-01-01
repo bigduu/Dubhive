@@ -8,6 +8,7 @@ import { openJournal } from '../apps/cli/journal.js';
 import { daemon, execute, setup } from '../apps/cli/service.js';
 import { sessionPool } from '../apps/cli/sessions.js';
 import { localKey } from '../apps/cli/shared.js';
+import { WORKSPACE_ID } from '../packages/resource-wire.js';
 import { probeAcp } from '../packages/acp/index.js';
 
 const cleanup = [];
@@ -64,6 +65,7 @@ async function fixture() {
       if (action === 'register') return Response.json({
         deviceId: randomUUID(), token: randomUUID(), projectId, projectName: '原项目',
       });
+      if (action === 'poll' && body.executing && state.denied) return Response.json({}, { status: 403 });
       if (action === 'poll') return Response.json({ job: state.job });
       if (action === 'report' && body.status === 'completed') {
         if (body.id === state.job?.id) state.job = null;
@@ -100,9 +102,10 @@ test('shared assignment identifiers, working files, providers and cold resumes s
   cleanup.push(() => pool.close());
   const second = { ...job, bindingId: randomUUID() };
   const other = { ...job, bindingId: randomUUID(), projectId: randomUUID() };
+  const rebound = { ...job, bindingId: randomUUID(), projectId: profile.projectId };
   const source = { ...job, bindingId: undefined, projectId: profile.projectId };
   const spaces = new Set(), sessions = new Set();
-  for (const task of [job, second, other, source]) {
+  for (const task of [source, job, second, other, rebound]) {
     await execute(journal, profile, task, undefined, pool);
     const key = localKey(task.bindingId, task.id);
     const last = journal.previous(key);
@@ -120,8 +123,8 @@ test('shared assignment identifiers, working files, providers and cold resumes s
     assert.deepEqual(opened.params.mcpServers.map(server => server.name), ['docs']);
     assert.match(rows.find(row => row.method === 'session/prompt').params.prompt[0].text, /局部规则/);
   }
-  assert.equal(spaces.size, 3);
-  assert.equal(sessions.size, 4);
+  assert.equal(spaces.size, 4);
+  assert.equal(sessions.size, 5);
   assert.equal(calls(workspace).filter(row => row.method === 'session/new').length, 1);
   const native = journal.previous(localKey(job.bindingId, job.id));
   const next = follow(job);
@@ -142,11 +145,14 @@ test('shared assignment identifiers, working files, providers and cold resumes s
 
 test('shared jobs require exact routing, never enter Git and reject borrowed or replaced workspaces', async () => {
   const { root, home, workspace, requests, journal, profile, job } = await fixture();
-  for (const patch of [{ bindingId: undefined }, { bindingId: '../other' }, { projectId: profile.projectId },
+  for (const patch of [{ bindingId: undefined }, { bindingId: '../other' }, { projectId: WORKSPACE_ID },
+    { bindingId: profile.deviceId },
     { projectId: 'other' }, { git: { mode: 'write' } }, { id: localKey(job.bindingId, job.id) }]) {
     await assert.rejects(execute(journal, profile, { ...job, ...patch }), /不匹配/);
   }
   await assert.rejects(execute(journal, { ...profile, git: {} }, job), /不匹配/);
+  await assert.rejects(execute(journal, { ...profile, projectId: WORKSPACE_ID },
+    { ...job, projectId: WORKSPACE_ID, bindingId: undefined }), /不匹配/);
   await execute(journal, profile, job);
   await assert.rejects(execute(journal, profile, { ...follow(job), projectId: randomUUID() }), /共享授权/);
   await execute(journal, profile, { ...follow(job), bindingId: randomUUID() });
@@ -160,6 +166,28 @@ test('shared jobs require exact routing, never enter Git and reject borrowed or 
   assert.equal(requests.filter(row => row.action === 'start').length, 1);
   assert.equal(calls(workspace).some(row => row.method === 'session/prompt'), false);
 });
+
+test('explicit loss of the physical registration interrupts the active session and keeps its binding on the receipt', async () => {
+  const { home, requests, state, journal, profile, job } = await fixture();
+  await execute(journal, profile, job);
+  const { slot } = journal.sharedWorkspace(localKey(job.bindingId, job.id));
+  const cwd = join(home, 'workspaces', slot);
+  writeFileSync(join(cwd, 'mode'), 'wait');
+  state.job = follow(job);
+  const controller = new AbortController();
+  await daemon(journal, profile, AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]), {
+    wait: async () => {
+      if (calls(cwd).filter(row => row.method === 'session/prompt').length === 2) state.denied = true;
+      if (requests.some(r => r.status === 'stopped')) controller.abort();
+      await Bun.sleep(20);
+    },
+  });
+  assert(controller.signal.aborted);
+  const stopped = requests.find(r => r.status === 'stopped');
+  assert.equal(stopped.id, state.job.id);
+  assert.equal(stopped.bindingId, job.bindingId);
+  assert.deepEqual(journal.pending(), []);
+}, 10000);
 
 test('shared heartbeat, progress, interruption and durable report replay retain the original binding', async () => {
   const { requests, state, journal, profile, job, reopen } = await fixture();
@@ -190,7 +218,7 @@ test('shared heartbeat, progress, interruption and durable report replay retain 
   assert.equal(unknown.id, interrupted.id);
   assert.equal(unknown.sessionId, 'bound-session');
   const polls = requests.filter(r => r.action === 'poll');
-  assert(polls.length && polls.every(r => r.sharedProjects === true));
+  assert(polls.length && polls.every(r => r.sharedProjects === true && r.sameProjectBindings === true));
   assert(polls.some(r => r.executing?.bindingId === job.bindingId));
   for (const action of ['start', 'progress', 'report']) {
     const rows = requests.filter(r => r.action === action && r.id !== interrupted.id);

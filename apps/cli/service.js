@@ -22,7 +22,7 @@ async function post(profile, action, body, signal) {
   });
   if (!response.ok) {
     const notice = action === 'register' ? '配对失败，请检查配置或重新生成配对码。'
-      : [401, 403].includes(response.status) ? '服务端未授权本次操作，请在项目内核对。'
+      : [401, 403].includes(response.status) ? '服务端未授权本次操作，请核对运行时授权。'
       : '服务端拒绝本次请求，状态码 ' + response.status + '。';
     throw Object.assign(new Error(notice), { notice, status: response.status });
   }
@@ -34,7 +34,7 @@ async function post(profile, action, body, signal) {
 
 export async function setup(journal, options) {
   const target = await endpoint(options.server, options.pin);
-  check(label(options.code, 100), '请提供项目的一次性配对码。');
+  check(label(options.code, 100), '请提供一次性配对码。');
   const local = await configure(options);
   const registration = await post(target, 'register', { code: options.code, ...metadata(local) });
   const { token, deviceId, projectId, projectName } = registration;
@@ -47,11 +47,11 @@ export async function setup(journal, options) {
 // The operator supplies the trusted destination, never a redirect or a job.
 export async function moveDevice(journal, { server, pin }) {
   const current = journal.profile();
-  check(current && server && pin, '请提供已注册设备以及项目中心给出的 HTTPS 地址和指纹。');
+  check(current && server && pin, '请提供已注册设备以及服务端给出的 HTTPS 地址和指纹。');
   const target = await endpoint(server, pin);
   const identity = await post({ ...target, token: current.token }, 'identity', {});
   check(identity.projectId === current.projectId && identity.deviceId === current.deviceId,
-    '该服务未确认原设备与项目，已保留原配置。');
+    '该服务未确认原设备登记信息，已保留原配置。');
   journal.updateEndpoint(target);
 }
 
@@ -248,7 +248,7 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
     const refused = status >= 400 && status < 500 && status !== 408 && status !== 429;
     const local = phase === 'journal' || (phase === 'execute' && !status && error.notice);
     // Avoid logging arbitrary server, network or local error text.
-    const notice = denied ? '服务端未授权，请在项目内核对设备和权限。Client 将低频重试。'
+    const notice = denied ? '服务端未授权，请核对设备和运行时授权。Client 将低频重试。'
       : status === 429 ? '服务端暂时限制请求频率，Client 将稍后重试。'
       : refused || local ? '派工或回执无法确认，请核对本机记录和服务端状态。Client 将低频重试。'
       : '暂时无法连接服务端，将自动重连。未确认的回执保留在本机。';
@@ -272,7 +272,7 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
   async function poll(stop, executing) {
     const { job, refreshId, publication } = await post(profile, 'poll', {
       ...(profile.git?.publish && {canPublish:true}),
-      ...(!profile.git && { sharedProjects: true }),
+      ...(!profile.git && { sharedProjects: true, sameProjectBindings: true }),
       ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
       ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
     }, stop);
@@ -317,6 +317,12 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
         if (!stop.aborted && incident?.phase !== 'execute') recovered();
         ms = heartbeat;
       } catch (error) {
+        // A disabled physical registration cannot receive a per-binding
+        // stop marker. Explicit denial still ends the in-flight execution.
+        if (!stop.aborted && [401, 403].includes(error.status)) {
+          interrupt.abort();
+          return;
+        }
         if (!stop.aborted) retry(error, 'poll');
         ms = interval;
       }

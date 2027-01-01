@@ -23,7 +23,7 @@ const duplicate = bot => ({ ...textOf(bot), name: Array.from(bot.name).slice(0, 
 
 // Keep text in this tab only. Never restore device or tool authorizations from storage.
 function localDraft(board, bot, source) {
-  const key = ["dubhive.agent", board.user.id, board.projectId, bot?.id ?? (source ? "copy." + source.id : "new")].join(".")
+  const key = ["dubhive.agent", board.user.id, board.workspace ? "workspace" : board.projectId, bot?.id ?? (source ? "copy." + source.id : "new")].join(".")
   let saved
   try {
     const data = JSON.parse(sessionStorage.getItem(key))
@@ -56,7 +56,7 @@ function templatePicker(board, bot, read, apply) {
   const list = h("select", { id: "agent-template", "aria-label": "职责模板或已有智能体" },
     new Option("选择模板或复制已有配置", ""),
     h("optgroup", { label: "职责模板" }, templates.map(t => new Option(t.name, t.id))),
-    existing.length ? h("optgroup", { label: "从项目智能体复制文字" }, existing.map(item => {
+    existing.length ? h("optgroup", { label: board.workspace ? "从我的智能体复制文字" : "从项目智能体复制文字" }, existing.map(item => {
       choices.set(item.id, duplicate(item))
       return new Option(item.name + " · v" + item.revision, item.id)
     })) : null)
@@ -88,7 +88,7 @@ function identity(board, bot, initial, draft) {
   const length = h("small")
   const portrait = h("span", "studio-avatar")
   const status = h("span", "studio-autosave")
-  const conflict = h("span", "studio-conflict", "项目内已有同名智能体，建议使用容易区分的名称。")
+  const conflict = h("span", "studio-conflict", "已有同名智能体，建议使用容易区分的名称。")
   let restore
   function update(store = true) {
     const value = name.value.trim()
@@ -118,7 +118,7 @@ function identity(board, bot, initial, draft) {
     identity: h("div", "studio-card",
       h("label", "studio-property", h("span", "", "名称", h("small", "", "必填")), h("span", "studio-name", portrait, name)),
       conflict,
-      h("label", "studio-property", h("span", "", "简介", h("small", "", "仅供项目成员查看，不加入任务指令")),
+      h("label", "studio-property", h("span", "", "简介", h("small", "", "用于展示，不加入任务指令")),
         h("span", "studio-text", description, counter))),
     behavior: h("div", "studio-card", h("label", "studio-instructions",
       h("span", "row", h("strong", "grow", "工作指令"), length), instructions)),
@@ -140,22 +140,24 @@ function completed(ctx, id, connect, open) {
       h("div", "studio-success", avatar(saved), icon("check")),
       h("h2", "", saved.name + (saved.deviceId ? " 已创建" : " 已保存为草稿")),
       hint(binding ? [binding.harness.name, device.name, device.online ? "设备在线" : "离线排队"].join(" · ")
-        : saved.deviceId ? "执行端暂不可用，请检查绑定。" : "绑定一个执行端后，即可在项目中派工。"),
+        : saved.deviceId ? "执行端暂不可用，请检查绑定。" : ctx.workspace ? "绑定运行时后，可将智能体授权给项目。" : "绑定一个执行端后，即可在项目中派工。"),
+      ctx.workspace && binding && hint("智能体保存在工作空间。授权后，项目成员才可以使用。"),
       h("div", "studio-next-steps",
+        ctx.workspace && binding && action("授权到项目", "folder", () => ctx.showResource("bot",id,true), "agent-next-grant"),
         ready && ctx.createTicketForAgent && action("指派首张工单", "new", () => ctx.createTicketForAgent(id), "agent-first-ticket"),
-        device?.git && action("配置 Git 工作流", "workflow", () => workflowLibrary(ctx), "agent-next-workflow"),
+        !ctx.workspace && device?.git && action("配置 Git 工作流", "workflow", () => workflowLibrary(ctx), "agent-next-workflow"),
         !binding && !board.devices.some(d => !d.revoked) && action("连接执行设备", "device", () => connect(ctx, id), "agent-next-device"),
         action(binding ? "查看或编辑配置" : "配置执行环境", "edit", () => open(ctx, { bot: saved }), "agent-next-edit"),
         action("继续创建智能体", "plus", () => open(ctx, {}), "agent-next-new")))],
-    actions: [button("返回智能体列表", "arrow", () => ctx.navigate("bots"), "primary", "agent-back-list")],
+    actions: [button("返回智能体列表", "arrow", () => ctx.navigate(ctx.workspace ? "agents" : "bots"), "primary", "agent-back-list")],
     watch: b => [b.bots.find(item => item.id === id)?.revision, b.intake?.paused, b.devices.map(d => [d.id, d.online, d.revoked, d.harnesses])],
     live: fresh => completed(fresh, id, connect, open),
   })
 }
 
 export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary, after, proposal, projectSkill, deviceSkill }, connect) {
-  if (!ctx.can("manage")) return
-  const project = ctx.board.projects.find(p => p.id === ctx.board.projectId).name
+  if (!ctx.can("manage") || bot?.canEdit===false || bot?.shared) return
+  const project = ctx.workspace ? "工作空间 · 智能体" : ctx.board.projects.find(p => p.id === ctx.board.projectId).name
   const title = bot ? "编辑智能体" : source ? "复制智能体" : "新建智能体"
   const draft = localDraft(ctx.board, bot, source)
   const access = accessEditor(ctx.board, bot)
@@ -180,7 +182,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
     const save = submit("", "check")
     save.id = "save-agent"
     const runtime = runtimeSettings(board, { bot, source, state, grants, onChange: device => {
-      save.replaceChildren(icon("check"), device ? bot ? "保存新版本" : "创建智能体" : "保存项目草稿")
+      save.replaceChildren(icon("check"), device ? bot ? "保存新版本" : "创建智能体" : ctx.workspace ? "保存草稿" : "保存项目草稿")
     } })
     const change = button("更换环境", "device", () => {
       text = fields.read()
@@ -195,6 +197,8 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         h("div", "studio-title", h("h2", "grow", "配置智能体"), fields.templates),
         proposal && hint("来自私人对话，仅提取名称、简介和指令。请核对后再与项目共享。"),
         fields.restore, source && hint("复制了名称、简介和指令，保留同设备可用的本地 Skill。项目 Skill 与 MCP 需要重新选择。"),
+        bot && warning(current.workspace ? "保存新版本会撤销旧版的项目授权。请在保存后重新授权。"
+          : "本项目会使用新版本。其他项目对旧版的授权将撤销，如需继续使用请重新授权。"),
         bot && (affected.length > 0 || routing) && warning("保存新版本后，请重新确认" +
           [affected.length && affected.length + " 条工作流", routing && "自动分配"].filter(Boolean).join("和") + "的绑定。"),
         h("section", "studio-section", h("h3", "", "身份信息"), fields.identity),
@@ -202,7 +206,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         h("section", "studio-section", h("div", "row", h("h3", "grow", "运行环境与能力"), change),
           h("div", "studio-card", runtime.fields, model, hint("指定模型需要新版 Client 和支持 session/set_model 的执行端。不可用时停止派工，不会改用其他模型。"), shared.field)),
         access.field,
-        hint("由项目管理员维护配置，设备凭据保留在执行机器上。"),
+        hint(current.workspace ? "仅你可编辑配置。保存后可按项目授权，设备凭据保留在执行机器上。" : "由项目管理员维护配置，设备凭据保留在执行机器上。"),
       ],
       actions: [fields.status, save],
       init: form => queueMicrotask(() => form.elements.namedItem("name")?.focus({ preventScroll: true })),
@@ -217,9 +221,10 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         return {
           path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...fields.read(), modelId, ...target,
             projectSkills: shared.payload(), access: policy },
-          success: target.deviceId ? "智能体已保存" : "已保存项目草稿，绑定执行设备后即可派工",
+          success: target.deviceId ? "智能体已保存" : current.workspace ? "草稿已保存至工作空间" : "已保存项目草稿，绑定执行设备后即可派工",
           after: result => { savedId = result.id; draft.write(null) },
           reopen: fresh => {
+            if (bot && fresh.workspace) return fresh.showResource("bot",savedId)
             if (after) return after(fresh, savedId)
             if (!bot && (!deviceId || fromLibrary)) completed(fresh, savedId, connect,
               (next, options) => agentStudio(next, options, connect))
