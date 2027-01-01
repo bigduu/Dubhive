@@ -72,8 +72,8 @@ export function squadAutonomy(db,store,access,{createTicket,columns,dispatch,upd
     AND json_extract(body,'$.status') IN ('running','unknown','waiting')`
   db.exec('CREATE INDEX IF NOT EXISTS squad_active ON entities(project) WHERE '+activeWhere)
   const active = db.query(`SELECT project,body FROM entities WHERE ${activeWhere} AND (?1 IS NULL OR project=?1)`)
-  const actorName = db.query('SELECT name FROM access_users WHERE id=?')
-  const user = a=>({id:a.actor,name:actorName.get(a.actor).name})
+  // Board-only consumers can initialize work without the identity schema.
+  const user = a=>db.query('SELECT id,name FROM access_users WHERE id=?').get(a.actor)
   const reason = (p,a)=>squadBlock(store,access,p,a)
 
   function block(p,a,notice) {
