@@ -111,7 +111,8 @@ export function createNotifications(db, store, access, rules) {
   // Check effective roles on every request. An event can have been created before
   // losing either direct access or the last team grant.
   const visible = `recipient=?1 AND EXISTS(SELECT 1 FROM access_ticket_roles
-    WHERE projectId=notifications.project AND userId=?1)`
+    WHERE projectId=notifications.project AND userId=?1)
+    AND EXISTS(SELECT 1 FROM workspace_tickets t WHERE t.id=notifications.ticket AND t.scope=notifications.project)`
   const active = 'archived=0 AND (wakeAt IS NULL OR wakeAt<=?2)'
   const current = db.query(`SELECT project,ticket,MAX(id) cursor,COUNT(*) total
     FROM notifications WHERE ${visible} AND ${active} AND unread=1 GROUP BY project,ticket`)

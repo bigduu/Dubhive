@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.js"
 import { ticketDestinations } from "./workspace-context.js"
 import { workflow } from "./columns.js"
@@ -9,7 +10,7 @@ import { timeline } from "./timeline.js"
 import { projectBoard } from "./portfolio.js"
 import { states, priorities, phase, priority, lead, projectText, projectField } from "./project-profile.js"
 
-const code = row => "D-" + String(row.number).padStart(3, "0")
+const code = row => ticketCode(row.number)
 const progress = ({ accepted, total }) => h("div", "completion",
   h("progress", { value: accepted, max: total || 1, "aria-label": "工单验收进度" }),
   h("span", "", accepted + " / " + total))
@@ -143,7 +144,7 @@ export function overview(ctx) {
   return [h("div", "overview", projectName(ctx),
     section(ctx, "description", "项目概述", projectText(ctx, "overview"),
       h("span", "context-hint", icon("bot"), "派工时可附加")),
-    nextWork(ctx), goals(ctx), resources(ctx),
+    nextWork(ctx), goals(ctx), !b.user.guest && resources(ctx),
     section(ctx, "activity", "最近动态", events(ctx, 3),
       b.assignments.length + b.activity.length > 3 && button(["全部动态", icon("right")], null, () => ctx.navigate("activity"), "section-action")))]
 }
@@ -151,7 +152,7 @@ export function overview(ctx) {
 function events(ctx, limit) {
   const { board: b } = ctx
   const tickets = new Map(b.tickets.map(t => [t.id, t]))
-  const activity = [...b.assignments, ...b.activity.map(e => ({ ...e, updatedAt: e.createdAt }))]
+  const activity = [...b.assignments, ...b.activity.filter(e => tickets.has(e.ticketId)).map(e => ({ ...e, updatedAt: e.createdAt }))]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   const messages = { returned: "自动打回返工", handed_off: "已交接", scheduled: "已预约", queued: "等待接单", running: "正在执行", unknown: "需要核对",
     review: "已提交交付", continued: "已续接", stopped: "设备已停止", resolved: "核对结案", accepted: "验收通过", rework: "已退回", cancelled: "已取消", failed: "未执行" }
@@ -204,7 +205,7 @@ export function properties(ctx) {
     null, () => navigate("access"), "resource")
   const repos = manage && button([icon("git"),h("span","grow","Git 仓库"),b.repositories.length,icon("right")],
     null,()=>navigate("repositories"),"resource","project-git")
-  const flow = button([icon("workflow"), h("span", "grow", "工作流"), h("span", "truncate flow-name",
+  const flow = !b.user.guest && button([icon("workflow"), h("span", "grow", "工作流"), h("span", "truncate flow-name",
       b.workflows.find(f => f.id === b.workflowSettings.defaultId)?.name ?? "单人派工"), icon("right")],
     null, () => workflow(ctx), "resource")
   const aside = h("div", "project-aside")
@@ -223,7 +224,7 @@ export function properties(ctx) {
     aside.append(h("div", "row", projectName(ctx, true), edit),
       h("div", "quick-fields", ["status", "leadId", "targetDate"].map(key => projectField(ctx, key, true)), more),
       extra, h("div", "panel-description", projectText(ctx, "overview"),
-        h("small", "", "v" + b.profiles[b.projectId].revision + " · 派工时可附加项目概述")), resources(ctx, true), metrics(ctx))
+        h("small", "", "v" + b.profiles[b.projectId].revision + " · 派工时可附加项目概述")), !b.user.guest && resources(ctx, true), metrics(ctx))
   } else {
     aside.append(section(ctx, "properties", "项目属性",
       [...["status", "priority", "leadId", "startDate", "targetDate"].map(field), flow, repos, access], edit), metrics(ctx))

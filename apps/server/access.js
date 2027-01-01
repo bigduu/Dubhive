@@ -28,7 +28,7 @@ function nameOf(value) {
 }
 
 function publicUser(row) {
-  return { id: row.id, name: row.name, admin: Boolean(row.admin), ...(row.disabled && { disabled: true }) };
+  return { id: row.id, name: row.name, admin: Boolean(row.admin), ...(row.guest && { guest: true }), ...(row.disabled && { disabled: true }) };
 }
 
 function digest(token) {
@@ -64,6 +64,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     CREATE TABLE IF NOT EXISTS access_users (
       id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
       passwordHash TEXT NOT NULL, admin INTEGER NOT NULL CHECK(admin IN (0,1)),
+      guest INTEGER NOT NULL DEFAULT 0 CHECK(guest IN (0,1) AND NOT (guest AND admin)),
       disabled INTEGER NOT NULL DEFAULT 0, authRevision INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE TABLE IF NOT EXISTS access_sessions (
@@ -98,16 +99,17 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
   db.exec(`CREATE TEMP VIEW IF NOT EXISTS access_effective_roles AS
     SELECT g.projectId, u.id AS userId, g.role FROM access_grants g
       JOIN access_users u ON g.subjectType='user' AND g.subjectId=u.id AND NOT u.disabled
+      WHERE NOT u.guest OR g.role='viewer'
     UNION ALL
     SELECT g.projectId, m.userId, g.role FROM access_grants g
       JOIN access_members m ON g.subjectType='team' AND g.subjectId=m.teamId
       JOIN access_users u ON u.id=m.userId AND NOT u.disabled
-      WHERE g.role<>'owner'`);
+      WHERE g.role<>'owner' AND NOT u.guest`);
   // A workspace membership is never a project grant. Only ticket operations
   // use this view (including the assignee cleanup on membership changes).
   db.exec(`CREATE TEMP VIEW IF NOT EXISTS access_ticket_roles AS
     SELECT projectId,userId,role FROM access_effective_roles
-    UNION ALL SELECT '${WORKSPACE_SCOPE}',id,'dispatcher' FROM access_users WHERE NOT disabled`);
+    UNION ALL SELECT '${WORKSPACE_SCOPE}',id,'dispatcher' FROM access_users WHERE NOT disabled AND NOT guest`);
   const projectProfiles = createProjectProfiles(db);
   const membership = createMembership(db, {
     allowed, requireUser, grant, signIn, sessionResponse, record, permissionsChanged, nameOf, validatePassword, passwordOptions,
@@ -131,7 +133,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
   function current(request) {
     const key = cookieKey(request);
     if (!key) return null;
-    const row = db.query(`SELECT u.id,u.name,u.admin FROM access_sessions s
+    const row = db.query(`SELECT u.id,u.name,u.admin,u.guest FROM access_sessions s
       JOIN access_users u ON u.id=s.userId WHERE s.digest=? AND s.expiresAt>? AND NOT u.disabled`).get(key, Date.now());
     return row && publicUser(row);
   }
@@ -182,8 +184,12 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       if (setup && !needsSetup()) fail(409, "空间已初始化，请登录");
       const user = { id: randomUUID(), name, admin: setup };
       const actor = setup ? user : requireUser(request, true);
+      if (setup && data.guest) fail(400, "初始化账号必须是空间管理员");
+      if (!setup && membership.guestProject(actor, data)) user.guest = true;
       if (db.query("SELECT 1 FROM access_users WHERE name=?").get(name)) fail(409, "用户名已存在");
-      db.query("INSERT INTO access_users(id,name,passwordHash,admin) VALUES(?,?,?,?)").run(user.id, name, hash, Number(setup));
+      db.query("INSERT INTO access_users(id,name,passwordHash,admin,guest) VALUES(?,?,?,?,?)")
+        .run(user.id, name, hash, Number(setup), user.guest ? 1 : 0);
+      if (user.guest) grant(actor, data.projectId, { subjectType: "user", subjectId: user.id, role: "viewer" });
       record(actor, "user.created", user.id);
       return setup ? signIn(request, user) : Response.json(user);
     }).immediate();
@@ -192,7 +198,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
   function permissionsFor(userId, projectId) {
     if (typeof userId !== "string" || typeof projectId !== "string") return [];
     if (projectId === WORKSPACE_SCOPE) {
-      return db.query("SELECT 1 FROM access_users WHERE id=? AND NOT disabled").get(userId)
+      return db.query("SELECT 1 FROM access_users WHERE id=? AND NOT disabled AND NOT guest").get(userId)
         ? ["view", "dispatch", "review"] : [];
     }
     const paths = db.query("SELECT role FROM access_effective_roles WHERE userId=? AND projectId=?").all(userId, projectId);
@@ -208,6 +214,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     if (!user) return { setup: needsSetup(), user: null };
     const { projects, profiles } = projectProfiles.list(user.id);
     const projectId = selected ?? projects[0]?.id ?? null;
+    if (user.guest && projectId === WORKSPACE_SCOPE) fail(403, "访客只能查看已获授权的项目");
     const permissions = permissionsFor(user.id, projectId);
     if (projectId !== null && !permissions.length) fail(404, "未找到项目");
     // Managing workspace queue settings grants no project administration.
@@ -218,7 +225,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     // Owners can select names for grants. Only space admins or a team's own
     // members see its membership, including when the team has project access.
     const directory = Number(manager || user.admin);
-    const users = db.query(`SELECT id,name,admin,disabled FROM access_users WHERE ? OR id=? OR id IN (
+    const users = db.query(`SELECT id,name,admin,guest,disabled FROM access_users WHERE ? OR id=? OR id IN (
       SELECT userId FROM access_members WHERE teamId IN (
         SELECT teamId FROM access_members WHERE userId=?)) ORDER BY rowid`)
       .all(directory, user.id, user.id).map(publicUser);
@@ -249,7 +256,9 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     db.query("INSERT INTO access_teams VALUES(?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name").run(id, name);
     db.query("DELETE FROM access_members WHERE teamId=?").run(id);
     for (const member of memberIds) {
-      if (!db.query("SELECT 1 FROM access_users WHERE id=?").get(member)) fail(404, "未找到成员");
+      const account = db.query("SELECT guest FROM access_users WHERE id=?").get(member);
+      if (!account) fail(404, "未找到成员");
+      if (account.guest) fail(403, "访客只能单独授权到项目，不能加入团队");
       db.query("INSERT INTO access_members VALUES(?,?)").run(id, member);
     }
     record(user, creating ? "team.created" : "team.updated", id, { memberIds });
@@ -264,8 +273,11 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     if (subjectType === "team" && role === "owner") fail(400, "项目管理员权限只能直接授予个人");
     const table = subjectType === "user" ? "access_users" : "access_teams";
     if (!db.query("SELECT 1 FROM " + table + " WHERE id=?").get(subjectId)) fail(404, "未找到授权对象");
-    if (subjectType === "user" && role && db.query("SELECT disabled FROM access_users WHERE id=?").get(subjectId).disabled)
-      fail(409, "成员已停用，无法新增或更改授权");
+    if (subjectType === "user" && role) {
+      const account = db.query("SELECT disabled,guest FROM access_users WHERE id=?").get(subjectId);
+      if (account.disabled) fail(409, "成员已停用，无法新增或更改授权");
+      if (account.guest && role !== "viewer") fail(403, "访客只能授予只读权限");
+    }
     if (role === null) {
       db.query("DELETE FROM access_grants WHERE projectId=? AND subjectType=? AND subjectId=?")
         .run(projectId, subjectType, subjectId);
@@ -295,6 +307,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     return db.transaction(() => {
       const user = requireUser(request, path === "/api/teams");
       if (path === "/api/teams") return Response.json(team(user, data));
+      if (user.guest) fail(403, "访客不能创建或管理项目");
       if (path === "/api/projects") {
         const id = randomUUID();
         const name = nameOf(data.name);

@@ -10,6 +10,7 @@ const blank = { goals: [], tickets: [], devices: [], bots: [], workflows: [] }
 const portable = ["priority", "startDate", "dueDate", "labels"]
 
 export function workspaceTicket(ctx, initialProjectId = null, repeat = false) {
+  if (ctx.board.user.guest) return
   const text = ticketText()
   const actor = ctx.board.user.id
   let projects = eligible(ctx.board)

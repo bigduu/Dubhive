@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { button, empty, h, hint, icon, stamp, tool } from "./ui.js"
 import { ticketDestinations, ticketUrl } from "./workspace-context.js"
 import { popup } from "./popup.js"
@@ -62,7 +63,7 @@ export function notificationPage(ctx) {
         h("i","notice-dot"),icon(glyph),
         h("div","notice-copy",
           h("div","notice-context",h("span","truncate",projects.get(n.projectId)),
-            h("code","","D-"+String(ticket.number).padStart(3,"0")), h("span","notice-event",status)),
+            h("code","",ticketCode(ticket.number)), h("span","notice-event",status)),
           h("strong","truncate",ticket.title),
           h("div",{className:"truncate",title:n.detail},[n.actorName,n.detail].filter(Boolean).join(" · "))),
         h("time",{dateTime:time,title:when},snoozed ? "提醒于 "+when : stamp(time))),

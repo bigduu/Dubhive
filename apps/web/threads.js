@@ -141,7 +141,7 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
   }
   function address(id) {
     const url = new URL(location.href)
-    if (url.searchParams.get("ticket") !== ticket.id || url.searchParams.get("project") !== ctx.board.projectId) return
+    if (url.searchParams.get("ticket") !== ticket.id) return
     if (id) url.searchParams.set("thread", id)
     else url.searchParams.delete("thread")
     if (url.href !== location.href) window.history.replaceState(window.history.state, "", url)

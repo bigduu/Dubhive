@@ -22,22 +22,12 @@ const destination = d => [d.name, d.machine, d.workspace, !d.harnesses && d.harn
 
 function teams(ctx) {
   const { board, dialog } = ctx
-  const addUser = () => dialog({
-    title: "新建成员",
-    fields: [
-      field("用户名", "name", { autocomplete: "off" }),
-      field("登录密码", "password", { type: "password", autocomplete: "new-password", minLength: 8, maxLength: 128,
-        placeholder: "至少 8 位字符" }),
-      hint("请将登录信息安全地交给本人。新成员暂时看不到已有项目。")],
-    actions: [submit("创建成员")],
-    onSubmit: data => ({ path: "/users", data: Object.fromEntries(data), success: "已创建成员" }),
-  })
   function configure(team) {
     dialog({
       title: team ? "编辑团队" : "新建团队",
       fields: [
         field("团队名称", "name", { value: team?.name ?? "" }),
-        choices("团队成员", board.users.map(user =>
+        choices("团队成员", board.users.filter(user => !user.guest).map(user =>
           choice("memberIds", user.id, !!team?.memberIds.includes(user.id), user.name, user.disabled && "已停用"))),
         team ? warning("变更会同步影响本团队参与的所有项目。移出成员后，其他团队或个人授权仍有效。")
           : hint("创建后由各项目管理员单独设置团队角色。")],
@@ -48,7 +38,7 @@ function teams(ctx) {
       }, success: "团队已保存" }),
     })
   }
-  return memberDirectory(ctx, roles, addUser, configure)
+  return memberDirectory(ctx, roles, configure)
 }
 
 function access({ board, dialog }) {
@@ -60,16 +50,22 @@ function access({ board, dialog }) {
     const role = select("项目角色", "role", [])
     const details = hint("")
     const picker = subject.querySelector("select")
-    const refresh = () => {
+    const refreshRoles = () => {
       const kind = type.querySelector("select").value
+      const guest = kind === "user" && board.users.find(user => user.id === (grant?.subjectId ?? picker.value))?.guest
       role.querySelector("select").replaceChildren(...Object.entries(roles)
-        .filter(([key]) => kind !== "team" || key !== "owner")
+        .filter(([key]) => guest ? key === "viewer" : kind !== "team" || key !== "owner")
         .map(([key, values]) => new Option(values[0], key, false, grant?.role === key)))
       role.onchange()
+    }
+    const refresh = () => {
+      const kind = type.querySelector("select").value
       const users = options[kind].filter(item => !item.disabled && !board.grants.some(g => g.subjectId === item.id && g.subjectType === kind))
       picker.replaceChildren(new Option(users.length ? "请选择" : "没有可添加的对象", ""),
-        ...users.map(item => new Option(item.name, item.id)))
+        ...users.map(item => new Option(item.name + (item.guest ? " · 访客" : ""), item.id)))
+      refreshRoles()
     }
+    picker.onchange = refreshRoles
     type.onchange = refresh
     role.onchange = () => { details.textContent = roles[role.querySelector("select").value][1] }
     refresh()
@@ -96,8 +92,8 @@ function access({ board, dialog }) {
     group(board.grants.map(grant => {
       const team = grant.subjectType === "team"
       const subject = options[grant.subjectType].find(item => item.id === grant.subjectId)
-      return listRow(team ? "group" : "person", subject?.name ?? "未知成员", team ? "团队授权" : subject?.disabled ? "账号已停用" : "个人授权",
-        badge(roles[grant.role][0], subject?.disabled ? "" : "green"), !subject?.disabled && tool("调整角色", "edit", () => update(grant)),
+      return listRow(team ? "group" : "person", subject?.name ?? "未知成员", team ? "团队授权" : subject?.disabled ? "账号已停用" : subject?.guest ? "访客授权" : "个人授权",
+        badge(roles[grant.role][0], subject?.disabled ? "" : "green"), !subject?.disabled && !subject?.guest && tool("调整角色", "edit", () => update(grant)),
         tool("撤销授权", "cross", () => update(grant, true)))
     })),
     block("角色说明"),

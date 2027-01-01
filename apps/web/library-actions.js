@@ -64,7 +64,7 @@ export function libraryCreate(ctx,kind,item) {
   if (!library?.canCreate) return
   const scope=workspaceEditor(ctx)
   if (item && !library.items.some(row=>row.resourceId===item.resourceId && row.canEdit &&
-      row.kind===item.kind && row.revision===item.revision)) return ctx.toast("资源或权限已变化，请重新打开。")
+      row.kind===item.kind && row.revision===item.revision && row.sharingRevision===item.sharingRevision)) return ctx.toast("资源或权限已变化，请重新打开。")
   if (kind==="bot") {
     const bot=item?.kind==="bot" ? library.bots.find(b=>b.id===item.id) : undefined
     if (item?.kind==="bot" && !bot) return ctx.toast("智能体配置不可用。")

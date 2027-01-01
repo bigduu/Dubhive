@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { h, hint } from "./ui.js"
 
 // Only count the current assignment. History can contain several visits to a
@@ -64,7 +65,7 @@ export function impactPreview(flow,read) {
         "新派工使用新版本，"+(space?"工作空间中 ":"")+pinned.length+" 张进行中的工单保留原版本。"),
       space && hint("引用该工作流的项目会使用新定义。项目需要对每一步的智能体有使用权限。"),
       ...(pinned.length?[h("details",{open:expanded},h("summary","","查看原版本工单"),
-        pinned.map(t=>hint("D-"+String(t.number).padStart(3,"0")+" · v"+t.revision+" · "+t.title)))]:[]),
+        pinned.map(t=>hint(ticketCode(t.number)+" · v"+t.revision+" · "+t.title)))]:[]),
       ...(references.length?[h("p","wf-alert","以下绑定不会自动升级，保存后需重新确认。"+references.join("、"))]:[]))
   }
   return {root,refresh}

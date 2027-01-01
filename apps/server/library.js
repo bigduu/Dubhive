@@ -1,9 +1,15 @@
 import { check, current, id, now } from './data.js'
+import { isDeepStrictEqual } from 'node:util'
 import { defineBot, WORKSPACE_ID } from './catalog.js'
 import { skillContent, validatePins } from './project-skills.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { directory } from './workspace-directory.js'
 import { workspaceGrants } from './workspace-grants.js'
+
+// Compare server-validated values only. The member list denotes a set.
+function recipe({revision,updatedAt,workspaceShared,sharingRevision,access,...config}) {
+  return {...config,access:{...access,memberIds:[...access.memberIds].sort()}}
+}
 
 // Project entities are execution handles. A workspace command can be completed
 // with zero projects; a grant consults only its destination's current policy.
@@ -11,7 +17,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
   const resources=store.resources
   const rules=workspaceGrants(db,store,resources,recheck)
   const manager=(user,p)=>typeof p==='string' && p!==WORKSPACE_SCOPE && access.allowed(user,p,'manage')
-  const enabled=db.query('SELECT 1 FROM access_users WHERE id=? AND NOT disabled')
+  const enabled=db.query('SELECT 1 FROM access_users WHERE id=? AND NOT disabled AND NOT guest')
   const getGrant=db.query('SELECT * FROM resource_grants WHERE id=?')
 
   function own(user,key,kind) {
@@ -37,6 +43,10 @@ export function createLibrary(db, store, access, catalog, recheck) {
 
   function saveBot(user,data,event) {
     const prior=data.id==null ? null : own(user,data.id,'bot').body
+    // A sharing change does not invalidate recipe pins, but it must still
+    // serialize with concurrent edits (including an off/on round trip).
+    const sharingRevision=prior?.sharingRevision ?? 0
+    if (prior) current(sharingRevision,data.sharingRevision ?? 0)
     const device=data.deviceId==null ? null : own(user,data.deviceId,'runtime').body
     const members={allowed:key=>!!enabled.get(key)}
     const bot=defineBot(members,{user},prior,data,device,pins=>validatePins(pins,pin=>{
@@ -52,10 +62,24 @@ export function createLibrary(db, store, access, catalog, recheck) {
       check(bot.access.mode!=='private','仅自己可用的智能体不能共享到工作空间。')
       check(device?.sharedProjects,'请先绑定支持隔离工作目录的 Client。',409)
     }
-    // An edited recipe requires fresh grants.
-    if (prior) event.projects=rules.revokeAll(rules.byResource.all(bot.id))
+    const changed=prior && bot.workspaceShared !== (prior.workspaceShared ?? false)
+    bot.sharingRevision=sharingRevision+(changed ? 1 : 0)
+    if (prior) {
+      const links=rules.byResource.all(bot.id)
+      if (isDeepStrictEqual(recipe(prior),recipe(bot))) {
+        if (!changed) return prior
+        bot.revision=prior.revision
+        // Project aliases have independent invocation policies. Re-check
+        // inherited workflows immediately without invalidating those aliases.
+        event.projects=links.map(link=>link.target)
+      } else event.projects=rules.revokeAll(links)
+    }
     resources.save('bot',user.id,bot)
-    if (prior) recheck(WORKSPACE_SCOPE)
+    if (bot.workspaceShared || prior?.workspaceShared) event.project=WORKSPACE_SCOPE
+    if (prior) {
+      recheck(WORKSPACE_SCOPE)
+      if (bot.revision===prior.revision) for (const p of event.projects) recheck(p)
+    }
     return bot
   }
 
@@ -68,6 +92,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
 
   function command(user,action,data,event,origin) {
     check(user,'请先登录。',401)
+    check(!user.guest,'访客只能查看已获授权的项目。',403)
     if (action==='pair') return catalog.pair(user,origin)
     const device=/^devices\/([^/]+)\/(refresh|revoke)$/.exec(action)
     const row=device && own(user,device[1],'runtime')

@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { stageDestination } from "./stage-move.js"
 import { requiresRework } from "./runs.js"
 import { h, select, submit } from "./ui.js"
@@ -103,7 +104,7 @@ function choose(ctx, source, columns, confirm) {
     source.cards.forEach((ticket, index) => {
       if (index === source.index) return
       const side = index < source.index ? "之前" : "之后"
-      const label = "第 " + (index + 1) + " 位 · D-" + String(ticket.number).padStart(3, "0") + " " + side
+      const label = "第 " + (index + 1) + " 位 · " + ticketCode(ticket.number) + " " + side
       choices.push([label, position(source, source, index)])
     })
   }
@@ -288,7 +289,7 @@ export function movable(ctx, card, columns, lane, index, confirm) {
   const column = { ...lane, index }
   const available = (column.cards.length > 1 && destination(ctx, column, column).sort) ||
     columns.some(target => target.id !== column.id && !destination(ctx, column, target).error)
-  const name = "移动 D-" + String(column.cards[index].number).padStart(3, "0")
+  const name = "移动 " + ticketCode(column.cards[index].number)
   const grip = available && h("button", { type: "button", className: "ticket-grip", "aria-label": name,
     "aria-haspopup": "dialog", title: name + " · 拖动或点按选择位置", onclick: () => choose(ctx, column, columns, confirm) })
   const wrap = h("div", "ticket-wrap", card, grip)

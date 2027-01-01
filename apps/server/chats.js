@@ -16,9 +16,9 @@ export function createChats(db, store, access, work, layout) {
   const history = db.query("SELECT body FROM entities WHERE project=? AND kind='chat-turn' AND json_extract(body,'$.chatId')=? ORDER BY rowid")
   const personal = db.query("SELECT body FROM entities WHERE project=? AND kind='chat-lead' AND id=?")
   const paused = p => !!store.all(p, 'intake')[0]?.paused
-  const projectList = db.query(`SELECT json_extract(body,'$.number') number, json_extract(body,'$.title') title,
-    json_extract(body,'$.status') status, json_extract(body,'$.dueDate') dueDate FROM entities
-    WHERE project=? AND kind='ticket' AND json_extract(body,'$.status')!='accepted'
+  const projectList = db.query(`SELECT number, json_extract(body,'$.title') title,
+    json_extract(body,'$.status') status, json_extract(body,'$.dueDate') dueDate FROM workspace_tickets
+    WHERE scope=? AND json_extract(body,'$.status')!='accepted'
     ORDER BY json_extract(body,'$.updatedAt') DESC LIMIT 50`)
 
   function target(p, actor, botId, revision) {

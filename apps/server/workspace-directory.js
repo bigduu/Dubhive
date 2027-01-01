@@ -1,3 +1,5 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { runtimeSeen } from './runtime-pool.js'
 import { canInvoke } from './bot-access.js'
 
 export function describe(resource, read) {
@@ -16,7 +18,7 @@ export function describe(resource, read) {
   if (kind==='mcp') item.tools=r.tools
   if (kind==='skill') item.description=r.description
   if (kind==='bot') Object.assign(item,{
-    description:r.description,modelId:r.modelId,workspaceShared:r.workspaceShared===true,personal:r.access?.mode==='private',
+    description:r.description,modelId:r.modelId,sharingRevision:r.sharingRevision??0,workspaceShared:r.workspaceShared===true,personal:r.access?.mode==='private',
     harness:d?.harnesses?.find(h=>h.id===r.harnessId)?.name ?? d?.harness,
     skills:[...(r.projectSkills??[]).map(s=>read(s.id)?.body.versions?.find(v=>v.revision===s.revision)?.name),
       ...(r.skills??[]).map(s=>d?.skills.find(m=>m.id===s.id)?.name)].filter(Boolean),
@@ -27,7 +29,25 @@ export function describe(resource, read) {
   return {...item,...(localOnly && {localOnly:true}),canShare:!problem,...(problem && {problem})}
 }
 
+// Only the same callable subset as the workspace queue belongs in the
+// directory. Do not put another owner's recipe in the studio's editable list.
+function sharedAgents(db,store,user) {
+  const agents=store.all(WORKSPACE_SCOPE,'bot').filter(bot=>bot.ownerId!==user.id &&
+    bot.workspaceShared && canInvoke(bot,user.id))
+  if (!agents.length) return []
+  const seen=runtimeSeen(db,WORKSPACE_SCOPE)
+  return agents.map(bot=>{
+    const device=store.get(WORKSPACE_SCOPE,'device',bot.deviceId)
+    const selected=device.harnesses?.find(h=>h.id===(bot.harnessId ?? device.defaultHarnessId))
+    return {id:bot.id,resourceId:bot.id,kind:'bot',name:bot.name,description:bot.description,
+      ownerId:bot.ownerId,ownerName:bot.ownerName,revision:bot.revision,
+      deviceName:device.name,harness:selected?.name ?? device.harness,online:seen.get(device.id)>Date.now()-20000,
+      projectId:null,grants:[],workspaceShared:true,canInvoke:true,canEdit:false,canShare:false}
+  })
+}
+
 export function directory(db,store,access,{projects,user,users}) {
+  if (user.guest) return {managers:[],items:[],devices:[],bots:[],members:[],projectSkills:[],canCreate:false}
   const managers=projects.filter(p=>access.allowed(user.id,p.id,'manage')).map(p=>p.id)
   const visible=new Set(projects.map(p=>p.id))
   const mine=db.query(`SELECT r.*,d.seen FROM workspace_resources r LEFT JOIN devices d ON d.device=r.id
@@ -48,8 +68,8 @@ export function directory(db,store,access,{projects,user,users}) {
   // The editor must preserve existing settings without exposing a directory
   // of unrelated people. Resolve only existing allowlist entries and the
   // accounts already visible to this user.
-  const members=new Map(users.map(u=>[u.id,u]))
-  const member=db.query('SELECT id,name,disabled FROM access_users WHERE id=?')
+  const members=new Map(users.filter(u=>!u.guest).map(u=>[u.id,u]))
+  const member=db.query('SELECT id,name,disabled FROM access_users WHERE id=? AND NOT guest')
   for (const bot of result.bots) for (const id of bot.access?.memberIds ?? []) {
     if (members.has(id)) continue
     const u=member.get(id)
@@ -63,17 +83,21 @@ export function directory(db,store,access,{projects,user,users}) {
     result.items.push(item)
     rows.set(r.id,item)
   }
-  // A project user only gets the local handle and the fields already visible
-  // in that project. Never correlate different projects via a hidden global ID.
+  for (const item of sharedAgents(db,store,user)) {
+    result.items.push(item)
+    rows.set(item.id,item)
+  }
+  // Combine grants only when the underlying resource is visible in its own
+  // right. Project-only access never reveals the workspace identity.
   for (const g of db.query('SELECT * FROM resource_grants WHERE revokedAt IS NULL ORDER BY rowid').all()) {
     if (!visible.has(g.target)) continue
     const key=g.direct ? g.resource : g.kind==='bot' ? g.id : g.kind==='runtime' ? g.binding :
       g.kind==='skill' ? JSON.parse(g.refs)[0].id : g.resource
     const grant={id:g.id,projectId:g.target,revision:g.revision,canRevoke:managers.includes(g.target),
       targetDeviceId:g.binding || g.device || null,targetResourceId:key}
-    const owned=rows.get(g.resourceId)
-    if (owned) {
-      owned.grants.push({...grant,canRevoke:true})
+    const visibleRow=rows.get(g.resourceId)
+    if (visibleRow) {
+      visibleRow.grants.push({...grant,canRevoke:visibleRow.canEdit || grant.canRevoke})
       continue
     }
     const item={id:key,resourceId:g.id,kind:g.kind,projectId:null,canShare:false,canEdit:false,imported:true,

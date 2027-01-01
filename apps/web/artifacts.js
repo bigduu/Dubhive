@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { contextRoot, ticketUrl } from "./workspace-context.js"
 import { button, h, hint, icon, select, stamp, submit } from "./ui.js"
 
@@ -47,7 +48,7 @@ function upload(ctx, ticket) {
   }
   const chosen = deliveries.some(a => a.id === ticket.assignmentId) ? ticket.assignmentId : ""
   ctx.dialog({
-    title:"上传附件", eyebrow:"D-" + String(ticket.number).padStart(3, "0"), className:"artifact-upload",
+    title:"上传附件", eyebrow:ticketCode(ticket.number), className:"artifact-upload",
     fields:[h("label","field","选择文件",input),feedback,
       ...(deliveries.length ? [select("关联到","assignmentId",options,chosen,false)] : []),
       hint("对所有能查看这张工单的成员可见。文件不会自动发送给智能体。")],

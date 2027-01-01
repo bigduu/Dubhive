@@ -102,7 +102,7 @@ function displayMenu(ctx,change) {
     menu.append(panel)
   } else if (v.mode==="list") menu.append(toggles("列表属性","props",m.props))
   if (m.local && ctx.can("manage")) menu.append(button("工单属性","tag",()=>fieldSettings(ctx),"quiet","ticket-fields"))
-  menu.append(viewActions(ctx))
+  if (!ctx.board.user.guest) menu.append(viewActions(ctx))
   return { control:floating(display,menu,true),refreshSort }
 }
 
@@ -139,7 +139,8 @@ export function collectionPage(ctx,topbar,draw,extra) {
       save.title=update?"保存更改":"保存视图"
       save.onclick=()=>update?saveView(ctx,saved,"edit"):saveView(ctx)
     }
-    restore.hidden=save.hidden=!dirty
+    restore.hidden=!dirty
+    save.hidden=!dirty || !!ctx.board.user.guest
     const old=content.querySelector(".lanes")
     const node=draw(rows,filters.clear,change)
     content.replaceChildren(node)
@@ -158,8 +159,8 @@ export function collectionPage(ctx,topbar,draw,extra) {
   } else {
     if (["mine","created","subscribed"].includes(ctx.tab)) topbar.append(choice("我的工单","personalScope",
       { mine:"指派给我",created:"我创建的",subscribed:"已订阅" },ctx.tab,ctx.navigate))
-    topbar.append(filters.wrap,filters.find,filters.reset,h("span","grow"),display.control,
-      m.project?tool("新建项目","plus",ctx.newProject,"add-project"):tool("新建工单","new",ctx.newTicket))
+    topbar.append(filters.wrap,filters.find,filters.reset,h("span","grow"),display.control)
+    if (!ctx.board.user.guest) topbar.append(m.project?tool("新建项目","plus",ctx.newProject,"add-project"):tool("新建工单","new",ctx.newTicket))
   }
   page.append(strip,content)
   change()

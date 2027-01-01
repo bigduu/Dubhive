@@ -1,3 +1,4 @@
+import { ticketStore } from './ticket-store.js'
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 
 export const id = randomUUID
@@ -35,7 +36,7 @@ export function requireRole(permissions, role) {
   check(permissions.includes(role), '缺少此项目的操作权限。', 403)
 }
 
-// Every application read is project-scoped, including idempotent command receipts.
+// Ticket identity is global. Reads and command receipts are confined to an access scope.
 // A device can derive a project only from a server-issued credential.
 export function records(db) {
   db.exec(`
@@ -63,6 +64,7 @@ export function records(db) {
       fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(project,actor,operation)
     ) STRICT;
   `)
+  const tickets = ticketStore(db)
   const read = db.query('SELECT body FROM entities WHERE project=? AND kind=? AND id=?')
   const all = db.query('SELECT body FROM entities WHERE project=? AND kind=? ORDER BY rowid')
   const write = db.query(`INSERT INTO entities VALUES (?,?,?,?) ON CONFLICT(project,kind,id)
@@ -73,15 +75,22 @@ export function records(db) {
     // Synchronous projections participate in the same transaction and idempotency boundary.
     observe(fn) { observers.add(fn) },
     get(p, kind, key) {
+      if (kind === 'ticket') {
+        const ticket = typeof key === 'string' && tickets.get(p,key)
+        check(ticket, '当前范围内找不到该工单。', 404)
+        return ticket
+      }
       const found = typeof key === 'string' && read.get(p, kind, key)
       check(found, '当前项目中找不到该记录。', 404)
       return JSON.parse(found.body)
     },
     all(p, kind) {
+      if (kind === 'ticket') return tickets.all(p)
       return all.all(p, kind).map(row => JSON.parse(row.body))
     },
     put(p, kind, row) {
-      write.run(p, kind, row.id, JSON.stringify(row))
+      if (kind === 'ticket') row = tickets.put(p,row)
+      else write.run(p, kind, row.id, JSON.stringify(row))
       for (const observe of observers) observe(p, kind, row)
       return row
     },

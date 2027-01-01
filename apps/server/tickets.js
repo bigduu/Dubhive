@@ -1,4 +1,5 @@
 import { check, distinct, field, id, list, now } from './data.js'
+import { moveEligibility } from './ticket-context.js'
 import { ticketFields } from './ticket-fields.js'
 import { date, priorities } from './projects.js'
 
@@ -43,15 +44,15 @@ export function dispatchMembers(db, project) {
     WHERE r.projectId=? AND r.role IN ('owner','dispatcher') ORDER BY u.name,u.id`).all(project)
 }
 
-export function createTickets(db, store) {
+export function createTickets(db, store, rules) {
   // Follow the proposed parent chain in the write transaction. UNION terminates
   // even on an existing cycle. CROSS JOIN keeps the next lookup keyed by
-  // (project, kind, id) instead of scanning the entire project at each step.
+  // the workspace UUID instead of scanning the entire project at each step.
   const ancestry = db.query(`WITH RECURSIVE chain(id,parentId) AS (
-    SELECT id,json_extract(body,'$.parentId') FROM entities WHERE project=?1 AND kind='ticket' AND id=?2
+    SELECT id,json_extract(body,'$.parentId') FROM workspace_tickets WHERE scope=?1 AND id=?2
     UNION
-    SELECT t.id,json_extract(t.body,'$.parentId') FROM chain c CROSS JOIN entities t
-      WHERE t.project=?1 AND t.kind='ticket' AND t.id=c.parentId
+    SELECT t.id,json_extract(t.body,'$.parentId') FROM chain c CROSS JOIN workspace_tickets t
+      WHERE t.scope=?1 AND t.id=c.parentId
   ) SELECT MAX(id=?3) AS includesSelf,MAX(parentId IS NULL) AS rooted FROM chain`)
 
   function validateParent(project, ticketId, parentId) {
@@ -68,13 +69,15 @@ export function createTickets(db, store) {
     const dispatch = permissions.includes('dispatch')
     const canComment = dispatch || permissions.includes('review')
     // Mutable permissions must never be copied into a ticket or command receipt.
+    const ids = new Set(tickets.map(t=>t.id))
+    const activity = store.all(p, 'activity').filter(event=>ids.has(event.ticketId))
+    const moving = dispatch && moveEligibility(db,scope,tickets,activity,rules?.list(p) ?? [])
     const ticketActions = Object.fromEntries(tickets.map(t => {
       const canEdit = dispatch && t.status === 'backlog'
-      return [t.id, { canEdit, canComment, canSubmit: canEdit && (!t.assigneeId || t.assigneeId === user.id),
+      return [t.id, { canEdit, canComment, ...(canEdit && moving(t)), canSubmit: canEdit && (!t.assigneeId || t.assigneeId === user.id),
         needsTriage: dispatch && needsTriage(t),
         blockedBy: (t.dependencyIds ?? []).filter(key => !done.has(key)) }]
     }))
-    const activity = store.all(p, 'activity')
     if (!dispatch) {
       for (const event of activity) {
         if (event.kind === 'routing') event.body = '更新了工单分配进度'
@@ -169,8 +172,7 @@ export function createTickets(db, store) {
       assigneeName: assignee?.name ?? null, parentId: data.parentId, dependencyIds: dependencies(p, ticketId, data.dependencyIds) }
     let ticket
     if (!previous) {
-      const { number } = db.query("SELECT COUNT(*)+1 AS number FROM entities WHERE project=? AND kind='ticket'").get(p)
-      ticket = { id: ticketId, number, ...values, columnId, version: 1, status: 'backlog', createdAt: at, updatedAt: at }
+      ticket = { id: ticketId, ...values, columnId, version: 1, status: 'backlog', createdAt: at, updatedAt: at }
       activity(p, ticket, user, 'created', '创建了工单' + (assignee ? '，指派给 ' + assignee.name : ''),
         assignee ? { assignedTo: assignee.id } : {})
     } else {
@@ -206,12 +208,11 @@ export function createTickets(db, store) {
   // A former assignee must not regain an open ticket just because they
   // later rejoin the team. Completed rounds keep their original attribution.
   function clearDeparted() {
-    const rows = db.query(`SELECT project, body FROM entities e WHERE kind='ticket'
-      AND json_extract(body,'$.assigneeId') IS NOT NULL AND json_extract(body,'$.status')!='accepted'
-      AND NOT EXISTS (SELECT 1 FROM access_ticket_roles r WHERE r.projectId=e.project
+    const rows = db.query(`SELECT scope, id FROM workspace_tickets e WHERE json_extract(body,'$.assigneeId') IS NOT NULL AND json_extract(body,'$.status')!='accepted'
+      AND NOT EXISTS (SELECT 1 FROM access_ticket_roles r WHERE r.projectId=e.scope
         AND r.userId=json_extract(e.body,'$.assigneeId') AND r.role IN ('owner','dispatcher'))`).all()
-    for (const { project, body } of rows) {
-      const old = JSON.parse(body)
+    for (const { scope:project, id } of rows) {
+      const old = store.get(project,'ticket',id)
       const ticket = store.put(project, 'ticket', { ...old, assigneeId: null, assigneeName: null,
         version: old.version + 1, updatedAt: now() })
       activity(project, ticket, { id: null, name: 'DubHive' }, 'edited', '负责人已失去派工权限，取消指派')

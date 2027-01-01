@@ -11,10 +11,11 @@ export function projectEvents(access, work) {
     const user = access.current(req)
     check(user, '请先登录。', 401)
     check(access.allowed(user.id, project, 'view'), '未找到项目。', 404)
+    return user
   }
 
   function subscribe(req, project) {
-    authorize(req, project)
+    const user = authorize(req, project)
     const listeners = groups.get(project) ?? new Set()
     groups.set(project, listeners)
     let timer, controller
@@ -25,9 +26,11 @@ export function projectEvents(access, work) {
       req.signal.removeEventListener('abort', dispose)
       try { controller.close() } catch { /* reader already closed */ }
     }
-    function send(message) {
+    function send(message, progress = false) {
       try {
-        authorize(req, project)
+        const viewer = authorize(req, project)
+        // Guests can see the final delivery but not live tool traces or ACP previews.
+        if (progress && viewer.guest) return
         if (controller.desiredSize <= 0) return dispose()
         controller.enqueue(message)
       } catch {
@@ -41,7 +44,7 @@ export function projectEvents(access, work) {
         listeners.add(send)
         req.signal.addEventListener('abort', dispose, { once: true })
         timer = setInterval(() => send(encoder.encode(': heartbeat\n\n')), 12000)
-        send(frame('progress', work.progress(project)))
+        send(frame('progress', user.guest ? [] : work.progress(project)))
       },
       cancel: dispose,
     }, { highWaterMark: 8 })
@@ -54,7 +57,7 @@ export function projectEvents(access, work) {
     // Called only after commit. Stream trouble must never change the response
     // for an already committed claim, update, or final report.
     const data = action === 'progress' ? frame('progress', work.progress(project)) : frame('change', {})
-    for (const send of clients) send(data)
+    for (const send of clients) send(data, action === 'progress')
   }
   function recheck() {
     for (const clients of groups.values()) for (const send of clients) send(frame('change', {}))

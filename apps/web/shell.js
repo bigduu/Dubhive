@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { renderWork } from "./work.js"
 import { accountDialog } from "./account.js"
 import { avatar, button, empty, h, hint, icon, stamp, tool } from "./ui.js"
@@ -18,7 +19,7 @@ export const workspace = {
   mine: ["我的工作", "person"], triage: ["待分配 · Triage", "triage"], checks: ["待核对", "warning"],
   running: ["运行中", "bot"], scheduled: ["已预约", "clock"], teams: ["成员与团队", "group"],
 }
-const code = row => "D-" + String(row.number).padStart(3, "0")
+const code = row => ticketCode(row.number)
 const point = row => h("span", { className: "point " + row.status, title: phases[row.status] })
 const projectNames = b => new Map(b.projects.map(p => [p.id, p.name])).set(null,"无项目")
 
@@ -116,6 +117,9 @@ function dock(ctx) {
     return el
   }
   const team = Object.hasOwn(libraryTabs,tab) || tab==="teams"
+  const theme = tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme")
+  if (b.user.guest) return [home, tool("搜索项目和工单  ⌘ K", "search", () => findWork(ctx), "search-all"),
+    h("span", "grow"), theme, profile]
   return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间  ⌘ K", "search", () => findWork(ctx), "search-all"),
     h("div", "dock-gap"),
     shortcut("工作", "tasks", "work", () => team || ["personal","documents"].includes(tab) ? navigate("projects") : ctx.menu(true), !team && !["bots","chat","personal","devices","knowledge","documents","scheduled","skills","cli"].includes(tab)),
@@ -124,7 +128,7 @@ function dock(ctx) {
     shortcut("知识库", "doc", "knowledge", () => navigate("documents"), tab === "documents" || tab === "knowledge"),
     shortcut("已预约", "clock", "scheduled", () => navigate("scheduled")),
     h("span", "grow"),
-    tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme"),
+    theme,
     b.user.admin && shortcut("成员与团队", "group", "teams", () => navigate("teams")), profile]
 }
 
@@ -138,6 +142,7 @@ export function renderShell(ctx, project) {
         url.searchParams.delete("saved")
         history.replaceState(history.state,"",url)
       }
+      if (key === "triage") ctx.filters.triageScope = {}
       navigate(key)
     }, tab === key && !ctx.view?.saved)
     el.dataset.view = key
@@ -156,7 +161,11 @@ export function renderShell(ctx, project) {
   if (pending) checks.append(h("span", "counter", pending))
   if (b.reviews.length) inbox.append(h("span", "counter", b.reviews.length))
   const isTeam = Object.hasOwn(libraryTabs,tab) || tab === "teams"
-  if (isTeam) rail.replaceChildren(
+  if (b.user.guest) rail.replaceChildren(
+    h("div","rail-head",h("strong","","项目访客"),tool("收起导航","panel",()=>menu(false))),
+    nav("projects"),h("div","rail-label","已授权项目"),
+    h("nav", { id:"projects", "aria-label":"切换项目" }, tree(ctx, project)))
+  else if (isTeam) rail.replaceChildren(
     h("div","rail-head",h("strong","","团队"),tool("收起导航","panel",()=>menu(false))),
     h("div","rail-label","智能体",b.library.canCreate && tool("新建智能体","plus",()=>ctx.libraryCreate("bot")) || null),
     nav("agents"),nav("myAgents"),
@@ -178,6 +187,12 @@ export function renderShell(ctx, project) {
   rail.scrollTop = rail.dataset.team === String(isTeam) ? scroll : 0
   rail.dataset.team = String(isTeam)
   document.querySelector("#dock").replaceChildren(...dock(ctx).filter(Boolean))
+  if (b.user.guest) {
+    document.querySelector("#statusline").replaceChildren(
+      h("span","row",icon("lock"),"项目访客 · 只读"),
+      button("搜索项目和工单", "search", () => findWork(ctx), "status-action"))
+    return
+  }
   const active = b.devices.filter(d => !d.revoked && d.online).length
   document.querySelector("#statusline").replaceChildren(...[
     project && button(active + " 台设备在线", "device", () => navigate("devices"), "status-action"),

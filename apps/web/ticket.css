@@ -67,6 +67,15 @@
 .agent-empty { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .agent-empty > span { flex-basis: 190px; }
 main:has(> .issue-side) .issue-fields > .ticket-attributes { display: none; }
+.issue-prop .triage-picker > label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.issue-prop .triage-picker-trigger { min-height: 30px; padding: 5px 6px; gap: 7px; border-color: transparent; background: transparent; }
+.issue-prop .triage-picker-trigger[aria-expanded=true] .icon:first-child { transform: none; }
+.issue-prop .triage-picker-trigger:hover, .issue-prop .triage-picker-trigger[aria-expanded=true] { background: var(--hover); }
+.issue-prop .triage-picker-trigger .truncate { flex: 1; }
+.ticket-move .dialog-body { overflow-wrap: anywhere; }
+.ticket-move .move-scope { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: var(--radius-control); background: var(--layer); }
+.ticket-move .move-scope > .icon { color: var(--muted); }
+.ticket-move .move-scope > span { min-width: 0; }
 .issue-prop .ticket-due, .issue-prop .priority { font-size: 13px; }
 .issue-prop .ticket-due.normal { color: var(--ink); }
 .prerequisites h3 { color: var(--muted); font-weight: 500; margin-bottom: 6px; }

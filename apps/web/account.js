@@ -81,7 +81,7 @@ export function accountDialog({ board: b, dialog }) {
     actions: [submit("全部退出", "exit", "", "danger")], onSubmit: () => ({ path: "/account/revoke", data: {} }),
   })
   dialog({
-    title: b.user.name, fields: [hint(b.user.admin ? "空间管理员" : "空间成员"),
+    title: b.user.name, fields: [hint(b.user.guest ? "项目访客 · 只读" : b.user.admin ? "空间管理员" : "空间成员"),
       h("div", "actions", button("修改密码", "lock", change, "light"), button("退出全部会话", "exit", revoke, "light")),
       hint("退出当前会话后，已开始的任务会继续执行。")],
     actions: [submit("退出登录", "exit")], onSubmit: () => ({ path: "/logout", data: {} }),

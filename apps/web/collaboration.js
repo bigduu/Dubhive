@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { h, button, tool, hint, field, select, submit, icon, empty } from "./ui.js"
 import { squadConfirmation } from "./squad.js"
 import { bindings } from "./harnesses.js"
@@ -6,7 +7,7 @@ const executors = board => [...bindings(board).values()].filter(b=>!b.device.git
 const botRef = bot => ({botId:bot.id,botRevision:bot.revision})
 const squadRef = squad => ({squadId:squad.id,squadRevision:squad.revision})
 const entity = item => item ? {id:item.id,revision:item.revision} : {}
-const label = ticket => "D-"+String(ticket.number).padStart(3,"0")+" · "+ticket.title
+const label = ticket => ticketCode(ticket.number)+" · "+ticket.title
 const targetsKey = b=>[b.bots.map(a=>[a.id,a.revision,a.canInvoke]),b.squads,b.quickActions?.map(a=>[a.id,a.revision])]
 const paths = {squads:"collaboration/squads",actions:"collaboration/actions"}
 const locate = (list,id)=>list.find(a=>a.id===id)

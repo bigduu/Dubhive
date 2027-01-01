@@ -62,7 +62,9 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   const pending = db.query(`SELECT body FROM entities WHERE kind='routing' AND project=?
     AND json_extract(body,'$.status') IN ('queued','running','suggested')`)
   const history = db.query(`SELECT body FROM entities WHERE rowid IN
-    (SELECT MAX(rowid) FROM entities WHERE kind='routing' AND project=? GROUP BY json_extract(body,'$.ticketId'))`)
+    (SELECT MAX(e.rowid) FROM entities e JOIN workspace_tickets t
+      ON t.id=json_extract(e.body,'$.ticketId') AND t.scope=e.project
+      WHERE e.kind='routing' AND e.project=? GROUP BY t.id)`)
   const recent = (p, ticket) => JSON.parse(latest.get(p, ticket.id)?.body ?? 'null')
   const write = (p, run) => store.put(p, 'routing', run)
   const audit = (p, ticket, who, body) => planning.activity(p, ticket, who, 'routing', body)

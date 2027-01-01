@@ -141,7 +141,9 @@ function completed(ctx, id, connect, open) {
       h("h2", "", saved.name + (saved.deviceId ? " 已创建" : " 已保存为草稿")),
       hint(binding ? [binding.harness.name, device.name, device.online ? "设备在线" : "离线排队"].join(" · ")
         : saved.deviceId ? "执行端暂不可用，请检查绑定。" : ctx.workspace ? "绑定运行时后，可将智能体授权给项目。" : "绑定一个执行端后，即可在项目中派工。"),
-      ctx.workspace && binding && hint("智能体保存在工作空间。授权后，项目成员才可以使用。"),
+      ctx.workspace && binding && hint(saved.workspaceShared ?
+        "已按调用范围开放工作空间派工。项目使用需要单独授权。" :
+        "工作空间中仅你可以派工。项目使用需要单独授权。"),
       h("div", "studio-next-steps",
         ctx.workspace && binding && action("授权到项目", "folder", () => ctx.showResource("bot",id,true), "agent-next-grant"),
         ready && ctx.createTicketForAgent && action("指派首张工单", "new", () => ctx.createTicketForAgent(id), "agent-first-ticket"),
@@ -182,7 +184,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
     const save = submit("", "check")
     save.id = "save-agent"
     const runtime = runtimeSettings(board, { bot, source, state, grants, onChange: device => {
-      save.replaceChildren(icon("check"), device ? bot ? "保存新版本" : "创建智能体" : ctx.workspace ? "保存草稿" : "保存项目草稿")
+      save.replaceChildren(icon("check"), device ? bot ? current.workspace ? "保存更改" : "保存新版本" : "创建智能体" : ctx.workspace ? "保存草稿" : "保存项目草稿")
     } })
     const change = button("更换环境", "device", () => {
       text = fields.read()
@@ -197,7 +199,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         h("div", "studio-title", h("h2", "grow", "配置智能体"), fields.templates),
         proposal && hint("来自私人对话，仅提取名称、简介和指令。请核对后再与项目共享。"),
         fields.restore, source && hint("复制了名称、简介和指令，保留同设备可用的本地 Skill。项目 Skill 与 MCP 需要重新选择。"),
-        bot && warning(current.workspace ? "保存新版本会撤销旧版的项目授权。请在保存后重新授权。"
+        bot && warning(current.workspace ? "只切换「允许工作空间派工」会保留版本和项目授权。修改配置或调用范围会生成新版本，需要重新授权。"
           : "本项目会使用新版本。其他项目对旧版的授权将撤销，如需继续使用请重新授权。"),
         bot && (affected.length > 0 || routing) && warning("保存新版本后，请重新确认" +
           [affected.length && affected.length + " 条工作流", routing && "自动分配"].filter(Boolean).join("和") + "的绑定。"),
@@ -210,7 +212,8 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
       ],
       actions: [fields.status, save],
       init: form => queueMicrotask(() => form.elements.namedItem("name")?.focus({ preventScroll: true })),
-      watch: b => [b.bots.find(item => item.id === bot?.id)?.revision, b.members,
+      watch: b => [b.bots.find(item => item.id === bot?.id)?.revision,
+        b.bots.find(item => item.id === bot?.id)?.sharingRevision, b.members,
         b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp])],
       sync: fresh => runtime.sync(fresh.board),
       onSubmit: data => {
@@ -220,7 +223,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         let savedId
         return {
           path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...fields.read(), modelId, ...target,
-            projectSkills: shared.payload(), access: policy, ...(current.workspace && {workspaceShared:access.workspaceShared}) },
+            projectSkills: shared.payload(), access: policy, ...(current.workspace && {workspaceShared:access.workspaceShared,sharingRevision:bot?.sharingRevision ?? 0}) },
           success: target.deviceId ? "智能体已保存" : current.workspace ? "草稿已保存至工作空间" : "已保存项目草稿，绑定执行设备后即可派工",
           after: result => { savedId = result.id; draft.write(null) },
           reopen: fresh => {

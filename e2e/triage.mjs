@@ -119,7 +119,7 @@ test("triage unassigned tickets across authorized projects, claim, defer and ret
   assert.equal(classified.columnId,created.columnId)
   assert.equal(classified.assigneeId,null)
   await projectPicker.click()
-  await option("全部项目").click()
+  await option("全部范围").click()
   await row(remote.title).waitFor()
   await button(row(title), "指派给我").click()
   await row(title).waitFor({ state: "hidden" })

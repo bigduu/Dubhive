@@ -9,7 +9,7 @@ import { workspaceStore } from './workspace-store.js'
 // project checkout or a copy of a recipe that might outlive its permission.
 export function workspaceExecution(db, records) {
   const resources = workspaceStore(db)
-  const agents = `SELECT b.body,b.owner,u.disabled,c.binding,d.id device,
+  const agents = `SELECT b.body,b.owner,u.name ownerName,u.disabled,c.binding,d.id device,
       json_extract(d.body,'$.sharedProjects') isolated, json_extract(d.body,'$.revoked') revoked
     FROM workspace_resources b JOIN access_users u ON u.id=b.owner
     LEFT JOIN workspace_resources d ON d.id=json_extract(b.body,'$.deviceId') AND d.owner=b.owner AND d.kind='runtime'
@@ -23,7 +23,7 @@ export function workspaceExecution(db, records) {
     const bot = JSON.parse(row.body)
     const shared = bot.workspaceShared === true
     const binding = row.binding ?? (row.isolated ? resources.binding(row.device) : null)
-    return {...bot, ownerId:row.owner, deviceId:binding, workspaceShared:shared,
+    return {...bot, ownerId:row.owner, ownerName:row.ownerName, deviceId:binding, workspaceShared:shared,
       access:shared ? bot.access : {mode:'private', memberIds:[]},
       missingBinding:!!(bot.missingBinding || row.disabled || !binding || !row.isolated ||
         row.revoked || bot.projectSkills?.some(pin=>!pinned.get(pin.id,row.owner)))}
@@ -71,6 +71,7 @@ export function workspaceExecution(db, records) {
       if (!own) {
         Object.assign(item,{instructions:'',skills:[],mcp:[],projectSkills:[]})
         delete item.modelId
+        delete item.sharingRevision
       } else for (const pin of bot.projectSkills ?? []) {
         const doc = resources.read(pin.id).body
         projectSkills.set(doc.id,{id:doc.id,name:doc.name,revision:doc.revision,

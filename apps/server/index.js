@@ -16,6 +16,7 @@ import { createColumns } from './columns.js'
 import { createOrder } from './order.js'
 import { projectEvents } from './events.js'
 import { createWorkflows } from './workflows.js'
+import { ticketContexts } from './ticket-context.js'
 import { createWork } from './work.js'
 import { createViews } from './views.js'
 import { defineField } from './ticket-fields.js'
@@ -86,6 +87,7 @@ export function createServer({
   const artifacts = createArtifacts(db, store, access)
 
   const layout = createColumns(store, access)
+  const tickets = ticketContexts(db,store,access,work,layout,rules)
   const policy = executionPolicy(db,store)
   const chats = createChats(db, store, access, work, layout)
   const order = createOrder(store, work)
@@ -103,6 +105,8 @@ export function createServer({
   const board = db.transaction((req, selected, directory, hub) => {
     const state = access.snapshot(req, selected ?? (hub === 'personal' || hub === 'documents' ? WORKSPACE_SCOPE : null))
     if (!state.user) return state
+    const guest = state.user.guest
+    check(!guest || (!directory && !hub),'访客只能查看已获授权的项目。',403)
     const workspace = state.projectId === WORKSPACE_SCOPE
     const project = workspace ? {...state,projectId:null,permissions:[]} : state
     const manage = state.permissions.includes('manage')
@@ -111,6 +115,19 @@ export function createServer({
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
     const portfolio = work.portfolio(state, stateWork.ticketActions)
+    if (guest) {
+      // Do not materialize workspace catalogs or execution settings for a guest.
+      const assignments = stateWork.assignments.map(({id,ticketId,generation,kind,botName,status,
+        createdAt,startedAt,completedAt,updatedAt,summary,submitterName,decision,outcome}) =>
+        ({id,ticketId,generation,kind,botName,status,createdAt,startedAt,completedAt,updatedAt,
+          summary,submitterName,decision,outcome}))
+      return notifications.project({...state,...stateWork,...portfolio,...columns,assignments,
+        ...order.snapshot(state.projectId,stateWork.tickets,columns.boardColumns),
+        savedViews:[],bots:[],devices:[],projectSkills:[],knowledge:[],knowledgeFolders:[],knowledgeActivity:{},
+        chats:[],leadBotId:null,squads:[],automations:[],waitMembers:[],connections:[],repositories:[],
+        ticketFields:[],workflows:[],workflowTemplates:[],workflowSettings:{revision:0,defaultId:null},
+        artifacts:artifacts.snapshot(state.projectId,stateWork.assignments),cliAvailable:false,manageAvailable:false})
+    }
     // These extra projections use only the server's current membership list.
     // Fetch them on their own pages, never on unrelated board polls.
     if (hub === 'personal') state.personal = chats.personalIndex(state, portfolio.projectActions)
@@ -169,9 +186,14 @@ export function createServer({
       }
       return result
     }
+    const user = access.current(req)
+    check(!user?.guest || path.startsWith('/api/projects/') || path==='/api/notifications',
+      '访客只能查看已获授权的项目。',403)
+    const moving = /^\/api\/tickets\/([^/]+)\/move$/.exec(path)
+    if (moving) return tickets.move(req,moving[1],b,event)
     const resource = /^\/api\/library\/(grant|revoke|pair|skills|bots|devices\/[^/]+\/(?:refresh|revoke))$/.exec(path)
     if (resource) {
-      const result=library.command(access.current(req),resource[1],b,event,origin)
+      const result=library.command(user,resource[1],b,event,origin)
       if (resource[1]==='pair') {
         if (devices) result.clientPort=devices.port
         pairingCommands(result,origin,remote)
@@ -179,21 +201,22 @@ export function createServer({
       return result
     }
     const sharedDoc = /^\/api\/workspace\/(knowledge(?:\/(?:folders|restore|history|discussion|comment))?)$/.exec(path)
-    if (sharedDoc) return catalog.workspaceDocument(access.current(req),sharedDoc[1],b)
+    if (sharedDoc) return catalog.workspaceDocument(user,sharedDoc[1],b)
     const privateDoc = /^\/api\/me\/(knowledge(?:\/(?:folders|restore|history))?)$/.exec(path)
-    if (privateDoc) return catalog.privateDocument(access.current(req),privateDoc[1],b)
+    if (privateDoc) return catalog.privateDocument(user,privateDoc[1],b)
     if (path === '/api/tickets/undo') return tableUndo(req, b, access, work, store, event)
     if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)
-    if (path === '/api/notifications') return notifications.command(access.current(req), b)
+    if (path === '/api/notifications') return notifications.command(user, b)
     const view = /^\/api\/views(?:\/([^/]+)(\/delete)?)?$/.exec(path)
-    if (view) return views.command(access.current(req), view[1], !!view[2], b, event)
+    if (view) return views.command(user, view[1], !!view[2], b, event)
     const [p, route] = commandContext(path)
     if (p === WORKSPACE_SCOPE) check(b.projectId == null, '工单或对话的上下文不一致。',409)
     // Opening a ticket needs no directory snapshot, project notification or execution update.
     const personal = /^tickets\/([^/]+)\/(follow|read)$/.exec(route)
-    if (personal) return work.subscription(access.current(req), p, personal[1], personal[2], b)
+    if (personal) return work.subscription(user, p, personal[1], personal[2], b)
     const scope = access.snapshot(req, p)
     check(scope.user, '请先登录。', 401)
+    check(!user.guest,'访客只能查看项目内容。',403)
     if (route.startsWith('collaboration/')) {
       Object.assign(event,{ project:p, action:route })
       return chats.collaboration.command(scope,route,b)
@@ -270,6 +293,8 @@ export function createServer({
     // transaction boundary, but has no account, project UI or file routes.
     if (clientsOnly) check(req.method === 'POST' && clientPath.test(path), '操作不存在。', 404)
     if (req.method === 'GET') {
+      const location = /^\/api\/tickets\/([^/]+)\/location$/.exec(path)
+      if (location) return Response.json(tickets.location(req,location[1]))
       const artifact = /^\/api\/projects\/([^/]+)\/tickets\/([^/]+)\/artifacts\/([^/]+)$/.exec(path)
       if (artifact && artifact[1] !== WORKSPACE_SCOPE) return artifacts.download(req, ...artifact.slice(1))
       const sharedFile = /^\/api\/workspace\/tickets\/([^/]+)\/artifacts\/([^/]+)$/.exec(path)
@@ -288,7 +313,9 @@ export function createServer({
       if (path === '/api/download/cli' || path === '/api/download/manage') {
         const manage=path==='/api/download/manage'
         const binary=manage?manager:cli
-        check(access.snapshot(req).user, '请先登录。', 401)
+        const user = access.current(req)
+        check(user, '请先登录。', 401)
+        check(!user.guest,'访客不能下载管理工具。',403)
         check(existsSync(binary), '尚未构建本机客户端。', 404)
         return new Response(Bun.file(binary), { headers: { 'Content-Type': 'application/octet-stream',
           'Content-Disposition': manage?'attachment; filename="dubhive-manage"':'attachment; filename="dubhive"' } })

@@ -97,7 +97,7 @@ export function updateFeeds(board) {
 // relevant live regions, preserving the editor, scroll position and drag target.
 export function subscribe(current, refresh) {
   const b = current()
-  if (!b?.user || !window.EventSource) return disconnect()
+  if (!b?.user || (b.user.guest && !b.projectId) || !window.EventSource) return disconnect()
   const scope = b.user.id + "/" + b.projectId
   if (key === scope) return
   disconnect()

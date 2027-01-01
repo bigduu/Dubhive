@@ -1,18 +1,19 @@
-import { button, executionLocation, h, hint, icon, stamp, tool } from "./ui.js"
+import { button, executionLocation, h, hint, icon, stamp, submit, tool } from "./ui.js"
 import { ticketState, ticketActions } from "./work.js"
 import { agents } from "./live.js"
 import { projectPlan } from "./runs.js"
 import { workflow } from "./columns.js"
 import { bindings } from "./harnesses.js"
-import { code, due, editTicket } from "./ticket-edit.js"
+import { code, due, editTicket, receipt } from "./ticket-edit.js"
 import { priority } from "./project-profile.js"
 import { ticketActivity } from "./ticket-activity.js"
 import { artifactShortcut, ticketArtifacts } from "./artifacts.js"
 import { squadOrigin } from "./squad.js"
 import { ticketWait } from "./ticket-wait.js"
-import { ticketDestination, unscoped } from "./workspace-context.js"
+import { scopeActions, ticketDestination, ticketDestinations, ticketUrl, unscoped } from "./workspace-context.js"
+import { picker } from "./triage-picker.js"
 
-export { ticketUrl } from "./workspace-context.js"
+export { ticketUrl }
 export const issueCode = code
 
 export function ticketHeader(ctx, ticket, toggle, panelButton) {
@@ -24,7 +25,7 @@ export function ticketHeader(ctx, ticket, toggle, panelButton) {
   follow.setAttribute("aria-pressed",String(!!ticket.subscribed))
   const copy = tool("复制工单链接", "copy", async () => {
     try {
-      await navigator.clipboard.writeText(location.href)
+      await navigator.clipboard.writeText(ticketUrl(ticket).href)
       ctx.toast("已复制工单链接")
     } catch {
       ctx.toast("请从地址栏复制工单链接。")
@@ -32,7 +33,56 @@ export function ticketHeader(ctx, ticket, toggle, panelButton) {
   }, "copy-ticket")
   return [toggle, tool("返回上一页", "back", ctx.goBack, "return-ticket"),
     button(h("span", "truncate", project.name), "folder", () => ctx.navigate(unscoped(project.id) ? "issues" : "overview"), "crumb-project"),
-    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), follow, copy, panelButton]
+    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), !ctx.board.user.guest && follow, copy, panelButton]
+}
+
+function confirmMove(ctx, ticket, source, destination) {
+  const shared = unscoped(destination.id)
+  const command = receipt()
+  const blocked = ticket.moveBlocked
+  ctx.dialog({
+    title: blocked ? "暂时无法移动工单" : "移动工单",
+    eyebrow: code(ticket), className:"ticket-move",
+    fields:[
+      h("strong","",ticket.title),
+      h("div","move-scope",h("span","row",icon("folder"),source.name),icon("arrow"),
+        h("span","row",icon(shared ? "group" : "folder"),destination.name)),
+      blocked ? h("p","row",icon("lock"),blocked) : [
+        h("p","",shared ? "移动后，工作空间所有成员都能查看这张工单。" :
+          "移动后，只有能访问「" + destination.name + "」的成员和访客能查看这张工单。"),
+        hint("保留编号、正文、验收标准、优先级、日期和标签。清除负责人、项目目标和自定义字段。"),
+        hint("工单将回到待分配队列，取消原分配建议和排队中的分流。移动不会自动派工。"),
+      ],
+    ],
+    actions:blocked ? [button("知道了",null,ctx.closeModal,"light")] : [submit("确认移动","arrow")],
+    watch:next=>[next.projectId,next.tickets.find(t=>t.id===ticket.id)?.version,
+      next.ticketActions?.[ticket.id]?.canMove,next.ticketActions?.[ticket.id]?.moveBlocked,
+      scopeActions(next,destination.id)?.dispatch,
+      ticketDestinations(next).filter(p=>p.id===source.id || p.id===destination.id)],
+    onSubmit:blocked ? undefined : () => ({
+      ...command("/tickets/"+encodeURIComponent(ticket.id)+"/move",{version:ticket.version,projectId:destination.id}),
+      after:ctx.relocateTicket, success:"已移至「"+destination.name+"」，等待重新分配",
+    }),
+  })
+}
+
+function projectPicker(ctx, ticket, source, fallback) {
+  if (!ticket.canMove) return fallback
+  const projects = ticketDestinations(ctx.board).filter(p => scopeActions(ctx.board,p.id)?.dispatch)
+  if (projects.length < 2) return fallback
+  const choice = picker("所属项目","moveProjectId",projects.map(p=>[p.id ?? "",p.name]),source.id ?? "",true)
+  const select = choice.lastChild
+  const trigger = choice.querySelector("button")
+  trigger.prepend(icon("folder"))
+  trigger.title = ticket.moveBlocked || "移动工单"
+  choice.onchange = () => {
+    const target = projects.find(p => (p.id ?? "") === select.value)
+    // Don't display an expanded audience until the user confirms and the server commits.
+    select.value = source.id ?? ""
+    select.dispatchEvent(new Event("change"))
+    if (target && target.id !== source.id) confirmMove(ctx,ticket,source,target)
+  }
+  return choice
 }
 
 export function ticketProperties(ctx, ticket) {
@@ -46,8 +96,15 @@ export function ticketProperties(ctx, ticket) {
   const edit = (name, focus, content) => item(name, ticket.canEdit
     ? button(content, null, () => editTicket(ctx, ticket, { focus }), "resource", "change-" + focus)
     : content)
-  const link = (name, glyph, tab, key, id) => button(h("span", "truncate", name), glyph,
-    () => shared ? ctx.navigate(tab === "bots" ? "agents" : "runtimes") : id ? ctx.openResource(tab,key,id) : ctx.navigate(tab), "resource")
+  const link = (name, glyph, tab, key, id) => {
+    const label = h("span", "truncate", name)
+    if (b.user.guest && id) return label
+    const open = () => {
+      if (shared) return tab === "bots" ? ctx.workspaceAgent(id) : ctx.navigate("runtimes")
+      return id ? ctx.openResource(tab,key,id) : ctx.navigate(tab)
+    }
+    return button(label, glyph, open, "resource")
+  }
   const assign = () => {
     ctx.closeModal()
     const select = document.querySelector("#ticket-detail [name=botId]")
@@ -68,12 +125,12 @@ export function ticketProperties(ctx, ticket) {
     item("智能体", current ? link(current.botName, "bot", "bots","agent",current.botId) : canAssign ?
       button("未分配", "bot", assign, "resource unassigned")
       : "未分配"),
-    item("项目", shared ? p.name : link(p.name, "folder", "overview")),
+    item("项目", projectPicker(ctx, ticket, p, shared ? p.name : link(p.name, "folder", "overview"))),
     shared && item("可见范围", "工作空间所有成员"),
     (b.ticketFields || []).map(f=>edit(f.name,f.id,h("span",{className:"truncate", title:ticket.attributes?.[f.id]}, ticket.attributes?.[f.id] || "未设置"))),
     artifactShortcut(ctx, ticket),
     current?.squad ? item("小队", h("span","truncate",current.squad.name+" · v"+current.squad.revision)) : null,
-    current?.autonomy ? item("交付方式","队长自动拆单") : human ? item("交付方式", "人工交付") :
+    b.user.guest ? null : current?.autonomy ? item("交付方式","队长自动拆单") : human ? item("交付方式", "人工交付") :
       item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? "单个智能体"), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
     shared ? null : ticket.canEdit ? edit("目标", "goalId", h("span", "truncate", goal?.title || "未归类"))
       : item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),

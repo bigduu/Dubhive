@@ -116,3 +116,63 @@ test('withdrawing access interrupts the running task; re-sharing cannot restore 
   expect((await board(owner)).assignments[0].status).toBe('stopped')
   expect(await poll()).toBeNull()
 })
+
+const directory = async actor => (await actor.request('board?scope=workspace&library=1')).library
+test('a callable workspace agent has one read-only directory entry, even without projects',async()=>{
+  await using f = await fixture()
+  const {owner,colleague,admin,data,save,deviceId} = f
+  const bot = await save({...data,description:'准备交付摘要',workspaceShared:true,
+    access:{mode:'members',memberIds:[colleague.id]}})
+  const library = await directory(colleague)
+  expect(library.items).toHaveLength(1)
+  expect(library.items[0]).toMatchObject({id:bot.id,kind:'bot',name:bot.name,description:bot.description,
+    ownerName:'本人',canInvoke:true,workspaceShared:true,online:true,canEdit:false,canShare:false,grants:[]})
+  expect(library.bots).toEqual([])
+  expect(library.devices).toEqual([])
+  expect((await directory(admin)).items).toEqual([])
+  for (const value of [deviceId,data.instructions,data.modelId,'原有工作目录','本机工具','local-tool','私有规范','内部文字要求','memberIds','sharingRevision'])
+    expect(JSON.stringify(library)).not.toContain(value)
+  await post(colleague,'library/bots',bot,404)
+  const project=await admin.request('projects',{name:'外部审阅'})
+  const guest=await admin.request('users',{name:'访客',password:uid(),guest:true,projectId:project.id})
+  expect((await directory(admin)).members.map(m=>m.id)).not.toContain(guest.id)
+  await save({...bot,access:{mode:'members',memberIds:[guest.id]}},409)
+  const edited=await save({...bot,workspaceShared:false})
+  expect((await directory(colleague)).items).toEqual([])
+  expect((await directory(owner)).bots[0].sharingRevision).toBe(edited.sharingRevision)
+})
+
+test('workspace opt-in changes are serialized separately from recipe revisions and preserve authorized projects',async()=>{
+  await using f = await fixture()
+  const {owner,colleague,admin,data,save,poll} = f
+  const project=await admin.request('projects',{name:'研发'})
+  const path='projects/'+project.id+'/'
+  for (const [actor,role] of [[owner,'owner'],[colleague,'dispatcher']])
+    await post(admin,path+'grants',{subjectType:'user',subjectId:actor.id,role})
+  const bot = await save({...data,workspaceShared:true,access:{mode:'members',memberIds:[colleague.id]}})
+  const alias=await post(owner,'library/grant',{targetId:project.id,resourceId:bot.id,revision:bot.revision})
+  const entries=async()=> (await directory(colleague)).items.filter(i=>i.kind==='bot')
+  const merged=await entries()
+  expect(merged).toHaveLength(1)
+  expect(merged[0]).toMatchObject({id:bot.id,canInvoke:true,grants:[{projectId:project.id,targetResourceId:alias.id,canRevoke:false}]})
+  await send(colleague,bot)
+  await post(colleague,path+'tickets',{title:'项目派工',acceptance:'说明变更',dispatch:{botId:alias.id,botRevision:bot.revision}})
+  const edit = {...bot,operationId:uid(),workspaceShared:false}
+  const hidden = await save(edit)
+  expect(hidden).toMatchObject({revision:bot.revision,sharingRevision:1,workspaceShared:false})
+  expect(await save(edit)).toEqual(hidden)
+  expect((await board(colleague)).assignments[0].status).toBe('failed')
+  await send(colleague,bot,404)
+  const local=await colleague.board(project)
+  expect(local.bots[0]).toMatchObject({id:alias.id,revision:bot.revision,canInvoke:true})
+  expect((await entries()).map(i=>i.id)).toEqual([alias.id])
+  expect((await poll()).id).toBe(local.assignments[0].id)
+  await save({...bot,name:'过时的编辑'},409)
+  const restored=await save({...hidden,workspaceShared:true})
+  expect(restored).toMatchObject({revision:bot.revision,sharingRevision:2,workspaceShared:true})
+  await save({...bot,workspaceShared:false},409)
+  expect(await entries()).toEqual(merged)
+  const changed=await save({...restored,name:'更新配置'})
+  expect(changed.revision).toBe(bot.revision+1)
+  expect((await colleague.board(project)).bots).toEqual([])
+})

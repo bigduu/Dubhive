@@ -275,22 +275,20 @@ test('ticket dates and labels validate on creation and partial edits without dro
   expect(board.activity.map(e => e.body)).toEqual(['创建了工单', '更新了标签', '更新了开始日期、标签'])
 })
 
-test('a legacy ticket lacking assignment fields enters triage without rewriting its version', async () => {
+test('a workspace ticket retains identity and assignment defaults after restart', async () => {
   await using server = space()
   const owner = connection(server)
   await owner.request('setup', credentials('管理员'))
-  const project = await owner.request('projects', { name: '旧项目' })
+  const project = await owner.request('projects', { name: '新项目' })
   const post = call(owner, project)
-  const t = await post('tickets', { title: '历史工单', acceptance: '可验收' })
-  await server.restart(db => db.exec(`UPDATE entities SET body=json_remove(body,
-    '$.priority','$.startDate','$.labels','$.dueDate','$.dependencyIds','$.assigneeId','$.assigneeName','$.parentId') WHERE kind='ticket';
-    DELETE FROM entities WHERE kind='activity'`))
+  const t = await post('tickets', { title: '待分配工单', acceptance: '可验收' })
+  await server.restart()
   const state = await owner.board(project)
   expect(state.triage).toMatchObject([{ id: t.id, version: 1, priority: 'none', labels: [], columnId: 'backlog',
     columnName: '待办', dueDate: null, hasAcceptance: true }])
   expect(state.ticketActions[t.id].needsTriage).toBe(true)
   expect(state.tickets[0]).toMatchObject({ labels: [], startDate: null, parentId: null })
-  expect(state.workIndex[0]).toMatchObject({ creatorId: null, creatorName: null, labels: [], startDate: null,
+  expect(state.workIndex[0]).toMatchObject({ creatorId: state.user.id, creatorName: state.user.name, labels: [], startDate: null,
     priority: 'none', dependencyCount: 0, parentId: null, parentTitle: null, childCount: 0, childAccepted: 0 })
   await post(route(t, 'triage'), { version: 1, decision: 'defer' })
   expect((await owner.board(project)).triage).toEqual([])

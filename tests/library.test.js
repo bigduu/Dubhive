@@ -192,3 +192,23 @@ test('a private agent remains owner-only across an explicit grant, even for a de
   await f.assign(b,g.id,'仅本人可以派发')
   expect((await f.poll()).projectId).toBe(b.id)
 })
+
+test('workspace consent on a project-created agent preserves the direct grant and every additional alias',async()=>{
+  await using f=await setup()
+  const {owner,a,b,bot,grant,list,poll}=f
+  await poll()
+  const alias=await grant('bot',bot.id)
+  const update=record=>owner.request('library/bots',{...record,operationId:uid()})
+  const shared=await update({...bot,workspaceShared:true})
+  expect(shared.revision).toBe(bot.revision)
+  const privateWorkspace=await update({...shared,workspaceShared:false})
+  expect(privateWorkspace.revision).toBe(bot.revision)
+  const item=(await list()).find(r=>r.kind==='bot' && r.id===bot.id)
+  expect(item.grants.map(g=>g.targetResourceId)).toEqual([bot.id,alias.id])
+  for (const [p,id] of [[a,bot.id],[b,alias.id]]) {
+    const projected=(await owner.board(p)).bots.find(b=>b.id===id)
+    expect(projected.canInvoke).toBe(true)
+    expect(projected.workspaceShared).toBeUndefined()
+    expect(projected.sharingRevision).toBeUndefined()
+  }
+})

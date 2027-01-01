@@ -5,8 +5,7 @@ import { check, current, field } from './data.js'
 export function createWaitConditions(db, store, access, continuation) {
   // New direct children join the wait. Detaching an unfinished child must not
   // silently satisfy it, even when the project was paused during the edit.
-  db.exec(`CREATE INDEX IF NOT EXISTS wait_children ON entities(project,json_extract(body,'$.parentId'))
-      WHERE kind='ticket';
+  db.exec(`CREATE INDEX IF NOT EXISTS wait_children ON workspace_tickets(scope,json_extract(body,'$.parentId'));
     CREATE INDEX IF NOT EXISTS wait_comments ON entities(project,json_extract(body,'$.ticketId'))
       WHERE kind='activity' AND json_extract(body,'$.kind')='comment';
     CREATE TABLE IF NOT EXISTS child_changes (
@@ -15,15 +14,15 @@ export function createWaitConditions(db, store, access, continuation) {
     ) STRICT;`)
   for (const action of ['UPDATE','DELETE']) {
     const changed = action === 'UPDATE' ? "AND json_extract(OLD.body,'$.parentId') IS NOT json_extract(NEW.body,'$.parentId')" : ''
-    db.exec(`CREATE TRIGGER IF NOT EXISTS wait_child_${action} AFTER ${action} ON entities
-      WHEN OLD.kind='ticket' AND json_extract(OLD.body,'$.parentId') IS NOT NULL ${changed}
+    db.exec(`CREATE TRIGGER IF NOT EXISTS wait_child_${action} AFTER ${action} ON workspace_tickets
+      WHEN json_extract(OLD.body,'$.parentId') IS NOT NULL ${changed}
       BEGIN
-        INSERT INTO child_changes VALUES(OLD.project,json_extract(OLD.body,'$.parentId'),1)
+        INSERT INTO child_changes VALUES(OLD.scope,json_extract(OLD.body,'$.parentId'),1)
           ON CONFLICT(project,parent) DO UPDATE SET revision=revision+1;
       END`)
   }
   const children = db.query(`SELECT count(*) total, count(*) FILTER (WHERE json_extract(body,'$.status')='accepted') done
-    FROM entities WHERE kind='ticket' AND project=? AND json_extract(body,'$.parentId')=?`)
+    FROM workspace_tickets WHERE scope=? AND json_extract(body,'$.parentId')=?`)
   const revision = db.query('SELECT revision FROM child_changes WHERE project=? AND parent=?')
   const childRevision = (p, key) => revision.get(p, key)?.revision ?? 0
   const comments = `FROM entities WHERE project=? AND kind='activity'

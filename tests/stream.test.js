@@ -201,3 +201,28 @@ test('idle subscriptions stay connected through a heartbeat and receive the next
   await job.start()
   expect(await stream.next()).toEqual(change)
 }, 20000)
+
+test('a project guest receives delivery changes without the Client session or live tool trace', async () => {
+  await using server = localServer()
+  const { owner, project } = await accounts(server)
+  const credentials = { name:'项目访客', password:'stream-test-only' }
+  await owner.request('users',{...credentials,guest:true,projectId:project.id})
+  const session = await fetch(server.url+'/api/login',{
+    method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(credentials),
+  })
+  const cookie = session.headers.get('set-cookie').split(';')[0]
+  const board = async () => (await fetch(server.url+'/api/board',{headers:{cookie}})).json()
+  const run = await dispatch(server,owner,project)
+  await run.start()
+  await run.progress(1,'执行中隐藏资料')
+  using stream = await subscribe(server,project,cookie)
+  expect(await stream.next()).toEqual(empty)
+  setSystemTime(Date.now() + 500)
+  await run.progress(2,'更新隐藏资料')
+  expect(JSON.stringify(await board())).not.toMatch(/隐藏资料|private-session|private-claim/)
+  await run.complete()
+  expect(await stream.next()).toEqual(change)
+  const visible = await board()
+  expect(visible.assignments[0].summary).toBe('交付正文')
+  expect(JSON.stringify(visible)).not.toMatch(/隐藏资料|private-session|private-claim/)
+})

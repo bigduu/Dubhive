@@ -52,7 +52,7 @@ function initialDispatch(input) {
 export function createWork(db, store, access, workflows, rules) {
   const dispatch = createDispatch(db, store, access, workflows)
   const columns = createColumns(store)
-  const planning = createTickets(db, store)
+  const planning = createTickets(db, store, rules)
   const subscription = createSubscriptions(db, store, access)
   const controls = createControls(db, store, update)
   const routing = createRouting(db, store, access, workflows, planning, dispatch, controls)
@@ -148,7 +148,7 @@ export function createWork(db, store, access, workflows, rules) {
 
   function snapshot(p, canDispatch, scope) {
     if (p) reconcile(p)
-    const tickets = store.all(p, 'ticket').map(ticket => ({ startDate: null, labels: [], parentId: null, ...ticket }))
+    const tickets = store.all(p, 'ticket')
     const assignments = store.all(p, 'assignment')
     if (canDispatch) {
       const byId = new Map(assignments.map(a => [a.id, a]))
@@ -185,9 +185,9 @@ export function createWork(db, store, access, workflows, rules) {
     return running.all(p).map(row => ({ ...row, progress: JSON.parse(row.progress) }))
   }
 
-  const indexed = db.query(`SELECT t.project projectId,t.id, json_extract(t.body,'$.title') title,
+  const indexed = db.query(`SELECT t.scope projectId,t.id, json_extract(t.body,'$.title') title,
     f.subscribed, f.readVersion,
-    json_extract(t.body,'$.number') number, json_extract(t.body,'$.status') status,
+    t.number, json_extract(t.body,'$.status') status,
     json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
     json_extract(t.body,'$.createdAt') createdAt, json_extract(t.body,'$.columnId') columnId,
     json_extract(t.body,'$.startDate') startDate, json_extract(t.body,'$.labels') labels,
@@ -207,13 +207,13 @@ export function createWork(db, store, access, workflows, rules) {
     json_extract(t.body,'$.dueDate') dueDate, json_extract(a.body,'$.stopRequest.at') stopRequestedAt,
     json_extract(a.body,'$.autonomy.phase') squadPhase,
     json_extract(a.body,'$.deviceId') deviceId, json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
-    FROM entities t LEFT JOIN entities a ON t.project=a.project AND a.kind='assignment'
+    FROM workspace_tickets t LEFT JOIN entities a ON t.scope=a.project AND a.kind='assignment'
       AND a.id=json_extract(t.body,'$.assignmentId')
-    LEFT JOIN entities g ON g.project=t.project AND g.kind='goal' AND g.id=json_extract(t.body,'$.goalId')
-    LEFT JOIN entities c ON c.rowid=(SELECT rowid FROM entities WHERE project=t.project AND kind='activity'
+    LEFT JOIN entities g ON g.project=t.scope AND g.kind='goal' AND g.id=json_extract(t.body,'$.goalId')
+    LEFT JOIN entities c ON c.rowid=(SELECT rowid FROM entities WHERE project=t.scope AND kind='activity'
       AND json_extract(body,'$.kind')='created' AND CAST(json_extract(body,'$.ticketId') AS TEXT)=t.id ORDER BY rowid LIMIT 1)
-    LEFT JOIN ticket_subscriptions f ON f.actor=? AND f.project=t.project AND f.ticket=t.id
-    WHERE t.project=? AND t.kind='ticket'`)
+    LEFT JOIN ticket_subscriptions f ON f.actor=? AND f.project=t.scope AND f.ticket=t.id
+    WHERE t.scope=?`)
 
   // Derive direct-child progress from this project's rows only. A child
   // changing state must never invalidate an in-flight parent assignment.
@@ -235,8 +235,8 @@ export function createWork(db, store, access, workflows, rules) {
 
   function portfolio({ user, projects, projectId }, ticketActions) {
     const ciBlocked = {}, stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
-    let selectedRouting = {}, workspaceActions
-    for (const context of [null, ...projects]) {
+    let selectedRouting = {}, workspaceActions = {dispatch:false, manage:false}
+    for (const context of user.guest ? projects : [null, ...projects]) {
       const id = context?.id ?? WORKSPACE_SCOPE
       const actions = {
         dispatch: access.allowed(user.id, id, 'dispatch'),
@@ -333,6 +333,7 @@ export function createWork(db, store, access, workflows, rules) {
     requireRole(permissions, action === 'resolve' ? 'manage' : review ? 'review' : 'dispatch')
     if (path === 'goals') return store.put(p, 'goal', { id: id(), title: field(input.title, '目标', 160) })
     return store.once(p, user.id, path, input, () => {
+      check(input.projectId === undefined || input.projectId === (p===WORKSPACE_SCOPE ? null : p),'请使用移动工单操作更改项目。',409)
       if (path === 'tickets') return createTicket(board, input)
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
@@ -563,5 +564,6 @@ export function createWork(db, store, access, workflows, rules) {
     return plan?.name ?? target.botName
   }
   return { snapshot, command, client, recheck, portfolio, progress, subscription, previewDispatch, continuation:dispatch.continuation,
+    cancelTriage:(p,t,user)=>routing.override(p,t,user,'工单范围已变更。'),
     holdRouting: (p, ticket, user) => routing.override(p, ticket, user, '已设置等待条件，停止自动分配。') }
 }

@@ -23,11 +23,15 @@ No project is required to create a ticket, start a private conversation or write
 
 Expand a project in the sidebar to see its tickets. **全部工单** lists workspace tickets and tickets from projects you can access. Search by project, ticket title, number, or agent. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
 
+Each workspace has one ticket sequence. A ticket's number and `?view=ticket&ticket=<uuid>` link stay the same when its project changes. The link checks current access before showing the ticket. In **Triage**, creating a ticket uses the selected project, or **无项目** when browsing all projects.
+
+Use the project field in ticket details to move a backlog ticket. A project manager can move it out of a project. For **无项目**, its creator, assignee or a workspace admin can move it. The destination requires dispatch permission. Comments, attachments, dependencies, pending waits, active routing and execution history block moves. Moving retains the description, criteria, labels, priority and dates, clears the assignment and project-specific fields, and cancels pending routing. Start Triage again explicitly in the new context.
+
 ## Workspace resources
 
 Open **团队 · 智能体** even in an empty workspace. Pair a runtime, create Skills and agents, and choose the MCP tools registered on that runtime. The owner can authorize a resource for projects they manage. Project creation shortcuts create a workspace resource and grant it to the current project in the same transaction.
 
-A grant does not give anyone project access. Calling an agent in a project requires project dispatch permission and membership in its invocation policy. A private agent is owner-only. The resource owner or target manager can revoke the project grant. Editing a workspace agent withdraws its old grants. A change to a Skill leaves previously approved versions pinned. A runtime grant gives no local tools. Grant each local Skill or MCP group after the runtime, or authorize a configured agent with its own scoped dependencies.
+A grant does not give anyone project access. Calling an agent in a project requires project dispatch permission and membership in its invocation policy. A private agent is owner-only. The resource owner or target manager can revoke the project grant. Members can see shared agents they can invoke in the workspace directory without seeing private configuration. Toggling workspace sharing preserves explicit project grants. Changing the agent recipe or invocation policy withdraws them. A change to a Skill leaves previously approved versions pinned. A runtime grant gives no local tools. Grant each local Skill or MCP group after the runtime, or authorize a configured agent with its own scoped dependencies.
 
 The MVP initializes the current SQLite schema directly. There is no automatic import or conversion of earlier development schemas.
 
@@ -36,7 +40,7 @@ The MVP initializes the current SQLite schema directly. There is no automatic im
 - **个人对话** opens your private history. Start with your own workspace agent on a Client that supports isolated working directories. Selecting an authorized project starts a separate conversation with its own native session and directory. Other members cannot read the chat. Turning a reply into a ticket shares only the fields you confirm.
 - **知识库** lets you share documents with all active workspace members, keep them private or restrict them to a project. Workspace documents can be edited by their creator or a workspace administrator. Project documents follow project permissions.
 
-- **新建工单** defaults to **无项目** from the workspace and to the current project from a project page. All active members can see, edit, assign, submit and review workspace tickets. You can dispatch to your own agent or an agent shared with you, or select a workspace workflow. Only the initiating dispatcher can resume a workspace ticket session. Private chats never become ticket history. Switching the destination keeps text, dates, labels and priority and clears the assignee, dispatch confirmation and project-specific fields.
+- **新建工单** defaults to **无项目** from the workspace and to the current project from a project page. All active workspace members except guests can see, edit, assign, submit and review workspace tickets. You can dispatch to your own agent or an agent shared with you, or select a workspace workflow. Only the initiating dispatcher can resume a workspace ticket session. Private chats never become ticket history. Switching the destination keeps text, dates, labels and priority and clears the assignee, dispatch confirmation and project-specific fields.
 
 ## Coordinate human work and agent execution
 
@@ -195,6 +199,8 @@ bun run start
 ```
 
 In **成员与团队 → 邀请成员**, choose an optional team or a project you manage and a role. Share the one-time invitation link or code privately. It expires after 24 hours and can be revoked before use. Team and direct permissions combine.
+
+Choose **访客 · 项目只读** when inviting or creating a project-only guest. A guest needs a direct project grant, cannot join teams and can view and follow tickets only in explicitly granted projects. Workspace tickets, shared resources, runtime configuration, native sessions and live tool output stay private. Guests cannot dispatch or review.
 
 An administrator can sign a member out everywhere, disable or enable accounts and issue a single-use password reset link. Issuing it immediately invalidates the old password and sessions. The link expires in 30 minutes. Members can change their password from their avatar menu.
 

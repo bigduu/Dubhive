@@ -133,7 +133,12 @@ export function triageList(ctx, loadProject) {
   const projects = ticketDestinations(b).filter(p => scopeActions(b,p.id)?.dispatch)
   const filterKey = p => p.id ?? "without"
   const scope = ctx.filters.triageScope ??= {}
-  if (!projects.some(p => filterKey(p) === scope.project)) delete scope.project
+  if (scope.project && !projects.some(p => filterKey(p) === scope.project)) {
+    return [empty("lock","无法查看这个分配队列","你需要此项目的派工权限。",button("查看全部待分配","triage",()=>{
+      ctx.filters.triageScope = {}
+      ctx.navigate("triage")
+    }))]
+  }
   const shown = projects.filter(p => !scope.project || filterKey(p) === scope.project)
   const destination = scope.project ? shown[0] : projects.find(p => unscoped(p.id))
   const inScope = new Set(shown.map(p => p.id))
@@ -141,9 +146,9 @@ export function triageList(ctx, loadProject) {
   const deferred = b.workIndex.filter(t => inScope.has(t.projectId) && t.status === "backlog" &&
     !t.assigneeId && !t.needsTriage)
   const items = scope.deferred ? deferred : pending
-  const projectMenu = picker("筛选项目", "triageProject", [["", "全部项目"], ...projects.map(p => [filterKey(p), p.name])],
+  const projectMenu = picker("筛选项目", "triageProject", [["", "全部范围"], ...projects.map(p => [filterKey(p), p.name])],
     scope.project ?? "", projects.length > 5)
-  projectMenu.onchange = () => { scope.project = projectMenu.lastChild.value; ctx.redraw() }
+  projectMenu.onchange = () => { scope.project = projectMenu.lastChild.value; ctx.navigate("triage") }
   function queue(label, rows, isDeferred) {
     const toggle = button([label, h("span", "counter", rows.length)], null,
       () => { scope.deferred = isDeferred; ctx.redraw() }, "triage-queue")

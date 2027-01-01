@@ -8,7 +8,9 @@ export function createMembership(db, {
   db.exec(`CREATE TABLE IF NOT EXISTS access_codes (
     id TEXT PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, issuer TEXT NOT NULL REFERENCES access_users,
     target TEXT REFERENCES access_users, teamId TEXT REFERENCES access_teams,
-    projectId TEXT REFERENCES access_projects, role TEXT, expiresAt INTEGER NOT NULL
+    projectId TEXT REFERENCES access_projects, role TEXT, expiresAt INTEGER NOT NULL,
+    guest INTEGER NOT NULL DEFAULT 0 CHECK(guest IN (0,1) AND (NOT guest OR
+      (target IS NULL AND teamId IS NULL AND projectId IS NOT NULL AND role='viewer')))
   ) STRICT`)
 
   function prune() {
@@ -20,11 +22,25 @@ export function createMembership(db, {
   }
 
   function pending(user) {
-    return db.query(`SELECT id,target,teamId,projectId,role,expiresAt FROM access_codes
-      WHERE issuer=? AND expiresAt>? ORDER BY rowid DESC`).all(user.id, Date.now())
+    return db.query(`SELECT id,target,teamId,projectId,role,expiresAt,guest FROM access_codes
+      WHERE issuer=? AND expiresAt>? ORDER BY rowid DESC`).all(user.id, Date.now()).map(({guest,...row}) => guest ? {...row,guest:true} : row)
   }
 
-  function issue(user, origin, { teamId = null, projectId = null, role = null }, target = null) {
+  // Both direct account creation and an invitation require an explicit,
+  // managed project. No inherited team rights or workspace-wide fallback.
+  function guestProject(user, {guest = false, projectId, role, teamId}) {
+    check(typeof guest === 'boolean', '请选择成员类型。')
+    if (!guest) return false
+    check(typeof projectId === 'string' && projectId, '请为访客选择一个项目。')
+    check(teamId == null && (role == null || role === 'viewer'), '访客只能获得项目只读权限。', 403)
+    check(allowed(user.id, projectId, 'manage'), '只能为自己管理的项目添加访客。', 403)
+    return true
+  }
+
+  function issue(user, origin, data, target = null) {
+    const guest = guestProject(user,data)
+    const {teamId = null, projectId = null} = data
+    const role = guest ? 'viewer' : data.role ?? null
     prune()
     if (teamId !== null) check(typeof teamId === 'string' &&
       db.query('SELECT 1 FROM access_teams WHERE id=?').get(teamId), '未找到团队。', 404)
@@ -34,9 +50,9 @@ export function createMembership(db, {
     } else check(role === null, '请先指定项目。')
     const key = id(), code = secret(), kind = target ? 'reset' : 'invite'
     const expiresAt = Date.now() + (target ? 30 * 60 : 24 * 3600) * 1000
-    db.query('INSERT INTO access_codes VALUES(?,?,?,?,?,?,?,?)')
-      .run(key, digest(code), user.id, target, teamId, projectId, role, expiresAt)
-    record(user, kind + '.issued', key, { target, teamId, projectId, role })
+    db.query('INSERT INTO access_codes VALUES(?,?,?,?,?,?,?,?,?)')
+      .run(key, digest(code), user.id, target, teamId, projectId, role, expiresAt, Number(guest))
+    record(user, kind + '.issued', key, { target, teamId, projectId, role, guest })
     return { id: key, code, expiresAt, url: origin + '/#' + kind + '=' + code }
   }
 
@@ -71,14 +87,14 @@ export function createMembership(db, {
       const issuer = { id: row.issuer }
       let user
       if (reset) {
-        user = db.query('SELECT id,name FROM access_users WHERE id=? AND NOT disabled AND NOT admin').get(row.target)
+        user = db.query('SELECT id,name,guest FROM access_users WHERE id=? AND NOT disabled AND NOT admin').get(row.target)
         check(user, '此账号无法使用重置链接。', 409)
-        user.admin = false
+        user = {id:user.id,name:user.name,admin:false,...(user.guest && {guest:true})}
         setPassword(user.id, hash)
       } else {
         check(!db.query('SELECT 1 FROM access_users WHERE name=?').get(name), '用户名已存在。', 409)
-        user = { id: id(), name, admin: false }
-        db.query('INSERT INTO access_users(id,name,passwordHash,admin) VALUES(?,?,?,0)').run(user.id, name, hash)
+        user = { id: id(), name, admin: false, ...(row.guest && {guest:true}) }
+        db.query('INSERT INTO access_users(id,name,passwordHash,admin,guest) VALUES(?,?,?,0,?)').run(user.id, name, hash, row.guest)
         if (row.teamId) db.query('INSERT INTO access_members VALUES(?,?)').run(row.teamId, user.id)
         if (row.projectId) grant(issuer, row.projectId, { subjectType: 'user', subjectId: user.id, role: row.role })
       }
@@ -145,5 +161,5 @@ export function createMembership(db, {
     }).immediate()
   }
 
-  return { handle, pending, prune }
+  return { handle, pending, prune, guestProject }
 }

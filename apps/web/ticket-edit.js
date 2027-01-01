@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
 import { fieldInputs, readFields } from "./ticket-fields.js"
 import { unscoped } from "./workspace-context.js"
@@ -6,7 +7,7 @@ import { priorities, priority } from "./project-profile.js"
 import { createDispatch } from "./create-dispatch.js"
 import { handoffChoices, selection } from "./column-handoff.js"
 
-export const code = ticket => "D-" + String(ticket.number).padStart(3, "0")
+export const code = ticket => ticketCode(ticket.number)
 
 export function triageDecision(ticket, decision) {
   return { path: "tickets/" + encodeURIComponent(ticket.id) + "/triage",

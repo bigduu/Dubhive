@@ -1,3 +1,4 @@
+import { ticketCode } from "./ticket-code.js"
 import { stageOptions, workflowStage } from "./workflow-stages.js"
 import { ticketDestinations, unscoped } from "./workspace-context.js"
 import { states, priorities } from "./project-profile.js"
@@ -65,7 +66,7 @@ function records(board, project, local) {
       priority: row.priority ?? "none", labels: row.labels ?? [], assignee, actor: assignee.split(":")[0],
       owner: assignee === no ? "未指派" : (row.assigneeName || row.botName || "未指派"),
       parent:row.parentId || no, childCount:row.childCount ?? 0, childAccepted:row.childAccepted ?? 0,
-      code: "D-" + String(ticket.number).padStart(3, "0"), bot: row.botId || no, goal: row.goalId || no,
+      code: ticketCode(ticket.number), bot: row.botId || no, goal: row.goalId || no,
       workflow: row.workflowId || no, creator: row.creatorId || no,
       state: row.needsCheck ? "check" : row.needsTriage ? "triage" :
         row.botId && row.status === "running" ? "running" : ["queued","scheduled"].includes(row.status) ? "pending" : "idle",

@@ -11,7 +11,7 @@ export const contextRoot = id => unscoped(id) ? "/workspace" : "/projects/" + en
 const destination = (p, all) => unscoped(p.id) ? workspaceQueue : { id:p.id, name:projectLabel(p,all) }
 
 export function ticketDestinations(board) {
-  const all = [workspaceQueue, ...board.projects]
+  const all = board.user?.guest ? board.projects : [workspaceQueue, ...board.projects]
   return all.map(p => destination(p, all))
 }
 
@@ -20,8 +20,9 @@ export function ticketDestination(board) {
   return destination(all.find(p => p.id === board.projectId), all)
 }
 
-export function ticketUrl({projectId,id}) {
+export function ticketUrl({id}) {
   const url = new URL(location.href)
-  url.search = new URLSearchParams({ ...contextParams(projectId), view:"ticket", ticket:id })
+  url.hash = ""
+  url.search = new URLSearchParams({ view:"ticket", ticket:id })
   return url
 }

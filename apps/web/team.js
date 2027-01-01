@@ -1,4 +1,4 @@
-import { avatar, badge, block, button, h, hint, icon, listRow, select, stamp, submit, tool, warning } from "./ui.js"
+import { avatar, badge, block, button, field, h, hint, icon, listRow, projectLabel, select, stamp, submit, tool, warning } from "./ui.js"
 
 function linkReceipt(ctx, result, reset) {
   const noun = reset ? "重置" : "邀请"
@@ -27,35 +27,57 @@ function linkReceipt(ctx, result, reset) {
   })
 }
 
-function invite(ctx, roles) {
+function addAccount(ctx, roles, invitation) {
   const { board, dialog } = ctx
   const projects = board.projects.filter(p => board.projectActions[p.id].manage)
-  const list = items => [["", "暂不加入"], ...items.map(t => [t.id, t.name])]
-  const project = select("加入项目", "projectId", list(projects), "", false)
+  const kind = select("账号类型", "kind", [["member", "空间成员"], ["guest", "访客 · 项目只读"]], "member")
+  const project = select("加入项目", "projectId", [["", "暂不加入"],
+    ...projects.map(p => [p.id, projectLabel(p, board.projects)])], "", false)
   const role = select("项目角色", "role", Object.entries(roles)
     .filter(([key]) => key !== "owner").map(([key, [name]]) => [key, name]), "viewer")
-  const team = select("加入团队", "teamId", list(board.teams), "", false)
+  const team = select("加入团队", "teamId", [["", "暂不加入"], ...board.teams.map(t => [t.id,t.name])], "", false)
   const explain = hint("")
+  const send = submit(invitation ? "生成邀请链接" : "创建成员", invitation ? "send" : null)
   function describe() {
-    role.hidden = !project.lastChild.value
-    role.lastChild.disabled = role.hidden
-    explain.textContent = team.lastChild.value
-      ? "成员会继承团队在各项目的权限，另选的项目角色会叠加生效。"
-      : role.hidden ? "仅加入工作空间，暂时看不到已有项目。" : roles[role.lastChild.value][1] + "。"
+    const guest = kind.lastChild.value === "guest"
+    team.hidden = team.lastChild.disabled = guest || !invitation
+    project.hidden = project.lastChild.disabled = !guest && !invitation
+    project.lastChild.required = guest
+    project.lastChild.options[0].text = guest ? "选择一个项目" : "暂不加入"
+    role.hidden = role.lastChild.disabled = guest || !project.lastChild.value || !invitation
+    send.disabled = guest && !project.lastChild.value
+    if (guest) {
+      explain.textContent = projects.length
+        ? "访客只能查看明确授权的项目及其工单，不能派工、验收或访问工作空间资料。"
+        : "你还没有可管理的项目。请先新建项目，或由项目管理员授予你管理权限。"
+    } else if (!invitation) {
+      explain.textContent = "请将登录信息私下交给本人。成员可以使用工作空间，项目需要另行授权。"
+    } else {
+      explain.textContent = team.lastChild.value
+        ? "成员会继承团队在各项目的权限，另选的项目角色会叠加生效。"
+        : role.hidden ? "仅加入工作空间，暂时看不到已有项目。" : roles[role.lastChild.value][1] + "。"
+    }
   }
-  team.onchange = project.onchange = role.onchange = describe
+  kind.onchange = team.onchange = project.onchange = role.onchange = describe
   describe()
   dialog({
-    title: "邀请成员", eyebrow: "一次有效 · 24 小时内",
-    fields: [hint("对方通过链接或邀请码加入，并自行设置用户名和密码。"),
-      team, h("div", "team-pair", project, role), explain],
+    title: invitation ? "邀请成员" : "新建成员", eyebrow: invitation && "一次有效 · 24 小时内",
+    fields: [invitation ? hint("对方通过链接或邀请码加入，并自行设置用户名和密码。") : [
+      field("用户名", "name", { autocomplete: "off" }),
+      field("登录密码", "password", { type:"password", autocomplete:"new-password", minLength:8, maxLength:128,
+        placeholder:"至少 8 位字符" })], kind, team, h("div", "team-pair", project, role), explain],
     watch: b => [b.teams, b.projectActions],
-    actions: [submit("生成邀请链接", "send")],
+    actions: [send],
     onSubmit(values) {
-      const data = {}
-      if (values.get("teamId")) data.teamId = values.get("teamId")
-      if (values.get("projectId")) Object.assign(data, { projectId: values.get("projectId"), role: values.get("role") })
-      return { path: "/invitations", data, after: result => linkReceipt(ctx, result, false) }
+      const guest = values.get("kind") === "guest"
+      const data = invitation ? {} : {name:values.get("name"), password:values.get("password")}
+      if (guest) Object.assign(data, {guest:true, projectId:values.get("projectId"), role:"viewer"})
+      else if (invitation) {
+        if (values.get("teamId")) data.teamId = values.get("teamId")
+        if (values.get("projectId")) Object.assign(data, { projectId: values.get("projectId"), role: values.get("role") })
+      }
+      return invitation ? { path: "/invitations", data, after: result => linkReceipt(ctx, result, false) }
+        : {path:"/users", data, success:guest ? "已添加只读访客" : "已创建成员"}
     },
   })
 }
@@ -102,29 +124,29 @@ function invitations(ctx, roles) {
   return [block("待使用的链接", "链接仅在生成时显示。未能送达时，可撤销后重新生成。"),
     h("div", "panel row-group", pending.map(entry => {
       const label = entry.target ? "重置密码 · " + name(board.users, entry.target)
-        : [name(board.teams, entry.teamId), name(board.projects, entry.projectId), roles[entry.role]?.[0]].filter(Boolean).join(" · ")
+        : [entry.guest && "访客", name(board.teams, entry.teamId), name(board.projects, entry.projectId), roles[entry.role]?.[0]].filter(Boolean).join(" · ")
       return listRow(entry.target ? "lock" : "send", label || "仅加入工作空间",
         "编号 " + entry.id.slice(0, 6) + " · " + stamp(entry.expiresAt) + " 到期",
         button("撤销", null, () => cancel(entry), "light"))
     }))]
 }
 
-export function memberDirectory(ctx, roles, addUser, configure) {
+export function memberDirectory(ctx, roles, configure) {
   const { board } = ctx
   const people = board.users.map(user => {
     const own = user.id === board.user.id
     const teams = board.teams.filter(t => t.memberIds.includes(user.id))
     return h("div", "list-row team-member", avatar(user),
       h("div", "grow", h("strong", "", user.name, own && h("small", "", "本人")),
-        h("p", "hint", teams.map(t => t.name).join("、") || "未加入团队")),
-      badge(user.disabled ? "已停用" : user.admin ? "空间管理员" : "成员", user.disabled ? "failed" : user.admin ? "green" : ""),
+        h("p", "hint", user.guest ? "仅限授权项目 · 只读" : teams.map(t => t.name).join("、") || "未加入团队")),
+      badge(user.disabled ? "已停用" : user.admin ? "空间管理员" : user.guest ? "访客" : "成员", user.disabled ? "failed" : user.admin ? "green" : ""),
       !own && !user.admin ? button(user.disabled ? "启用" : "管理", null, () => memberActions(ctx, user), "light")
         : h("span", "team-spacer"))
   })
   return [h("div", "team-view",
     h("div", "page-heading", h("h1", "", "成员与团队"),
-      h("div", "actions", button("新建成员", "person", addUser, "light", "new-user"),
-        button("邀请成员", "plus", () => invite(ctx, roles), "primary", "invite-member"))),
+      h("div", "actions", button("新建成员", "person", () => addAccount(ctx, roles, false), "light", "new-user"),
+        button("邀请成员", "plus", () => addAccount(ctx, roles, true), "primary", "invite-member"))),
     h("div", "team-scope", icon("lock"), board.teamUrl
       ? h("span", "", "团队访问", h("strong", "", board.teamUrl))
       : h("span", "", "仅本机访问", h("strong", "", "启用团队 HTTPS 后可从其他机器加入"))),

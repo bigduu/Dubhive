@@ -54,7 +54,7 @@ async function deliver(server, owner, project) {
   await client('report', { ...run, status: 'running' })
   expect((await owner.board(project)).stats[project.id]).toEqual({ total: 1, running: 1, review: 0, accepted: 0 })
   await client('report', { ...run, status: 'completed', summary: project.name + '的交付正文' })
-  return { projectId: project.id, id: ticket.id, title: ticket.title, number: 1,
+  return { projectId: project.id, id: ticket.id, title: ticket.title, number: ticket.number,
     botName: project.name + '助手', generation: 1, completedAt: expect.any(String) }
 }
 
