@@ -111,6 +111,10 @@ test("triage unassigned tickets across authorized projects, claim, defer and ret
   await label.fill("前端，崩溃")
   await label.press("Enter")
   await button(modal,"移除标签 前端").click()
+  // A read receipt from a separate detail tab must not disable this draft.
+  await command(main, "tickets/" + created.id + "/read", { version:created.version })
+  await page.waitForResponse(async response => response.url().startsWith(url + "/api/board?") &&
+    (await response.json()).ticketActions?.[created.id]?.unread === false)
   await button(modal,"保存分类").click()
   await row(title).getByText("崩溃", { exact:true }).waitFor()
   const classified = await lookup(main, title)

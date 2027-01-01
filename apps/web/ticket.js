@@ -32,7 +32,8 @@ export function ticketHeader(ctx, ticket, toggle, panelButton) {
     }
   }, "copy-ticket")
   return [toggle, tool("返回上一页", "back", ctx.goBack, "return-ticket"),
-    button(h("span", "truncate", project.name), "folder", () => ctx.navigate(unscoped(project.id) ? "issues" : "overview"), "crumb-project"),
+    button(h("span", "truncate", project.name), unscoped(project.id) ? "inbox" : "folder",
+      () => ctx.navigate(unscoped(project.id) ? "unfiled" : "overview"), "crumb-project"),
     icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), !ctx.board.user.guest && follow, copy, panelButton]
 }
 

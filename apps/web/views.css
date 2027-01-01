@@ -5,7 +5,15 @@
 .collection-page > .ticket-board:has(.lanes), .collection-page > .directory:has(.portfolio-lanes) { padding:8px; overflow:hidden; }
 .collection-page > .ticket-board:has(.lanes) { container:board / inline-size; }
 .collection-page .time-frame { margin:16px; }
-.collection-page .empty { margin:16px; }
+:is(.collection-page, .view-library, .triage-list, .notice-list, #page[data-view=inbox]) .empty {
+  min-height:min(55vh,490px); padding:32px 20px; background:transparent; border:0;
+}
+:is(.collection-page, .view-library, .triage-list, .notice-list, #page[data-view=inbox]) .empty .glyph {
+  width:36px; height:36px; margin:0; background:transparent; color:var(--muted);
+}
+:is(.collection-page, .view-library, .triage-list, .notice-list, #page[data-view=inbox]) .empty .hint {
+  max-width:400px; margin-bottom:6px;
+}
 #page:is([data-view=projects],[data-view=board],:has(.view-table,.gantt-header,.table-actions)) { isolation:isolate; }
 #topbar .view-pop { flex:none; }
 #topbar .view-pop > .pop-body {
@@ -147,7 +155,7 @@
 .view-tr code,.compact-issue code,.gantt-name code { color:var(--muted); font:450 12px/1.55 -apple-system,BlinkMacSystemFont,sans-serif; }
 .collection-page .work-index { padding:0; margin:0; width:100%; }
 .collection-page .compact-issue { display:flex; gap:12px; width:100%; padding:8px 16px; min-height:42px; flex-wrap:nowrap; font-size:13px; font-weight:440; }
-.compact-issue .work-label { min-width:80px; flex:1; font-weight:490; color:var(--ink); }
+.collection-page .compact-issue .work-label { font-size:13px; min-width:80px; flex:1; font-weight:490; color:var(--ink); }
 .compact-issue .work-state { min-width:70px; max-width:90px; }
 .compact-issue .priority { flex:none; }
 .compact-issue .view-owner,.compact-issue :is(.row-flow,.row-project,.row-goal,.view-tags) { max-width:12%; }
@@ -183,7 +191,7 @@
 }
 @container collection (max-width:650px) {
   .collection-page .compact-issue { display:flex; flex-wrap:wrap; text-align:left; justify-content:flex-start; gap:5px 9px; padding:10px 12px; }
-  .compact-issue .work-label { order:-1; min-width:100%; flex:1; text-align:left; }
+  .collection-page .compact-issue .work-label { order:-1; min-width:100%; flex:1; text-align:left; }
   .compact-issue .view-owner,.compact-issue .row-project { max-width:35%; }
   .compact-issue .work-state { min-width:0; }
   .compact-issue time:last-child,.compact-issue .view-tags { display:none; }

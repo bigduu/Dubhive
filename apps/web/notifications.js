@@ -72,6 +72,14 @@ export function notificationPage(ctx) {
         !archived && (snoozed ? action("取消延后","back","wake") : picker),
         archived ? action("移回收件箱","back","restore") : action("归档","inbox","archive")))
   }
+  function emptyNotices() {
+    if (state.unread) return empty("check","没有未读通知",null,
+      button("查看全部通知","bell",()=>{ state.unread=false; load() }))
+    if (state.tab==="snoozed") return empty("clock","没有已延后的通知","将通知延后，到时它会自动回到收件箱。")
+    if (state.tab==="archived") return empty("inbox","没有已归档的通知","归档的通知保存在这里，随时可以移回收件箱。")
+    return empty("bell","这里还没有通知","订阅工单后，新评论、交付与审查进度会出现在这里。",
+      button("查看全部工单","tasks",()=>ctx.navigate("issues")))
+  }
   function drawBar() {
     const groups = Object.entries(tabs).map(([key,label])=>{
       const el=button(label,null,()=>{ Object.assign(state,{tab:key,offset:0,unread:false}); load() },"quiet")
@@ -97,8 +105,7 @@ export function notificationPage(ctx) {
       if (serial!==loading || !page.isConnected) return
       if (!rows.length && state.offset) { state.offset=0; return load() }
       const children=rows.map(row).filter(Boolean)
-      if (!children.length) children.push(empty("bell",state.unread ? "没有未读通知" : "这里还没有通知",
-        state.tab==="inbox" ? "订阅工单后，新评论、交付与审查进度会出现在这里。" : null))
+      if (!children.length) children.push(emptyNotices())
       if (more || state.offset) {
         const pager = h("div","actions")
         const turn = delta=>{ state.offset+=delta; load(); page.scrollIntoView() }

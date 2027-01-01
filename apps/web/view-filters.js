@@ -1,6 +1,6 @@
 import { button, h, icon, select, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
-import { visibleRows } from "./view-model.js"
+import { visibleRows, workScopes } from "./view-model.js"
 
 const rangeName = value => {
   const [,start,end] = value.split(":")
@@ -117,9 +117,19 @@ export function filterControls(ctx,change) {
   const { model:m,value:v } = ctx.view
   const trigger = tool(m.project?"筛选项目":"筛选工单","filter",null,m.project?"filter-projects":"filter-issues")
   const find = tool(m.project?"搜索项目":"搜索工单","search",null,m.project?"find-projects":"find-issues")
-  const clear = () => { v.term = ""; v.tree = { op:"and", nodes:[] }; dismiss(); change() }
-  const reset = button(h("span","","清除筛选"),"cross",clear,"clear-query")
-  reset.setAttribute("aria-label","清除筛选")
+  const baseline = ctx.view.saved ? ctx.view.base : m.defaults
+  const clear = () => {
+    const changedScope = v.base !== baseline.base
+    v.term = baseline.term
+    v.tree = structuredClone(baseline.tree)
+    v.base = baseline.base
+    dismiss()
+    if (changedScope) ctx.redraw()
+    else change()
+  }
+  const label = ctx.view.saved ? "恢复视图筛选" : "清除筛选"
+  const reset = button(h("span","",label),"cross",clear,"clear-query")
+  reset.setAttribute("aria-label",label)
   const list = h("div","rule-list")
   const phrase = h("input",{type:"search",maxLength:200,name:m.project?"projectSearch":"ticketSearch",
     placeholder:m.project?"搜索项目或负责人":"搜索工单、编号或负责人","aria-label":find.title,value:v.term})
@@ -183,8 +193,13 @@ export function filterControls(ctx,change) {
     phrase.value = v.term
     trigger.classList.toggle("applied",!!v.tree.nodes.length)
     find.classList.toggle("applied",!!v.term)
-    reset.hidden = chips.hidden = !v.term && !v.tree.nodes.length
+    const scoped = m.tab === "issues" && v.base !== "issues"
+    chips.hidden = !scoped && !v.term && !v.tree.nodes.length
+    reset.hidden = v.base === baseline.base && v.term === baseline.term &&
+      (!v.tree.nodes.length && !baseline.tree.nodes.length || JSON.stringify(v.tree) === JSON.stringify(baseline.tree))
     chips.replaceChildren()
+    if (scoped) chips.append(h("span","rule-chip","范围 · "+workScopes[v.base],
+      tool("移除工单范围","cross",()=>{ v.base="issues"; ctx.redraw() })))
     if (v.term) chips.append(button([h("span","truncate",v.term),icon("cross")],"search",()=>{v.term="";change()},"rule-chip"))
     for (const [i,node] of v.tree.nodes.entries()) {
       if (i) chips.append(h("small","",v.tree.op==="and"?"且":"或"))
@@ -199,12 +214,13 @@ export function filterControls(ctx,change) {
       chips.append(h("span","rule-chip",edit,tool("移除"+text,"cross",()=>{v.tree.nodes.splice(i,1);change()})))
     }
     if (!currentKey) home()
+    return reset.hidden ? null : clear
   }
   trigger.addEventListener("click",()=>{keyword.value="";home()})
   keyword.oninput=()=>currentKey?show(currentKey):home()
   phrase.oninput=()=>{v.term=phrase.value;change()}
   find.onclick=()=>{ if(menu.hidden)trigger.click();phrase.focus();phrase.select() }
-  return { wrap,find,reset,clear,chips,refresh }
+  return { wrap,find,reset,chips,refresh }
 }
 
 // Position against the viewport, including when the project sidebar is open.

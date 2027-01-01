@@ -1,7 +1,7 @@
 import { activeClients } from "./client-groups.js"
 import { ticketCode } from "./ticket-code.js"
 import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.js"
-import { ticketDestinations } from "./workspace-context.js"
+import { ticketDestinations, unscoped } from "./workspace-context.js"
 import { workflow } from "./columns.js"
 import { createGoal } from "./work.js"
 import { projectForm, welcome } from "./onboarding.js"
@@ -17,7 +17,7 @@ const progress = ({ accepted, total }) => h("div", "completion",
   h("span", "", accepted + " / " + total))
 export function mark(item) {
   const el = avatar(item, "project-mark")
-  el.replaceChildren(icon("cube"))
+  el.replaceChildren(icon(unscoped(item.id) ? "inbox" : "cube"))
   return el
 }
 
@@ -26,7 +26,8 @@ export function directory(ctx,topbar) {
   const v = view.value
   return collectionPage(ctx,topbar,(items,clear,change)=>{
     if (!b.projects.length) return welcome(ctx)
-    if (!items.length) return empty("search","没有匹配的项目",null,button("清除筛选","refresh",clear))
+    if (!items.length) return empty("search","没有匹配的项目",null,
+      clear && button(view.saved ? "恢复视图筛选" : "清除筛选","refresh",clear))
     if (v.mode==="timeline") return timeline(items,b.profiles,activate,mark)
     if (v.mode==="board" || v.mode==="swimlane") {
       return projectBoard(ctx,items,{ ...v,group:v.boardGroup,closed:view.collapsed },mark)

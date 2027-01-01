@@ -123,7 +123,7 @@ export function collectionPage(ctx,topbar,draw,extra) {
   strip.append(restore,save)
   function change() {
     const rows=visibleRows(m,v)
-    filters.refresh()
+    const clear=filters.refresh()
     display.refreshSort()
     const dirty=changed()
     active.hidden=!saved
@@ -145,7 +145,7 @@ export function collectionPage(ctx,topbar,draw,extra) {
     restore.hidden=!dirty
     save.hidden=!dirty || !!ctx.board.user.guest
     const old=content.querySelector(".lanes")
-    const node=draw(rows,filters.clear,change)
+    const node=draw(rows,clear,change)
     content.replaceChildren(node)
     const lanes=content.querySelector(".lanes")
     if (lanes && old) lanes.scrollLeft=old.scrollLeft
@@ -160,8 +160,8 @@ export function collectionPage(ctx,topbar,draw,extra) {
     topbar.append(filters.wrap,filters.reset,display.control)
     if (extra) topbar.append(extra)
   } else {
-    if (["mine","created","subscribed"].includes(ctx.tab)) topbar.append(choice("我的工单","personalScope",
-      { mine:"指派给我",created:"我创建的",subscribed:"已订阅" },ctx.tab,ctx.navigate))
+    if (["mine","created"].includes(ctx.tab)) topbar.append(choice("我的工单","personalScope",
+      { mine:"指派给我",created:"我创建的" },ctx.tab,ctx.navigate))
     topbar.append(filters.wrap,filters.find,filters.reset,h("span","grow"),display.control)
     if (!ctx.board.user.guest) topbar.append(m.project?tool("新建项目","plus",ctx.newProject,"add-project"):tool("新建工单","new",ctx.newTicket))
   }

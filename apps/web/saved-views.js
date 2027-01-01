@@ -282,7 +282,12 @@ export function allViews(ctx,topbar) {
     }
     area.replaceChildren(h("div","saved-row saved-head",["名称","位置","可见范围","所有者","侧边栏"].map(l=>h("span","",l))),
       ...visible.map(line))
-    if (!visible.length) area.append(empty("search","没有匹配的视图"))
+    if (!visible.length) area.append(empty("search","没有匹配的视图",null,
+      button("清除搜索","refresh",()=>{
+        terms.value = ctx.filters.viewTerm = ""
+        draw()
+        terms.focus()
+      })))
   }
   draw()
   return [area]

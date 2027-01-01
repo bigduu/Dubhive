@@ -548,24 +548,47 @@ function ticketBoard(ctx,items) {
   return grid
 }
 
+function emptyWork(ctx) {
+  const { model, value, saved } = ctx.view
+  const create = (!model.local || ctx.can("dispatch")) && button("新建工单","plus",ctx.newTicket)
+  const browse = () => button("查看全部工单","tasks",()=>{
+    if (model.tab !== "issues") return ctx.navigate("issues")
+    value.base = "issues"
+    ctx.redraw()
+  })
+  if (saved) return empty("filter","这个视图中还没有工单","符合视图条件且你有权限查看的工单会出现在这里。")
+  switch (value.base) {
+    case "mine":
+      return empty("person","没有指派给我的未完成工单","你负责的工单会显示在这里，验收后自动移出。",
+        button("查看我创建的工单","new",()=>ctx.navigate("created")))
+    case "created":
+      return empty("new","你还没有创建工单","在工作空间记录需求，项目和负责人可以稍后再选。",create)
+    case "subscribed":
+      return empty("bell","还没有订阅工单","打开工单，点击右上角的铃铛即可订阅进展。",browse())
+    case "scheduled":
+      return empty("clock","没有已预约的工单","派工时勾选「指定时间派工」，在这里查看或取消预约。",browse())
+    case "running":
+      return empty("bot","没有正在执行的工单","智能体接单后，在这里查看执行进度和会话。",browse())
+    case "checks":
+      return empty("check","没有待核对的执行","设备离线、等待停止或结果不明的执行会显示在这里。",
+        button("查看运行中的工单","bot",()=>ctx.navigate("running")))
+    case "unfiled":
+      return empty("inbox","还没有无项目工单","可以先记录需求，之后再归入项目。",create)
+    case "board":
+      return empty("tasks","这个项目还没有工单",null,create)
+    default:
+      return empty("tasks","还没有工单","输入一段需求即可创建。项目可选，负责人可以留给待分配队列。",create)
+  }
+}
+
 export function renderWork(ctx,topbar) {
   if (ctx.tab==="goals") return goals(ctx)
   const {model:m,value:v}=ctx.view
   if (m.local && v.mode==="swimlane") ctx.boardControls.append(swimControl(ctx,ctx.redraw))
   return collectionPage(ctx,topbar || ctx.boardControls,(items,clear,change)=>{
-    if (!items.length && (m.all.length || v.term || v.tree.nodes.length)) {
-      if (v.term || v.tree.nodes.length) return empty("search","没有匹配的工单",null,button("清除筛选","refresh",clear))
-    }
-    if (!items.length && (!m.local || !["board","swimlane"].includes(v.mode))) {
-      if (v.base==="unfiled") return empty("tasks","还没有无项目工单","可以先记录需求，之后再归入项目。",
-        button("新建工单","plus",ctx.newTicket),button("查看待分配","triage",()=>{
-          ctx.filters.triageScope={project:"without"}
-          ctx.navigate("triage")
-        },"quiet"))
-      return empty("tasks",({mine:"没有指派给我的未完成工单",checks:"没有待核对的执行",
-        scheduled:"没有已预约的工单",running:"没有正在执行的工单"})[v.base] || "暂无工单",null,
-        (!m.local || ctx.can("dispatch")) && button("新建工单","plus",ctx.newTicket))
-    }
+    if (!items.length && clear && (v.term || v.tree.nodes.length || ctx.view.saved)) return empty("search","没有匹配的工单",null,
+      button(ctx.view.saved ? "恢复视图筛选" : "清除筛选","refresh",clear))
+    if (!items.length && (!m.local || !["board","swimlane"].includes(v.mode))) return emptyWork(ctx)
     if (v.mode==="list") return workRows(ctx,items)
     if (v.mode==="table") return tableView(ctx,items,change)
     if (v.mode==="gantt") return gantt(ctx,items)

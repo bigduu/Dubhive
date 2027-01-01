@@ -149,6 +149,7 @@ test("workspace tickets are independent of project access across creation, views
   await el(".issue-labels .accepted").waitFor()
   assert.equal((await board(page)).tickets[0].status,"accepted")
   await el(".crumb-project").click()
-  await el("#page[data-view=issues]").waitFor()
+  await el("#page[data-view=unfiled]").waitFor()
+  assert.deepEqual(await el(".work-label").allTextContents(),[title])
   assert.deepEqual(errors,[])
 })

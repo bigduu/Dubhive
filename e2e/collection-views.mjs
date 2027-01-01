@@ -94,8 +94,19 @@ test("project planning, cross-project triage and personal ticket views", { timeo
   await el(".time-row").filter({ hasText: a.name }).locator(".time-bar").waitFor()
   await el(".time-row").filter({ hasText: b.name }).getByText("未设置日期").waitFor()
 
+  // An empty subscription queue leads to existing work. A narrowed cross-project
+  // scope must be visible and reversible without opening the display menu.
+  await page.goto(url + "/?view=subscribed")
+  await button("查看全部工单").click()
+  await display()
+  await el("[name=base]").selectOption("unfiled")
+  await page.keyboard.press("Escape")
+  await el(".rule-chip").filter({hasText:"范围 · 无项目"}).waitFor()
+  assert.equal(await el(".index-row").count(), 0)
+  await button("移除工单范围").click()
+  assert.equal(await el(".index-row").count(), 2)
+
   // Open an actual ticket, subscribe, and create its child without reselecting the parent.
-  await page.goto(url + "/?view=issues")
   const parentRow = el(".index-item").filter({ has:el(".index-row" + row(parent)) })
   await parentRow.hover()
   await parentRow.locator(".issue-peek").click()
@@ -120,6 +131,7 @@ test("project planning, cross-project triage and personal ticket views", { timeo
   await page.goto(url + "/?view=subscribed")
   await el(".index-row" + row(parent)).waitFor()
   assert.equal(await el(".index-row").count(), 1)
+  await el("#rail [data-view=mine]").click()
   await el("[name=personalScope]").selectOption("created")
   await el(".index-row" + row(child)).waitFor()
   assert.equal(await el(row(other)).count(), 0)
@@ -152,6 +164,17 @@ test("project planning, cross-project triage and personal ticket views", { timeo
   assert.equal(await el(".issue-row [data-field=parent]").count(), 2)
   assert.equal(await el("[data-sort=dueDate]").getAttribute("aria-sort"), "descending")
   assert.equal(await el(row(child)).count(), 0)
+
+  // Clearing a temporary search restores the saved label, grouping and layout.
+  assert.ok(await el(".clear-query").isHidden())
+  await el("#find-issues").click()
+  await el("[name=ticketSearch]").fill("不存在的搜索结果")
+  await page.keyboard.press("Escape")
+  await el(".empty").getByRole("button",{name:"恢复视图筛选"}).click()
+  await el('[data-group-key="project/' + a.id + '"] ' + row(parent)).waitFor()
+  assert.equal(await el(".issue-row").count(), 2)
+  assert.equal(await el(row(child)).count(), 0)
+  assert.ok(await el(".clear-query").isHidden())
 
   // Only the two matching tickets should change, including the one in another project.
   await page.getByLabel("选择全部可见工单").check()

@@ -100,8 +100,13 @@ function distribute({ ctx, ticket }) {
       ["queued","running","suggested"].includes(b.routing?.[ticket.id]?.status) &&
         hint("保存改动会接管当前的智能分配。")],
     actions:[confirm,defer], init: () => queueMicrotask(update),
-    watch: next => [next.projectId, next.tickets.find(t => t.id === ticket.id)?.version, next.members,
-      next.ticketActions?.[ticket.id], next.columnRevision],
+    // The detail page's read receipt can arrive while this dialog is open.
+    // Only invalidate the draft for changes that affect assignment.
+    watch: next => {
+      const actions = next.ticketActions?.[ticket.id]
+      return [next.projectId, next.tickets.find(t => t.id === ticket.id)?.version, next.members,
+        actions?.canEdit, actions?.needsTriage, actions?.blockedBy, next.columnRevision, next.routing?.[ticket.id]?.status]
+    },
     onSubmit: (data, action) => {
       const fields = { version:ticket.version, priority:level.lastChild.value, labels:values() }
       const assigneeId = person.lastChild.value
@@ -151,7 +156,7 @@ export function triageList(ctx, loadProject) {
   projectMenu.onchange = () => { scope.project = projectMenu.lastChild.value; ctx.navigate("triage") }
   function queue(label, rows, isDeferred) {
     const toggle = button([label, h("span", "counter", rows.length)], null,
-      () => { scope.deferred = isDeferred; ctx.redraw() }, "triage-queue")
+      () => { scope.deferred = isDeferred; ctx.navigate("triage") }, "triage-queue")
     toggle.setAttribute("aria-pressed", String(!!scope.deferred === isDeferred))
     return toggle
   }
@@ -160,7 +165,7 @@ export function triageList(ctx, loadProject) {
     if (current) routingSettings(current.ctx)
   }
   const settings = destination && scopeActions(b,destination.id)?.manage &&
-    button(unscoped(destination.id) ? "分配助手" : "项目分配助手", "triage",
+    button(unscoped(destination.id) ? "工作空间分配助手" : "项目分配助手", "triage",
       () => configure(destination), "light", "triage-configure")
   const groups = new Map(shown.map(p => [p.id, []]))
   for (const row of items) groups.get(row.projectId).push(row)
@@ -170,7 +175,7 @@ export function triageList(ctx, loadProject) {
       const target = await loadProject(row)
       if (target) action(target, value)
     }
-    const mine = run(({ ctx, ticket }) => ctx.save(assign(ticket, ctx.board.user.id)))
+    const mine = () => ctx.save(assign(row, b.user.id), row.projectId)
     const open = button([h("code", "", code(row)), h("span", "truncate grow", row.title),
       row.columnName && h("span","triage-column truncate",row.columnName),
       row.labels?.slice(0,2).map(s => h("span", "triage-tag truncate", s)),
@@ -193,19 +198,24 @@ export function triageList(ctx, loadProject) {
     h("div","triage-heading",
       queue("待分配", pending, false), queue("留在待办", deferred, true),
       h("span","grow"),projectMenu,settings),
-    h("div","triage-intro",
+    items.length > 0 && h("div","triage-intro",
       hint(scope.deferred ? "这些工单仍在待办，可送回待分配。" :
         "先整理标签和优先级，再分配给成员、智能体或工作流。"),
       h("small","",h("kbd","","J"),h("kbd","","K"),"上下选择")),
     !items.length && empty("triage",scope.deferred ? "没有暂缓分配的工单" : "没有待分配的工单",
-      !projects.length ? "这里只显示你有派工权限的项目。" :
+      !projects.length ? "这里只显示你有派工权限的工单。" :
       scope.deferred ? "在分配工单时选择「留在待办」，即可在此查看。" : "新建工单时可先留空负责人。",
-      !scope.deferred && projects.length > 0 && button("新建工单","plus",ctx.newTicket,"light")),
+      !scope.deferred && projects.length > 0 && button("新建工单","plus",ctx.newTicket,"light"),
+      scope.project && projects.length > 1 && button("查看全部范围","triage",()=>{
+        scope.project = ""
+        ctx.navigate("triage")
+      },"quiet")),
     shown.map(p => {
       const rows = groups.get(p.id)
       return rows.length > 0 && h("section","triage-project",
-        h("h2","",icon("folder"),h("span","truncate",p.name),h("small","",rows.length),
-          h("span","grow"),!unscoped(p.id) && button("项目看板","board",()=>ctx.activate(p.id,"board"),"quiet")),
+        h("h2","",icon(unscoped(p.id) ? "inbox" : "folder"),h("span","truncate",p.name),h("small","",rows.length),
+          h("span","grow"),unscoped(p.id) ? button("无项目工单","tasks",()=>ctx.navigate("unfiled"),"quiet") :
+            button("项目看板","board",()=>ctx.activate(p.id,"board"),"quiet")),
         rows.sort(compare).map(entry))
     }))]
 }
