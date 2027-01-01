@@ -25,7 +25,7 @@ function decision(item) {
 }
 
 function result(item, render) {
-  const text = item.outcome === "fail" ? item.summary?.replace(/^DUBHIVE_REWORK(?:\r?\n|$)/, "") : item.summary
+  const text = item.outcome === "fail" ? item.summary?.replace(/^DUBHIVE_REWORK(?:\r?\n|$)/, "").trimStart() : item.summary
   return [text && h("div", "prose", render(text)), gitRecord(item)]
 }
 

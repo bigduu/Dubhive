@@ -406,7 +406,7 @@ test('the daemon releases idle peers on eviction, expiry and shutdown', async ()
   const closed = [];
   const store = id => sessions.release({ id, scope: 's' }, { assignmentId: id, sessionId: id,
     peer: { alive: true, async close() { closed.push(id); } },
-    directory: { async close() { closed.push(id + '.git'); } } });
+    directory: { async clear() {}, async close() { closed.push(id + '.git'); } } });
   await store('evicted');
   await store('expired');
   assert.deepEqual(closed, ['evicted', 'evicted.git']);
@@ -414,4 +414,54 @@ test('the daemon releases idle peers on eviction, expiry and shutdown', async ()
   await store('shutdown');
   await sessions.close();
   assert.deepEqual(closed, ['evicted', 'evicted.git', 'expired', 'expired.git', 'shutdown', 'shutdown.git']);
+});
+
+test('a broken checkout lease and a replaced launcher both retire the idle peer', async () => {
+  const retired = [], notices = [];
+  const sessions = sessionPool({ log: message => notices.push(message) });
+  const turn = { id: 'thread', scope: 'scope', launcher: 'v1', last: { id: 'old', sessionId: 'sid' } };
+  const entry = id => ({
+    assignmentId: 'old', sessionId: 'sid',
+    peer: { alive: true, async close() { retired.push(id); } },
+  });
+  await sessions.release(turn, { ...entry('dirty'), directory: {
+    async clear() { throw new Error('private diagnostic'); }, async close() { retired.push('dir'); },
+  } });
+  assert.equal(await sessions.acquire(turn), undefined);
+  assert.deepEqual(retired, ['dirty', 'dir']);
+  assert.equal(notices.length, 1);
+  assert(!notices[0].includes('private diagnostic'));
+  await sessions.release(turn, entry('old'));
+  assert.equal(await sessions.acquire({ ...turn, launcher: 'v2' }), undefined);
+  assert.equal(retired.at(-1), 'old');
+  await sessions.close();
+});
+
+test('peer death during preparation restores once before binding, never after binding', async () => {
+  const { config, options, job, calls, mode, reports, reopen } = fixture();
+  writeFileSync(config, JSON.stringify(localConfig()));
+  const journal = reopen();
+  await setup(journal, options);
+  const profile = journal.profile(), pool = sessionPool();
+  cleanup.push(() => pool.close());
+  const thread = { id: job.id, previousId: null, ticketId: 'ticket', botId: 'bot', botRevision: 1, runId: null, step: null };
+  const send = (id, previousId, generation) => execute(journal, profile, {
+    ...job, id, generation, started: false, thread: { ...thread, previousId },
+  }, undefined, pool);
+  await send(job.id, null, 1);
+  const acquire = pool.acquire;
+  pool.acquire = async turn => {
+    const entry = await acquire(turn);
+    await entry.peer.close();
+    return entry;
+  };
+  await send('second', job.id, 2);
+  assert.equal(reports().at(-2).sessionMode, 'restored');
+  assert.equal(reports().at(-1).status, 'completed');
+  mode('lost');
+  await send('third', 'second', 3);
+  assert.equal(reports().at(-2).sessionMode, 'restored');
+  assert.equal(reports().at(-1).status, 'unknown');
+  assert.equal(calls('session/new').length, 3);
+  assert.equal(calls('session/prompt').length, 3);
 });

@@ -22,7 +22,10 @@ export function threadBinding(journal, profile, job, { harness, mcpServers }) {
   if (previousId === null) check(id === job.id && !last, mismatch);
   else check(label(previousId) && last?.id === previousId && last.generation < job.generation &&
     last.scope === scope && last.sessionId && last.status === 'completed' && last.acknowledged, mismatch);
-  return { id, scope, last, instruction: job.instruction };
+  // A discovery refresh can authorize a new executable at the same path.
+  // Its new process may restore the thread, but cannot adopt an old peer.
+  const launcher = JSON.stringify([harness.executable.identity, harness.cli?.identity, harness.searchPath]);
+  return { id, scope, launcher, last, instruction: job.instruction };
 }
 
 // The current brief, feedback, Git input and selected resources come from
@@ -65,20 +68,27 @@ export function sessionPool({ limit = 4, idleMs = 30 * 60 * 1000, log = console.
     return done;
   }
   return {
-    async acquire({ id, scope, last }) {
+    async acquire({ id, scope, launcher, last }) {
       const entry = take(id);
       if (!entry) return;
-      if (entry.peer.alive && entry.scope === scope && entry.assignmentId === last?.id &&
+      if (entry.peer.alive && entry.scope === scope && entry.launcher === launcher && entry.assignmentId === last?.id &&
           entry.sessionId === last?.sessionId) return entry;
       await retire(entry);
     },
     async release(turn, entry) {
       if (!turn || !entry.peer?.alive || !limit) return retire(entry);
+      // Retaining a peer is optional. Failure to clear a delivered checkout
+      // must never invalidate its durable Git receipt or leave a dirty lease.
+      try { await entry.directory?.clear(); }
+      catch {
+        log('无法清空临时工作区，已放弃保留本次 ACP 进程。');
+        return retire(entry);
+      }
       if (idle.has(turn.id)) await retire(take(turn.id));
       while (idle.size >= limit) await retire(take(idle.keys().next().value));
       const timer = setTimeout(() => retire(take(turn.id)), idleMs);
       timer.unref?.();
-      idle.set(turn.id, { ...entry, scope: turn.scope, timer });
+      idle.set(turn.id, { ...entry, scope: turn.scope, launcher: turn.launcher, timer });
     },
     async close() {
       for (const id of idle.keys()) retire(take(id));
