@@ -52,6 +52,11 @@ export function createNotifications(db, store, access) {
         notify(store.get(project,'ticket',ticketId).assigneeId)
         if (item.replyTo) notify(store.get(project,'activity',item.replyTo).actorId, 'reply')
         for (const user of item.mentions ?? []) notify(user.id, 'mention')
+      } else if (item.kind === 'automation') {
+        kind = item.attention ? 'attention' : 'automation'
+        detail = item.body
+        interested()
+        notify(item.requester)
       } else if (item.kind === 'edited' || item.assignedTo) {
         kind = 'edited'
         detail = item.body

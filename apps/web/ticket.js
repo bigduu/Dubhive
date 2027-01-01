@@ -8,6 +8,7 @@ import { code, due, editTicket } from "./ticket-edit.js"
 import { priority } from "./project-profile.js"
 import { ticketActivity } from "./ticket-activity.js"
 import { artifactShortcut, ticketArtifacts } from "./artifacts.js"
+import { ticketWait } from "./ticket-wait.js"
 
 export const issueCode = code
 
@@ -105,6 +106,7 @@ export function ticketPage(ctx, ticket) {
     const chip = previous.querySelector(".issue-fields > .ticket-attributes .ticket-due")
     if (chip && previous.day !== ctx.board.calendarDay) chip.replaceWith(due(ticket))
     previous.day = ctx.board.calendarDay
+    previous.querySelector("#ticket-wait")?.replaceWith(ticketWait(ctx, ticket))
     previous.querySelector(".ticket-family")?.replaceWith(family(ctx,ticket))
     previous.querySelector("#ticket-artifacts")?.sync(ctx, ticket)
     previous.syncActivity(ctx.board)
@@ -113,6 +115,7 @@ export function ticketPage(ctx, ticket) {
   }
   const fail = h("p", { className: "error", role: "alert", hidden: true })
   const fields = h("fieldset", "", h("h1", "", ticket.title),
+    ticketWait(ctx, ticket),
     h("section", "issue-fields", config.fields),
     family(ctx,ticket),
     ticketArtifacts(ctx, ticket),

@@ -17,6 +17,7 @@ import { tableEdit } from './table.js'
 import { createArtifacts } from './artifacts.js'
 import { createNotifications } from './notifications.js'
 import { createChats } from './chats.js'
+import { createAutomations } from './automations.js'
 
 const root = resolve(import.meta.dir, '../..')
 const maxJson = 2 * 1024 * 1024
@@ -60,6 +61,7 @@ export function createServer({
     views.unshareDeparted()
     work.recheck()
     chats.recheck()
+    automations.recheck()
   })
   const views = createViews(db, access)
   const store = records(db)
@@ -73,27 +75,31 @@ export function createServer({
   const chats = createChats(db, store, access, work, layout)
   const order = createOrder(store, work)
   const events = projectEvents(access, work)
+  const automations = createAutomations(db, store, access, work, layout)
 
   const board = db.transaction((req, selected) => {
     const state = access.snapshot(req, selected)
     if (!state.user) return state
+    if (state.projectId) automations.tick(state.projectId)
     if (state.user.admin) state.teamUrl = publicWeb ?? null
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return notifications.project({ ...state, savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage'), state.user.id),
       ...chats.snapshot(state),
+      ...automations.snapshot(state),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
       ...stateWork, ...work.portfolio(state, stateWork.ticketActions), ...columns, ...workflows.snapshot(state.projectId),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
       cliAvailable: existsSync(cli), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
   })
 
-  const mutate = db.transaction((req, path, b, origin, event) => {
+  function mutate(req, path, b, origin, event) {
     const client = clientPath.exec(path)
     if (client) {
       if (client[1] === 'register') return catalog.register(b)
       const auth = catalog.authenticate(req.headers.get('authorization'), client[1])
+      if (client[1] === 'poll') automations.tick(auth.project)
       if (client[1] !== 'poll' || catalog.refresh(auth, b)) {
         Object.assign(event, { project: auth.project, action: client[1] })
       }
@@ -117,17 +123,22 @@ export function createServer({
       return chats.command(scope, route, b)
     }
     Object.assign(event, { project: p, action: route })
+    if (route === 'automations' || route.startsWith('automations/')) return automations.command(scope, route, b)
     const upload = /^tickets\/([^/]+)\/artifacts$/.exec(route)
     if (upload) return artifacts.upload(scope, upload[1], b)
     if (route === 'workflows' || route.startsWith('workflows/')) {
       const result = workflows.command(scope, route, b)
-      if (route === 'workflows') work.recheck(p)
+      if (route === 'workflows') {
+        work.recheck(p)
+        automations.recheck(p)
+      }
       return result
     }
     if (route === 'columns') return layout.save(scope, b)
     const move = /^tickets\/([^/]+)\/order$/.exec(route)
     if (move) return order.move(scope, move[1], b, layout.snapshot(p).boardColumns)
     if (route === 'goals' || route === 'tickets' || route.startsWith('tickets/')) {
+      if (route === 'tickets/intake' && b.paused === false) automations.tick(p)
       return work.command({ ...scope, ...layout.snapshot(p) }, route, b)
     }
     const result = catalog.manage(scope, route, b, origin)
@@ -138,9 +149,10 @@ export function createServer({
     if (route === 'bots' || route.endsWith('/revoke')) {
       work.recheck(p)
       chats.recheck(p)
+      automations.recheck(p)
     }
     return result
-  })
+  }
 
   async function route(req, server, clientsOnly) {
     const actualPort = server.port
@@ -152,7 +164,8 @@ export function createServer({
       host === '127.0.0.1:' + actualPort || host === 'localhost:' + actualPort
     const url = new URL(req.url)
     const path = url.pathname
-    const requireOrigin = teamRequest && req.method === 'POST'
+    const hook = req.method === 'POST' && /^\/api\/hooks\/([a-f0-9-]{36})$/.exec(path)
+    const requireOrigin = teamRequest && req.method === 'POST' && !hook
     const landing = req.method === 'GET' && path === '/'
     check(validHost && (req.headers.get('origin') === origin || (!requireOrigin && !req.headers.has('origin')))
       && (landing || req.headers.get('sec-fetch-site') !== 'cross-site'), '服务地址与当前端口不匹配。', 403)
@@ -192,6 +205,11 @@ export function createServer({
     check(/^application\/json(?:;|$)/i.test(req.headers.get('content-type') ?? ''), '请提交 JSON 数据。', 415)
     const body = await req.json().catch(() => null)
     check(body && typeof body === 'object' && !Array.isArray(body), '无效的 JSON 请求。')
+    if (hook) {
+      const { project, result } = automations.receive.immediate(hook[1], req.headers.get('authorization'), body)
+      events.notify(project, 'automations')
+      return Response.json(result)
+    }
     const authenticate = () => access.auth(req, path, body, publicWeb ?? origin)
     const login = ['/api/login', '/api/invitations/accept', '/api/account/reset', '/api/account/password']
     const handled = teamRequest && login.includes(path)
@@ -204,12 +222,18 @@ export function createServer({
       return handled
     }
     const event = {}
-    const result = mutate.immediate(req, path, body, teamRequest ? 'http://127.0.0.1:' + localPort : origin, event)
+    const result = commit.immediate(req, path, body, teamRequest ? 'http://127.0.0.1:' + localPort : origin, event)
     if (event.project) events.notify(event.project, event.action)
     for (const project of event.projects ?? []) events.notify(project, 'edit')
     return Response.json(result)
   }
 
+  const commit = db.transaction((req, path, body, origin, event) => {
+    const result = mutate(req, path, body, origin, event)
+    if (event.project && !['poll','progress'].includes(event.action)) automations.tick(event.project)
+    for (const project of event.projects ?? []) automations.tick(project)
+    return result
+  })
   const listen = (port, clientsOnly, secure) => Bun.serve({
     hostname: secure?.hostname ?? '127.0.0.1', tls: secure?.tls, port, development: false, maxRequestBodySize: maxJson,
     async fetch(req, server) {
@@ -242,11 +266,20 @@ export function createServer({
     db.close()
     throw error
   }
+  const timer = setInterval(() => {
+    try {
+      for (const project of automations.due()) {
+        if (automations.tick.immediate(project)) events.notify(project, 'automations')
+      }
+    } catch (error) { console.error('自动化调度失败', error.name, error.code ?? '') }
+  }, 1000)
+  timer.unref()
   return {
     url: 'http://127.0.0.1:' + server.port,
     teamUrl: publicWeb ?? null,
     clientUrl: remote?.url ?? (devices ? 'http://127.0.0.1:' + devices.port : null),
     async stop() {
+      clearInterval(timer)
       await Promise.all([server.stop(true), devices?.stop(true), direct?.stop(true), teamServer?.stop(true)])
       db.close()
     },

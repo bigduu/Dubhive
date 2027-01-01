@@ -53,6 +53,14 @@ Only new tickets without an owner trigger analysis. Existing or returned tickets
 
 Use **人工接管** in the inbox or ticket, or assign, defer, deliver or dispatch manually. A takeover invalidates late results and requests a stop from a connected, compatible Client. Use normal execution controls for already dispatched work. Changes to the ticket or routing policy invalidate pending proposals. Missing acceptance criteria, unmet prerequisites and paused intake prevent automatic execution. Confirm an eligible suggestion or request a fresh analysis after editing. Analyses expire 30 minutes after enqueue. A failed or inconclusive analysis leaves the ticket available for manual assignment.
 
+## Project automation and ticket waits
+
+Under **自动化**, managers can create schedule or Webhook rules using a fixed ticket template and a versioned agent or workflow. The first run uses browser local time. Intervals are fixed at 1, 24 or 168 hours, so the local hour can change across DST boundaries. After downtime, only the latest due occurrence runs. Paused intervals and deliveries are skipped. Already dispatched work is managed separately. Each rule shows its last 20 results with links to tickets.
+
+Dispatchers can set one wait on an existing ticket. A backlog item dispatches once, while an eligible delivery continues its original session with the configured instruction. Wait for all direct children to be accepted, a new comment from a chosen member (optionally a direct reply), or a successful CI callback for the current Git revision. New children join the wait. Removal, timeout, lost authority, ticket revision changes and CI failure require human attention. Manual approval gates remain in force.
+
+POST JSON to the generated Web or Team HTTPS endpoint `/api/hooks/<rule-id>` with `Authorization: Bearer <token>`. Store the token when shown. Rotating it invalidates the previous one. Ordinary triggers take only `{"eventId":"build-275"}`. CI callbacks require `{"eventId":"build-275-final","sha":"<full commit SHA>","status":"success"}`. Send a different event ID per transition (pending, success, failure) and reuse it on retries. Duplicates return the original result with `duplicate: true`. The Client-only port does not expose hooks. One-off scheduling stays in the dispatch form.
+
 ## Control execution
 
 Use **暂停接单** on the project board to suspend new device claims across that project. Active work can still report. Scheduled and queued jobs keep their start deadlines. Use **恢复接单** to release eligible work. The project status field is independent.

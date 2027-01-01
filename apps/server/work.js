@@ -488,5 +488,11 @@ export function createWork(db, store, access, workflows) {
     return { ok: true }
   }
 
-  return { snapshot, command, client, recheck, portfolio, progress, subscription }
+  function previewDispatch(project, actor, dispatchInput) {
+    const input = initialDispatch({ dispatch: dispatchInput })
+    const { plan, target } = dispatch.targets(project, input, actor)
+    return plan?.name ?? target.botName
+  }
+  return { snapshot, command, client, recheck, portfolio, progress, subscription, previewDispatch,
+    holdRouting: (p, ticket, user) => routing.override(p, ticket, user, '已设置等待条件，停止自动分配。') }
 }

@@ -6,6 +6,7 @@ import { projectForm } from "./onboarding.js"
 import { navigation, workspace, workList, renderShell, findWork } from "./shell.js"
 import { notificationPage } from "./notifications.js"
 import { chatPage } from "./chat.js"
+import { automationPage } from "./automations.js"
 import { createTicket, renderWork, detail } from "./work.js"
 import { triageList, triageKey } from "./triage.js"
 import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from "./ticket.js"
@@ -26,6 +27,7 @@ const page = $("#page")
 const tabs = {
   overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["智能体", "bot"],
   chat: ["对话", "chat"],
+  automations: ["自动化", "clock"],
   skills: ["Skill", "skill"], knowledge: ["知识库", "book"], devices: ["执行设备", "device"], cli: ["Client CLI", "terminal"], access: ["项目权限", "lock"],
 }
 let board, edit, timer, toastTimer
@@ -428,7 +430,7 @@ function context() {
 }
 
 function projectTabs(manage, ctx) {
-  const primary = ["overview", "board", "bots", "chat"]
+  const primary = ["overview", "board", "bots", "chat", "automations"]
   const tabsBar = h("nav", { id: "tabs", "aria-label": "项目导航" })
   const secondary = h("div", "view-choices")
   for (const [key, [label, glyph]] of Object.entries(tabs)) {
@@ -447,6 +449,7 @@ function projectTabs(manage, ctx) {
         modes.append(action)
       }
       modes.append(toolLink("工作流库", "workflow", () => workflowLibrary(ctx), "board-workflows"))
+      modes.append(toolLink("自动化", "clock", () => navigate("automations"), "board-automations"))
       if (manage) modes.append(toolLink("自定义列", "display", () => editColumns(ctx), "board-settings"))
       tabsBar.append(popup(el, modes))
     } else (pin ? tabsBar : secondary).append(el)
@@ -551,6 +554,7 @@ function display() {
   const content = ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "notifications" ? notificationPage(ctx)
     : tab === "chat" ? [chatPage(ctx)]
+    : tab === "automations" ? [automationPage(ctx)]
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
     : tab === "triage" ? triageList(ctx, triageProject)
     : ["issues", "mine", "checks", "running", "scheduled", "subscribed", "created"].includes(tab) ? workList(ctx,topbar)

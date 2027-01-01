@@ -1,0 +1,21 @@
+#ticket-wait { margin: 10px 0 0; }
+#ticket-wait .quiet { min-height: 28px; padding: 4px 8px; font-size: 13px; color: var(--muted); flex: none; }
+#ticket-wait .quiet:hover { color: var(--ink); background: var(--hover); }
+#ticket-wait > .quiet { margin-inline-start: -7px; }
+.wait-summary { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; flex-wrap: wrap; }
+.wait-summary .grow { min-width: min(180px, 65%); overflow-wrap: anywhere; }
+.wait-summary > .icon { color: var(--muted); }
+#ticket-wait[data-status=attention] .wait-summary > .icon { color: var(--amber); }
+.wait-summary strong { font-size: 13px; font-weight: 550; }
+.wait-summary .hint { font-size: 12px; margin-top: 3px; }
+.wait-editor .dialog-body, .wait-options { gap: 12px; }
+.wait-options { display: grid; grid-template-columns: minmax(0,1fr); }
+.wait-editor .dialog-head .eyebrow { max-width: min(350px, 67vw); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wait-editor .field, .automation-preview { min-width: 0; }
+.wait-editor select { text-overflow: ellipsis; }
+.automation-preview .preview { padding: 12px; border: 1px solid var(--line); }
+.automation-preview .prose { max-height: 22dvh; overflow: auto; }
+.automation-copy input { min-width: 0; flex: 1; font-family: ui-monospace, monospace; font-size: 12px; }
+.automation-copy button { flex: none; }
+.automation-code pre, .wait-sha { display: block; margin: 6px 0 0; background: var(--layer); border: 1px solid var(--line); border-radius: 8px;
+  padding: 10px 12px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

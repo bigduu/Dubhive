@@ -2,6 +2,7 @@ import { button, empty, h, hint, icon, stamp, tool } from "./ui.js"
 import { popup } from "./popup.js"
 
 const types = {
+  automation:["自动化已派工","clock"], attention:["自动化待处理","warning"],
   mention:["提到了你","chat"], reply:["回复了你","chat"], comment:["添加了评论","chat"],
   assigned:["指派给你","person"], removed:["已移交负责人","person"], edited:["更新了工单","edit"],
   gate:["等待人工审查","workflow"], approved:["审查通过","check"], review:["待最终验收","inbox"],

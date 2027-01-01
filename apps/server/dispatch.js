@@ -94,13 +94,18 @@ export function createDispatch(db, store, access, workflows) {
     return a
   }
 
-  function start(p, t, b, actor, scope) {
-    check(t.status === 'backlog', '工单已派出。', 409)
+  function targets(p, b, actor) {
     const plan = workflows.resolve(p, b)
     check(plan ? b.botId == null && b.botRevision == null : b.workflowRevision == null,
       '请选择工作流或单个智能体。')
     const steps = plan?.steps.map(step => ({ ...step, ...binding(p, step, actor) }))
     const target = binding(p, steps?.[0] ?? { botId: b.botId, botRevision: b.botRevision }, actor)
+    return { plan, steps, target }
+  }
+
+  function start(p, t, b, actor, scope) {
+    check(t.status === 'backlog', '工单已派出。', 409)
+    const { plan, steps, target } = targets(p, b, actor)
     const notes = distinct(list(b.knowledgeIds ?? [], '知识', 8), '知识').map(k => store.get(p, 'knowledge', k))
     check(Buffer.byteLength(JSON.stringify(notes)) <= 24000, '所选知识超过 24 KB，请减少条目。')
     if (b.knowledgeRevisions) {
@@ -287,5 +292,5 @@ export function createDispatch(db, store, access, workflows) {
     return store.get(p, 'ticket', a.ticketId)
   }
 
-  return { start, advance, decide, blocked, continuation, followUp }
+  return { start, advance, decide, blocked, continuation, followUp, targets }
 }
