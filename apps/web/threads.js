@@ -5,7 +5,11 @@ import { gitRecord } from "./runs.js"
 const modes = { new: "新会话", resumed: "原会话续接", restored: "从本地历史恢复" }
 const threadId = item => item.thread?.id ?? item.id
 const stage = item => item.workflow?.steps[item.workflow.index]
-const label = item => [stage(item)?.name, item.botName].filter(Boolean).join(" · ")
+function label(item) {
+  const step = stage(item)?.name
+  if (!step || item.botName === step || item.botName.startsWith(step + " · ")) return item.botName
+  return step + " · " + item.botName
+}
 const check = item => item.git?.mode === "test"
 
 function message(kind, glyph, author, caption, time, ...body) {
@@ -39,13 +43,14 @@ function conversation(ticket, items, phases, render) {
   const task = message("human", "tasks", "工单任务", stage(first)?.name, first.createdAt,
     ticket.description && h("p", "prose", ticket.description),
     h("p", "prose", "验收标准　" + ticket.acceptance),
-    stage(first)?.instructions && h("p", "prose", "本步指引　" + stage(first).instructions))
+    stage(first)?.instructions && h("details", "", h("summary", "", "本步指引"),
+      h("p", "prose", stage(first).instructions)))
   return h("div", "thread-log", task, items.map(({ item, source }) => [
     source && feedback(source, render),
     item.instruction && message("human", "person", "人工消息", "继续执行", item.createdAt,
       h("p", "prose", item.instruction)),
-    message("agent", check(item) ? "pulse" : "bot", check(item) ? "自动检查" : item.botName,
-      [!check(item) && modes[item.sessionMode], phases[item.status]].filter(Boolean).join(" · "),
+    message("agent", check(item) ? "pulse" : "bot", item.botName,
+      [check(item) && "自动检查", modes[item.sessionMode], phases[item.status]].filter(Boolean).join(" · "),
       item.completedAt ?? item.startedAt ?? item.createdAt,
       item.notice && warning(item.notice), execution(item), result(item, render)),
     decision(item),
@@ -114,6 +119,20 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
     if (!groups.has(id)) groups.set(id, [])
     groups.get(id).push({ item, source })
   }
+  // Only accept a DubHive thread belonging to this ticket. A link contains
+  // neither the provider session id nor any message or draft content.
+  const params = new URL(location.href).searchParams
+  if (previous?.threads !== state && params.get("ticket") === ticket.id && groups.has(params.get("thread"))) {
+    state.open = true
+    state.selected = params.get("thread")
+  }
+  function address(id) {
+    const url = new URL(location.href)
+    if (url.searchParams.get("ticket") !== ticket.id || url.searchParams.get("project") !== ctx.board.projectId) return
+    if (id) url.searchParams.set("thread", id)
+    else url.searchParams.delete("thread")
+    if (url.href !== location.href) window.history.replaceState(window.history.state, "", url)
+  }
   const latest = history.at(-1)
   const target = ctx.can("dispatch") && history.find(item => item.canContinue)
   const current = threadId(target || latest)
@@ -139,10 +158,11 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
     sessions.setAttribute("aria-pressed", String(open))
     panel.hidden = !open
     if (open) draw()
-    else panel.replaceChildren()
+    else { address(null); panel.replaceChildren() }
   }
   function draw() {
     if (!groups.has(state.selected)) state.selected = current
+    address(state.selected)
     const items = groups.get(state.selected)
     const { item } = items.at(-1)
     const active = item === target

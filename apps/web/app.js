@@ -119,6 +119,8 @@ function watchDialog() {
 function chooseProject(id) {
   projectId = id
   const url = new URL(location.href)
+  if (tab !== "ticket" || url.searchParams.get("ticket") !== ticketId ||
+      url.searchParams.get("project") !== id) url.searchParams.delete("thread")
   if (tab === "ticket" && ticketId) url.searchParams.set("ticket", ticketId)
   else url.searchParams.delete("ticket")
   if (id && localView(tab)) url.searchParams.set("project", id)

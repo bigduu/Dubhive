@@ -86,8 +86,11 @@ test("follow isolated ticket sessions, inspect returns and safely continue the a
   const note = "请在说明中附上测试环境和版本。"
   await input.fill(note)
   await select.selectOption(review.id)
+  const threadUrl = page.url()
+  assert.equal(new URL(threadUrl).searchParams.get("thread"), review.id)
   assert.equal(await input.count(), 0)
   await page.locator("#ticket-summary").click()
+  assert.equal(new URL(page.url()).searchParams.has("thread"), false)
   await page.locator("#ticket-sessions").click()
   assert.equal(await select.inputValue(), review.id)
   await select.selectOption(author.id)
@@ -95,8 +98,9 @@ test("follow isolated ticket sessions, inspect returns and safely continue the a
 
   const viewer = await browser.newPage()
   assert.ok((await viewer.request.post(url + "/api/login", { data: membership })).ok())
-  await viewer.goto(link)
-  await viewer.locator("#ticket-sessions").click()
+  await viewer.goto(threadUrl)
+  await viewer.locator("#thread-select").waitFor()
+  assert.equal(await viewer.locator("#thread-select").inputValue(), review.id)
   await viewer.locator(".thread-readonly").waitFor()
   assert.equal(await viewer.locator("#continue-thread, #open-continue:visible").count(), 0)
   await viewer.close()
