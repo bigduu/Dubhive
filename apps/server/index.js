@@ -20,6 +20,7 @@ import { workspaceSearch } from './search.js'
 import { ticketContexts } from './ticket-context.js'
 import { createWork } from './work.js'
 import { createViews } from './views.js'
+import { configureCatalog, ticketCatalog } from './ticket-catalog.js'
 import { defineField } from './ticket-fields.js'
 import { tableEdit, tableUndo } from './table.js'
 import { createArtifacts } from './artifacts.js'
@@ -148,7 +149,7 @@ export function createServer({
     return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...resources,
       ...chats.snapshot(project), ...(workspace && chats.collaboration.snapshot(state)), ...automations.snapshot(state), ...links.snapshot(project),
       repositories: project.projectId ? store.all(project.projectId,'repository') : [],
-      ticketFields: project.projectId ? store.all(project.projectId, 'ticketField') : [],
+      ...ticketCatalog(store,layout,state.projectId),
       ...(manage && !workspace && {capacity:policy.capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
       ...stateWork, ...portfolio, ...columns, ...workflows.snapshot(state.projectId, manage, state.user.id),
@@ -252,6 +253,7 @@ export function createServer({
       }
       return result
     }
+    if (route === 'ticket-catalog') return configureCatalog(store,layout,scope,b)
     if (route === 'ticket-fields') return defineField(store, scope, b)
     if (route === 'columns') return layout.save(scope, b)
     const move = /^tickets\/([^/]+)\/order$/.exec(route)

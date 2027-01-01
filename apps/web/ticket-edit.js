@@ -1,6 +1,6 @@
 import { ticketFiles } from "./ticket-files.js"
 import { ticketCode } from "./ticket-code.js"
-import { choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
+import { button, choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
 import { fieldInputs, readFields } from "./ticket-fields.js"
 import { unscoped, scopeActions } from "./workspace-context.js"
 import { deadline } from "./deadline.js"
@@ -146,10 +146,15 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
     ticket?.parentId || options.parentId || "",false)
   const dueDate = field("截止日期","dueDate",{type:"date",value:ticket?.dueDate,optional:true})
   const status = !ticket && manual.length ? select("初始状态","columnId",manual.map(c=>[c.id,c.name]),
-    options.columnId ?? manual.find(c=>c.id==="backlog")?.id ?? manual[0].id) : null
+    options.columnId ?? manual.find(c=>c.initial)?.id ?? manual.find(c=>c.id==="backlog")?.id ?? manual[0].id) : null
+  const labelInput = field("标签","labels",{value:ticket?.labels?.join("，"),optional:true,placeholder:"用逗号分隔",maxLength:328})
+  const suggestions = board.ticketLabels?.map(name=>button(name,"plus",()=>{
+    const input=labelInput.lastChild
+    input.value=[...new Set([...input.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),name])].join("，")
+  },"quiet"))
   const planning = h("div","ticket-edit-grid",
     field("开始日期","startDate",{type:"date",value:ticket?.startDate,optional:true}), ticket && dueDate,
-    field("标签","labels",{value:ticket?.labels?.join("，"),optional:true,placeholder:"用逗号分隔",maxLength:328}),
+    h("div","",labelInput,suggestions?.length>0 && h("div","row",suggestions)),
     !workspace && select("所属目标","goalId",[["","未归类"],...board.goals.map(g=>[g.id,g.title])],goalId ?? "",false),
     candidates.length>0 && parent, fieldInputs(board,ticket))
   const more = ticket ? planning : h("details",{className:"ticket-option",open:!!(options.parentId || options.columnId || goalId)},

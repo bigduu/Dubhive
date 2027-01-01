@@ -172,7 +172,7 @@ export function routingSettings(ctx) {
   const agent = picker("分配智能体", "botId", [["", "请选择普通智能体"],
     ...agents.map(a => [a.id, a.name + " · v" + a.revision])], settings.botId ?? "", agents.length > 5)
   const choices = targetPicker(targets, saved, b.workflows)
-  const labels = labelPicker(b.tickets, settings.labelOptions ?? [])
+  const labels = labelPicker([{labels:b.ticketLabels},...b.tickets], settings.labelOptions ?? [])
   const priority = h("input", { type: "checkbox", name: "autoPriority", checked: !!settings.autoPriority })
   const rules = field("分配规则", "instructions", { value: settings.instructions, rows: 3, maxLength: 2000,
     optional: true, placeholder: "例如，客户端崩溃标为「缺陷」，优先级设为高，交给研发工作流。信息不足时转人工。" })

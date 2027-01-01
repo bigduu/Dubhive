@@ -149,3 +149,39 @@ test('project custom fields validate options, ownership and field revision and s
   const created = await member.project(a,'tickets',{operationId:'new-ticket', title:'发布', attributes:values})
   expect(created.attributes).toEqual(values)
 })
+
+test('workspace catalog has stable definitions, explicit project selection, safe defaults and no guest catalog', async()=>{
+  const {owner,member,projects:[a,b],grant,restart}=await fixture()
+  const data={operationId:'f',name:'环境',type:'select',options:['预发','生产']}
+  await member.request('workspace/ticket-fields',data,403)
+  const shared=await owner.request('workspace/ticket-fields',data)
+  await owner.request('workspace/ticket-catalog',{operationId:'label',kind:'label',revision:0,name:'缺陷'})
+  await owner.request('workspace/ticket-catalog',{operationId:'status',kind:'status',name:'待验证',revision:1,columnRevision:0})
+  const space=await member.request('board?scope=workspace')
+  const {labels:[label],statuses:[status]}=space.ticketCatalog
+  expect(status.stage).toBe('backlog')
+  expect(space.ticketLabels).toEqual(['缺陷'])
+  const issue={operationId:'issue',title:'测试',attributes:{[shared.id]:'预发'}}
+  await member.request('workspace/tickets',{...issue,columnId:status.id})
+  await member.project(a,'tickets',issue,404)
+  const enable={operationId:'on',fields:[shared.id],labels:[label.id],statuses:[status.id],initial:status.id,revision:0,columnRevision:0}
+  await member.project(a,'ticket-catalog',enable,403)
+  await owner.project(a,'ticket-catalog',{...enable,initial:'running'},400)
+  await owner.project(a,'ticket-catalog',enable)
+  const created=await member.project(a,'tickets',issue)
+  expect(created.columnId).toBe(status.id)
+  await restart()
+  const board=await member.board(a)
+  expect(board.ticketFields).toEqual([shared])
+  expect(board.ticketLabels).toEqual(['缺陷'])
+  expect(board.workIndex.find(x=>x.id===created.id).attributes).toEqual(issue.attributes)
+  expect((await member.board(b)).ticketFields).toEqual([])
+  await owner.project(a,'ticket-catalog',{...enable,operationId:'disable',revision:1,columnRevision:1,fields:[]},409)
+  await grant(a,null)
+  expect((await member.board(b)).workIndex.some(x=>x.id===created.id)).toBe(false)
+  const login={name:'外部',password:crypto.randomUUID()}
+  await owner.request('users',{...login,guest:true,projectId:a.id})
+  const guest=connection(server)
+  await guest.request('login',login)
+  expect((await guest.board(a)).ticketCatalog).toBeUndefined()
+})

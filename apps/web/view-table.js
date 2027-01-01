@@ -146,7 +146,7 @@ export function workRows(ctx,items) {
     return h("div","index-item",h("button",{type:"button",className:"compact-issue index-row","data-ticket":r.id,title:r.title,onclick:e=>ctx.openTicket(r,ctx.tab,e)},
       h("code","",r.code),statusLabel(r),shown("priority") && r.priority!=="none" && priority(r.priority),title,
       shown("childCount") && r.childCount>0 && h("small","",icon("stack"),r.childAccepted+"/"+r.childCount),
-      m.local && (ctx.board.ticketFields || []).map(f=>shown(f.id) && r[f.id] && h("span",{className:"truncate row-goal",title:f.name+" · "+r[f.id]},r[f.id])),
+      m.attributes.map(f=>shown(f.id) && r[f.id] && h("span",{className:"truncate row-goal",title:f.name+" · "+r[f.id]},r[f.id])),
       shown("labels") && tags(r),shown("startDate") && r.startDate && h("time","",r.startDate),
       shown("dueDate") && due(r),shown("project") && h("span","truncate row-project",r.project),
       shown("goal") && r.goalTitle && h("span","truncate row-goal",r.goalTitle),

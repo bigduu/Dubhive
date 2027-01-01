@@ -78,7 +78,7 @@ export function collection(board, tab, now = new Date()) {
   const project = tab === "projects", local = tab === "board"
   const scope = project || local ? tab : "issues"
   const all = records(board, project, local)
-  const attributes = local ? board.ticketFields || [] : []
+  const attributes = project ? [] : local ? board.ticketFields || [] : board.ticketCatalog?.fields ?? []
   const extra = Object.fromEntries(attributes.map(f=>[f.id,f.name]))
   const fields = project ? projectFields : { ...issueFields, ...extra }
   for (const row of all) for (const f of attributes) row[f.id] = row.attributes?.[f.id]
@@ -166,7 +166,7 @@ export function collection(board, tab, now = new Date()) {
   if (!local && !project) order.runAt = "预约时间"
   const laneOptions = project ? { leadId: "负责人", priority: "优先级" } :
     { assignee: "负责人 / 智能体", stage:"流程阶段", bot: "执行智能体", priority: "优先级", goal: "目标", parent:"父工单", ...(!local && { project: "项目" }) }
-  return { project, local, scope, tab, fields, groups, modes, filters, order, defaults, all, props, laneOptions, userId: board.user.id }
+  return { project, local, scope, tab, attributes, fields, groups, modes, filters, order, defaults, all, props, laneOptions, userId: board.user.id }
 }
 
 // Treat saved definitions as data. Only known field keys may influence rendering.

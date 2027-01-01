@@ -67,7 +67,7 @@ function distribute({ ctx, ticket }) {
   const route = !ticket.acceptance ? "补充验收标准" : blocked ? "查看前置工单" : "派给智能体"
   const agent = submit(route, !ticket.acceptance ? "edit" : blocked ? "lock" : "bot", "route", "light")
   const defer = submit("留在待办", "clock", "defer", "quiet")
-  const { values, field } = tags(ticket, b.tickets, update)
+  const { values, field } = tags(ticket, [{labels:b.ticketLabels},...b.tickets], update)
   function edited() {
     return level.lastChild.value !== (ticket.priority ?? "none") ||
       JSON.stringify(values()) !== JSON.stringify(ticket.labels ?? [])

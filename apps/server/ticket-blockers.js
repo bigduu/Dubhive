@@ -3,14 +3,13 @@ import { check, distinct, field, list } from './data.js'
 
 // Cross-context links never enter the ticket JSON, execution snapshot, activity
 // body or command receipt. Resolve references against the current reader.
-export function ticketBlockers(db) {
+export function ticketBlockers(db,access) {
   db.exec(`CREATE TABLE IF NOT EXISTS ticket_blockers (
     source TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(source,target)
   ) STRICT;
   CREATE INDEX IF NOT EXISTS incoming_blockers ON ticket_blockers(target)`)
   const same = db.query('SELECT 1 FROM workspace_tickets WHERE scope=? AND id=?')
-  const visible = db.query(`SELECT 1 FROM workspace_tickets t JOIN access_ticket_roles r ON r.projectId=t.scope
-    WHERE t.id=? AND t.scope<>? AND r.userId=? AND r.role IN ('owner','dispatcher')`)
+  const lookup = db.query('SELECT scope FROM workspace_tickets WHERE id=?')
   const outgoing = db.query('SELECT target FROM ticket_blockers WHERE source=? ORDER BY target')
   const add = db.query('INSERT INTO ticket_blockers VALUES (?,?)')
   const remove = db.query('DELETE FROM ticket_blockers WHERE source=? AND target=?')
@@ -30,7 +29,10 @@ export function ticketBlockers(db) {
     const next = input===undefined ? prior : keys(input)
     const added = next.filter(key=>!prior.includes(key))
     const removed = prior.filter(key=>!next.includes(key))
-    for (const key of [...added,...removed]) check(visible.get(key,scope,user.id),'未找到可关联的前置工单。',404)
+    for (const key of [...added,...removed]) {
+      const target = lookup.get(key)?.scope
+      check(target && target!==scope && access.allowed(user.id,target,'dispatch'),'未找到可关联的前置工单。',404)
+    }
     const stack = [...dependencyIds,...next]
     check(stack.length<=64,'最多关联 64 张前置工单。')
     const seen = new Set()

@@ -469,7 +469,7 @@ function ticketCard(ctx, item) {
         [item.workflowName || last?.workflow?.name,
           item.workflowStage && ["running","scheduled","queued"].includes(item.status) && (v.mode!=="board" || v.boardGroup!=="stage") && item.workflowStage]
           .filter(Boolean).join(" · "),"run-tag"),
-    m.local && (b.ticketFields || []).map(f=>show(f.id) && item[f.id] && tag("tag",f.name+" · "+item[f.id])),
+    m.attributes.map(f=>show(f.id) && item[f.id] && tag("tag",f.name+" · "+item[f.id])),
     show("goal") && item.goalTitle && tag("flag",item.goalTitle),
     issue && h("div","alert-text",[phases[last.status],last.notice || last.note].filter(Boolean).join(" · ")),
     item.status==="scheduled" && h("div","attachment",icon("clock"),stamp(item.runAt)),

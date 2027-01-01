@@ -93,6 +93,7 @@ export function editColumns(ctx, focusId) {
           column.name = e.target.value
           preview()
         } })
+      input.readOnly = !!column.shared
       const remove = tool("删除列", "cross", () => {
         columns.splice(index, 1)
         render()
@@ -101,7 +102,7 @@ export function editColumns(ctx, focusId) {
         ({ queued: "派工", running: "执行", review: "验收", accepted: "完成" })[column.stage]
       rows.append(h("div", { className: "column-line", "data-column": column.id }, visible, input,
         column.builtin ? h("small", "", kind) : handoffSelect(choices,column),
-        prev, next, column.builtin ? h("span", "fixed-column", icon("lock")) : remove))
+        prev, next, column.builtin || column.shared ? h("span", "fixed-column", icon("lock")) : remove))
     }
     preview()
     add.disabled = columns.length >= 24

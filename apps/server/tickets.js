@@ -45,8 +45,8 @@ export function dispatchMembers(db, project) {
     WHERE r.projectId=? AND r.role IN ('owner','dispatcher') ORDER BY u.name,u.id`).all(project)
 }
 
-export function createTickets(db, store, rules) {
-  const blockers = ticketBlockers(db)
+export function createTickets(db, store, rules, access) {
+  const blockers = ticketBlockers(db,access)
   // Follow the proposed parent chain in the write transaction. UNION terminates
   // even on an existing cycle. CROSS JOIN keeps the next lookup keyed by
   // the workspace UUID instead of scanning the entire project at each step.

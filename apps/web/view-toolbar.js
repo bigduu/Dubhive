@@ -1,3 +1,4 @@
+import { ticketCatalog } from "./ticket-catalog.js"
 import { button, h, icon, select, tool } from "./ui.js"
 import { filterControls, floating } from "./view-filters.js"
 import { defaultDirection, shape, visibleRows, workScopes } from "./view-model.js"
@@ -102,6 +103,8 @@ function displayMenu(ctx,change) {
     menu.append(panel)
   } else if (v.mode==="list") menu.append(toggles("列表属性","props",m.props))
   if (m.local && ctx.can("manage")) menu.append(button("工单属性","tag",()=>fieldSettings(ctx),"quiet","ticket-fields"))
+  if (!m.project && ctx.board.ticketCatalog && (!m.local || ctx.can("manage")))
+    menu.append(button(m.local ? "启用空间目录" : "工单目录","stack",()=>ticketCatalog(ctx,m.local),"quiet","ticket-catalog"))
   if (!ctx.board.user.guest) menu.append(viewActions(ctx))
   return { control:floating(display,menu,true),refreshSort }
 }

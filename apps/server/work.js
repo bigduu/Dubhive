@@ -52,7 +52,7 @@ function initialDispatch(input) {
 export function createWork(db, store, access, workflows, rules, artifacts) {
   const dispatch = createDispatch(db, store, access, workflows)
   const columns = createColumns(store)
-  const planning = createTickets(db, store, rules)
+  const planning = createTickets(db, store, rules, access)
   const subscription = createSubscriptions(db, store, access)
   const controls = createControls(db, store, update)
   const routing = createRouting(db, store, access, workflows, planning, dispatch, controls)
@@ -190,12 +190,12 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     t.number, json_extract(t.body,'$.status') status,
     json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
     json_extract(t.body,'$.createdAt') createdAt, json_extract(t.body,'$.columnId') columnId,
-    json_extract(t.body,'$.startDate') startDate, json_extract(t.body,'$.labels') labels,
+    json_extract(t.body,'$.attributes') attributes,json_extract(t.body,'$.startDate') startDate, json_extract(t.body,'$.labels') labels,
     json_extract(t.body,'$.goalId') goalId, json_extract(g.body,'$.title') goalTitle,
     json_extract(t.body,'$.parentId') parentId,
-    coalesce(json_array_length(t.body,'$.dependencyIds'),0) +
-      (SELECT count(*) FROM ticket_blockers b JOIN workspace_tickets other ON other.id=b.target
-        WHERE b.source=t.id AND EXISTS(SELECT 1 FROM access_ticket_roles r WHERE r.userId=?1 AND r.projectId=other.scope)) dependencyCount,
+    coalesce(json_array_length(t.body,'$.dependencyIds'),0) dependencyCount,
+    (SELECT json_group_array(other.scope) FROM ticket_blockers b JOIN workspace_tickets other ON other.id=b.target
+      WHERE b.source=t.id) otherScopes,
     json_extract(c.body,'$.actorId') creatorId, json_extract(c.body,'$.actorName') creatorName,
     json_extract(a.body,'$.botId') botId, json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
     json_extract(a.body,'$.workflow.id') workflowId, json_extract(a.body,'$.workflow.name') workflowName,
@@ -214,7 +214,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     LEFT JOIN entities g ON g.project=t.scope AND g.kind='goal' AND g.id=json_extract(t.body,'$.goalId')
     LEFT JOIN entities c ON c.rowid=(SELECT rowid FROM entities WHERE project=t.scope AND kind='activity'
       AND json_extract(body,'$.kind')='created' AND CAST(json_extract(body,'$.ticketId') AS TEXT)=t.id ORDER BY rowid LIMIT 1)
-    LEFT JOIN ticket_subscriptions f ON f.actor=?1 AND f.project=t.scope AND f.ticket=t.id
+    LEFT JOIN ticket_subscriptions f ON f.actor=? AND f.project=t.scope AND f.ticket=t.id
     WHERE t.scope=?`)
 
   // Derive direct-child progress from this project's rows only. A child
@@ -237,8 +237,11 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
 
   function portfolio({ user, projects, projectId }, ticketActions) {
     const ciBlocked = {}, stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
+    const commonFields = user.guest ? [] : store.all(WORKSPACE_SCOPE,'ticketField').map(f=>f.id)
     let selectedRouting = {}, workspaceActions = {dispatch:false, manage:false}
-    for (const context of user.guest ? projects : [null, ...projects]) {
+    const contexts = user.guest ? projects : [null,...projects]
+    const readable = new Set(contexts.map(c=>c?.id ?? WORKSPACE_SCOPE))
+    for (const context of contexts) {
       const id = context?.id ?? WORKSPACE_SCOPE
       const actions = {
         dispatch: access.allowed(user.id, id, 'dispatch'),
@@ -280,12 +283,17 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
         const checking = item.status === 'unknown' || (item.status === 'running' && row.squadPhase !== 'waiting' && (stopRequestedAt || (seen.get(deviceId) ?? 0) <= onlineAfter))
         const personal = personalFlags(row.version, row)
         if (id === projectId) Object.assign(ticketActions[row.id], personal)
+        if (commonFields.length && row.attributes) {
+          const values = JSON.parse(row.attributes)
+          const shared = commonFields.filter(k=>values[k]).map(k=>[k,values[k]])
+          if (shared.length) item.attributes=Object.fromEntries(shared)
+        }
         workIndex.push({ ...item, ...human, ...classification, createdAt: row.createdAt ?? row.updatedAt,
           creatorId: row.creatorId, creatorName: row.creatorName, startDate: row.startDate,
           goalId: row.goalId, goalTitle: row.goalTitle, botId: row.botId, workflowId: row.workflowId, workflowName: row.workflowName,
           version: row.version, parentId: row.parentId, parentTitle: row.parentTitle,
           childCount: row.childCount, childAccepted: row.childAccepted,
-          dependencyCount: row.dependencyCount,
+          dependencyCount: row.dependencyCount + JSON.parse(row.otherScopes).filter(p=>readable.has(p)).length,
           needsTriage: triageNeeded, ...(checking && { needsCheck: true }), ...(assigneeId && { assigneeId, assigneeName }), ...(dueDate && { dueDate }),
           ...(stopRequestedAt && item.status === 'running' && { stopRequestedAt }), ...personal })
         if (item.status === 'accepted') counts.accepted++
