@@ -1,4 +1,5 @@
 import { button, executionLocation, h, hint, icon, stamp, submit, tool } from "./ui.js"
+import { popup, dismiss } from "./popup.js"
 import { ticketState, ticketActions } from "./work.js"
 import { agents } from "./live.js"
 import { projectPlan } from "./runs.js"
@@ -15,6 +16,36 @@ import { picker } from "./triage-picker.js"
 
 export { ticketUrl }
 export const issueCode = code
+
+function ticketMenu(ctx, ticket) {
+  const action = (title, glyph, run) => button(title, glyph, () => {
+    dismiss()
+    run()
+  }, "nav-link")
+  const locate = () => {
+    const row = document.querySelector('[data-rail-ticket="' + CSS.escape(ticket.id) + '"]')
+    if (!row) return
+    ctx.menu(true)
+    const branch = row.closest(".branch")
+    branch.querySelector('[aria-expanded="false"]')?.click()
+    row.focus({preventScroll:true})
+    row.scrollIntoView({block:"nearest"})
+  }
+  const pin = () => ctx.save({
+    path:"tickets/" + encodeURIComponent(ticket.id) + "/pin", data:{pinned:!ticket.pinned},
+    success: ticket.pinned ? "已取消固定" : "已固定到侧边栏",
+  })
+  return popup(tool("工单更多操作", "more", null, "ticket-more"), h("div","",
+    !ctx.board.user.guest && action(ticket.pinned ? "取消固定" : "固定到侧边栏", "star", pin),
+    action("在侧边栏中定位", "target", locate),
+    action("在新标签页打开", "expand", () => window.open(ticketUrl(ticket), "_blank", "noopener")),
+    action("复制带标题的链接", "copy", async () => {
+      try {
+        await navigator.clipboard.writeText(issueCode(ticket) + " " + ticket.title + "\n" + ticketUrl(ticket).href)
+        ctx.toast("已复制标题和工单链接")
+      } catch { ctx.toast("无法写入剪贴板。") }
+    })), "end ticket-menu")
+}
 
 export function ticketHeader(ctx, ticket, toggle, panelButton) {
   const project = ticketDestination(ctx.board)
@@ -34,7 +65,7 @@ export function ticketHeader(ctx, ticket, toggle, panelButton) {
   return [toggle, tool("返回上一页", "back", ctx.goBack, "return-ticket"),
     button(h("span", "truncate", project.name), unscoped(project.id) ? "inbox" : "folder",
       () => ctx.navigate(unscoped(project.id) ? "unfiled" : "overview"), "crumb-project"),
-    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), !ctx.board.user.guest && follow, copy, panelButton]
+    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), !ctx.board.user.guest && follow, copy, ticketMenu(ctx, ticket), panelButton]
 }
 
 function confirmMove(ctx, ticket, source, destination) {

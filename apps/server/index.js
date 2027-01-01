@@ -224,7 +224,7 @@ export function createServer({
     const [p, route] = commandContext(path)
     if (p === WORKSPACE_SCOPE) check(b.projectId == null, '工单或对话的上下文不一致。',409)
     // Opening a ticket needs no directory snapshot, project notification or execution update.
-    const personal = /^tickets\/([^/]+)\/(follow|read)$/.exec(route)
+    const personal = /^tickets\/([^/]+)\/(follow|read|pin)$/.exec(route)
     if (personal) return work.subscription(user, p, personal[1], personal[2], b)
     const scope = access.snapshot(req, p)
     check(scope.user, '请先登录。', 401)

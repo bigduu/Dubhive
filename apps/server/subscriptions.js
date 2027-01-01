@@ -13,6 +13,14 @@ export function createSubscriptions(db, store, access) {
     readVersion INTEGER NOT NULL CHECK(readVersion >= 0),
     PRIMARY KEY(actor,project,ticket)
   ) STRICT`)
+  // A pin belongs to the user and workspace ticket. The current scope still
+  // controls access on every read and write, including after a move.
+  db.exec(`CREATE TABLE IF NOT EXISTS ticket_pins (
+    actor TEXT NOT NULL, ticket TEXT NOT NULL REFERENCES workspace_tickets(id) ON DELETE CASCADE,
+    PRIMARY KEY(actor,ticket)
+  ) STRICT`)
+  const pin = db.query('INSERT INTO ticket_pins(actor,ticket) VALUES(?,?) ON CONFLICT DO NOTHING')
+  const unpin = db.query('DELETE FROM ticket_pins WHERE actor=? AND ticket=?')
   const read = db.query(`SELECT subscribed, readVersion FROM ticket_subscriptions
     WHERE actor=? AND project=? AND ticket=?`)
   const save = db.query(`INSERT INTO ticket_subscriptions(actor,project,ticket,subscribed,readVersion)
@@ -23,6 +31,14 @@ export function createSubscriptions(db, store, access) {
     check(user, '请先登录。', 401)
     check(access.allowed(user.id, projectId, 'view'), '未找到项目', 404)
     const { version } = store.get(projectId, 'ticket', ticketId)
+    if (action === 'pin') {
+      check(!user.guest, '访客只能查看项目内容。', 403)
+      check(typeof input.pinned === 'boolean' && Object.keys(input).every(k => k === 'pinned' || k === 'operationId'),
+        '请选择是否固定工单。')
+      const statement = input.pinned ? pin : unpin
+      statement.run(user.id, ticketId)
+      return { pinned: input.pinned }
+    }
     const key = [user.id, projectId, ticketId]
     const row = read.get(...key) ?? { subscribed: 0, readVersion: 0 }
     const field = action === 'follow' ? 'subscribed' : 'version'

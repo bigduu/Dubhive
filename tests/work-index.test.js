@@ -28,6 +28,33 @@ const ticket = (owner, project, title) => owner.project(project, 'tickets', {
   operationId: title, title, description: '内部说明', acceptance: '私有验收要求',
 })
 
+test('pins belong to the actor and only surface in currently readable scopes', async () => {
+  await using server = workspace()
+  const owner = connection(server), member = connection(server)
+  await owner.request('setup', credentials('管理者'))
+  const user = await owner.request('users', credentials('读者'))
+  await member.request('login', credentials(user.name))
+  const project = await owner.request('projects', { name:'网站' })
+  const item = await ticket(owner, project, '私有计划')
+  const grant = role => owner.project(project, 'grants', {subjectType:'user',subjectId:user.id,role})
+  const pin = (data, status) => member.project(project, 'tickets/' + item.id + '/pin', data, status)
+  await pin({pinned:true}, 404)
+  await grant('viewer')
+  await pin({pinned:true, actor:'other'}, 400)
+  await pin({pinned:true})
+  await pin({pinned:true})
+  const reader = await member.board(project)
+  expect(reader.workIndex[0]).toMatchObject({pinned:true, unread:true, subscribed:false, version:item.version})
+  expect(reader.ticketActions[item.id].pinned).toBe(true)
+  expect((await owner.board(project)).workIndex[0].pinned).toBeUndefined()
+  await grant(null)
+  expect((await member.board()).workIndex).toEqual([])
+  await pin({pinned:false}, 404)
+  await grant('viewer')
+  await pin({pinned:false})
+  expect((await member.board(project)).workIndex[0].pinned).toBeUndefined()
+})
+
 test('work and actions follow the union of current user and Team permissions without duplicate rows', async () => {
   await using server = workspace()
   const owner = connection(server)

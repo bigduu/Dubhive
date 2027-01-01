@@ -1,5 +1,6 @@
 import { settingsPages, searchHint } from "./preferences.js"
 import { workspaceTicket } from "./ticket-entry.js"
+import { scopeActions, ticketDestinations } from "./workspace-context.js"
 import { activeClients } from "./client-groups.js"
 import { ticketCode } from "./ticket-code.js"
 import { renderWork } from "./work.js"
@@ -120,9 +121,24 @@ export function workList(ctx,topbar) {
   return renderWork(ctx,topbar)
 }
 
+function ticketLink(ctx, row, pinned = false) {
+  const link = navigation([point(row), h("span", "truncate", row.title)], null,
+    event => ctx.openTicket(row, "board", event), ctx.currentTicket === row.id)
+  link.title = code(row) + " · " + row.title
+  if (!pinned) link.dataset.railTicket = row.id
+  return link
+}
+
+function pinnedTickets(ctx) {
+  const rows = ctx.board.workIndex.filter(row => row.pinned)
+  if (!rows.length) return []
+  return [h("div","rail-label","已固定"),
+    h("nav", { "aria-label":"已固定工单" }, rows.map(row => ticketLink(ctx, row, true)))]
+}
+
 function tree(ctx, project) {
-  const { board: b, activate, openTicket } = ctx
-  const contexts = b.user.guest ? b.projects : [{id:null,name:"无项目"}, ...b.projects]
+  const { board: b, activate } = ctx
+  const contexts = ticketDestinations(b)
   const groups = new Map(contexts.map(p => [p.id, []]))
   for (const item of b.workIndex) groups.get(item.projectId)?.push(item)
   const expanded = ctx.filters.expanded ??= new Set()
@@ -131,17 +147,23 @@ function tree(ctx, project) {
     const unfiled = p.id === null
     const go = () => activate(p.id,unfiled ? "unfiled" : "board")
     const link = navigation(h("span", "truncate", p.name), unfiled ? "inbox" : "folder",
-      unfiled ? go : () => activate(p.id), unfiled ? ctx.tab==="unfiled" : p === project)
+      unfiled ? go : () => activate(p.id), unfiled ? ctx.tab==="unfiled" : p.id === project?.id)
     link.title = p.name
-    const create = unfiled && tool("新建无项目工单","plus",()=>workspaceTicket(ctx,null))
+    const create = !b.user.guest && scopeActions(b,p.id)?.dispatch &&
+      tool(unfiled ? "新建无项目工单" : "在「" + p.name + "」中新建工单", "plus", () => {
+        ctx.menu(false)
+        workspaceTicket(ctx,p.id)
+      })
     if (unfiled) {
       link.dataset.view = "unfiled"
       link.append(h("span","counter",String(rows.length)))
     } else link.dataset.project = p.id
     if (!rows.length) return create ? h("div","tree-row",link,create) : link
+    const current = rows.findIndex(row => row.id === ctx.currentTicket)
+    const visible = rows.slice(0, 5)
+    if (current >= visible.length) visible[visible.length - 1] = rows[current]
     const children = h("div", { className: "branches", hidden: !expanded.has(p.id) },
-      rows.slice(0, 5).map(row => button([point(row), h("span", "truncate", row.title)],
-        null, event => openTicket(row, "board", event), "nav-link")),
+      visible.map(row => ticketLink(ctx, row)),
       rows.length > 5 && button("查看全部 " + rows.length + " 张工单", null, go, "nav-link"))
     const toggle = tool("展开或收起「" + p.name + "」的工单", "right", () => {
       if (children.hidden) expanded.add(p.id)
@@ -238,7 +260,7 @@ export function renderShell(ctx, project) {
     notices, triage, inbox,
     ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), row.pendingReview && h("small","notice-gate","审查"), h("span", "truncate", row.title)],
       null, event => ctx.openReview(row, event), "nav-link preview-item")),
-    checks, nav("workflows"), nav("rules"),
+    checks, nav("workflows"), nav("rules"), ...pinnedTickets(ctx),
     h("div", "rail-label", "视图", tool("新建视图", "plus", () => saveView(ctx), "create-view")),
     h("nav", { "aria-label": "空间视图" }, sidebarViews(ctx,nav), nav("views")),
     h("div", "rail-label", "项目", tool("新建项目", "plus", newProject, "new-project")),

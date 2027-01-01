@@ -177,7 +177,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
   const progress = progressReader(db)
 
   const indexed = db.query(`SELECT t.scope projectId,t.id, json_extract(t.body,'$.title') title,
-    f.subscribed, f.readVersion,
+    f.subscribed, f.readVersion, pin.ticket pinned,
     t.number, json_extract(t.body,'$.status') status,
     json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
     json_extract(t.body,'$.createdAt') createdAt, json_extract(t.body,'$.columnId') columnId,
@@ -205,6 +205,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     LEFT JOIN entities g ON g.project=t.scope AND g.kind='goal' AND g.id=json_extract(t.body,'$.goalId')
     LEFT JOIN entities c ON c.rowid=(SELECT rowid FROM entities WHERE project=t.scope AND kind='activity'
       AND json_extract(body,'$.kind')='created' AND CAST(json_extract(body,'$.ticketId') AS TEXT)=t.id ORDER BY rowid LIMIT 1)
+    LEFT JOIN ticket_pins pin ON pin.actor=? AND pin.ticket=t.id
     LEFT JOIN ticket_subscriptions f ON f.actor=? AND f.project=t.scope AND f.ticket=t.id
     WHERE t.scope=?`)
 
@@ -243,7 +244,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
       const canReview = access.allowed(user.id, id, 'review')
       const { routing: routes, mode } = routing.projection(id, actions.dispatch, user.id)
       if (id === projectId) selectedRouting = routes
-      const rows = indexed.all(user.id, id)
+      const rows = indexed.all(user.id, user.id, id)
       const { boardColumns } = columns.snapshot(id)
       const seen = runtimeSeen(db,id)
       const onlineAfter = Date.now() - 20000
@@ -273,6 +274,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
             handlerId:handler.memberId, handlerName:handler.memberName }) })
         const checking = item.status === 'unknown' || (item.status === 'running' && row.squadPhase !== 'waiting' && (stopRequestedAt || (seen.get(deviceId) ?? 0) <= onlineAfter))
         const personal = personalFlags(row.version, row)
+        if (row.pinned) personal.pinned = true
         if (id === projectId) Object.assign(ticketActions[row.id], personal)
         if (commonFields.length && row.attributes) {
           const values = JSON.parse(row.attributes)

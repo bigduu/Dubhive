@@ -27,7 +27,6 @@ import { workspaceWorkflows, workflowLibrary } from "./workflows.js"
 import { configureAgent, renderSettings } from "./settings.js"
 import { allViews, isCollection, viewState } from "./saved-views.js"
 import { ticketModes, shape } from "./view-model.js"
-import { editTicket } from "./ticket-edit.js"
 
 const $ = selector => document.querySelector(selector)
 const modal = $("#modal")
@@ -84,8 +83,9 @@ function message(target, text = "") {
   target.hidden = !text
   target.textContent = text
 }
-function toast(text) {
+function toast(text, action) {
   message($("#toast"), text)
+  if (action) $("#toast").append(action)
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => message($("#toast")), 4200)
 }
@@ -266,7 +266,17 @@ async function mutate(command, error, fields) {
   } finally {
     page.inert = false
   }
-  if (board?.user && owner === board.user.id && project === projectId && !edit) command.reopen?.(context())
+  if (board?.user && owner === board.user.id && project === projectId && !edit) {
+    command.reopen?.(context())
+    if (command.createdTicket && !edit && board.workIndex.some(row => row.id === result.id)) {
+      toast(success, button("查看工单", null, () => {
+        const row = board?.user.id === owner && board.workIndex.find(row => row.id === result.id)
+        if (!row) return toast("工单不存在或你没有查看权限。")
+        message($("#toast"))
+        openTicket(row)
+      }, "toast-link"))
+    }
+  }
 }
 
 function brand() {
@@ -524,7 +534,7 @@ async function openAutomation(destination,id,preset) {
 }
 
 function context() {
-  return { board, tab, api, can: name => board.permissions.includes(name),
+  return { board, tab, api, currentTicket: tab === "ticket" ? ticketId : null, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openAutomation, openReview, openTicket, openResource, redraw: display, toast,
     newProject, newTicket, selectInHub, visit, menu, refresh, preference, toggleTheme, save: scopedSave, busyEditing, goBack, relocateTicket,
     libraryCreate: (kind,item,focus) => libraryCreate(context(),kind,item,focus),
@@ -536,7 +546,7 @@ function context() {
     },
     workspaceAgent: id => showWorkspaceAgent(context(),id),
     newAgent: (after, proposal) => configureAgent(context(), typeof after === "function" ? after : null, proposal),
-    createTicketForAgent: botId => editTicket(context(),null,{ botId }),
+    createTicketForAgent: botId => workspaceTicket(context(), board.projectId, { botId }),
     openChat: botId => { filters.chatBotId = botId; navigate("chat") },
     submitCommand: mutate,
     projectPeople: async id => (await api("/board?project=" + encodeURIComponent(id))).leadCandidates,
@@ -863,7 +873,7 @@ async function readBoard(request, force) {
     // or role change, on the other hand, always refreshes the current scope.
     const sameAccess = board?.user && signature(board.projectActions) === signature(next.projectActions)
     if (!force && !changedRole && sameAccess &&
-        (busyEditing() || isDragging() || $(".properties .pop-body:not([hidden]), .project-tile.dragging, .project-pop:popover-open, .issue-side .triage-picker-menu:popover-open, .triage-heading .triage-picker-menu:popover-open, .view-pop .pop-body:not([hidden]), .resizing"))) return
+        (busyEditing() || isDragging() || $(".ticket-menu .pop-body:not([hidden]), .properties .pop-body:not([hidden]), .project-tile.dragging, .project-pop:popover-open, .issue-side .triage-picker-menu:popover-open, .triage-heading .triage-picker-menu:popover-open, .view-pop .pop-body:not([hidden]), .resizing"))) return
     // Refresh relative due dates after local midnight, even when the server
     // snapshot is unchanged and a background tab has just woken up.
     next.calendarDay = new Date().toDateString()

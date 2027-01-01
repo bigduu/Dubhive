@@ -34,6 +34,12 @@
 .rail-label { margin: 21px 0 3px; color: var(--muted); font-size: 12px; font-weight: 570; }
 .rail-head + .rail-label { margin-top: 0; }
 .rail-label .tool, .tree-row .tool { width: 24px; height: 24px; color: var(--muted); }
+.tree-row .nav-link { min-width: 0; flex: 1; }
+.tree-row .tool { flex: none; }
+@media (hover: hover) {
+  .tree-row:not(:hover,:focus-within) .tool:not([aria-expanded]) { opacity: 0; }
+}
+#toast .toast-link { pointer-events: auto; margin-left: 12px; padding: 0; height: auto; font-weight: 600; color: inherit; background: none; text-decoration: underline; text-underline-offset: 3px; }
 .rail-label .icon, .tree-row .tool .icon { width: 14px; height: 14px; }
 #rail .nav-link, .pop-body .nav-link, .result {
   width: 100%; justify-content: flex-start; height: 29px; gap: 8px; padding: 0 6px;
@@ -87,6 +93,7 @@ main {
   box-shadow: 0 6px 24px #0002, 0 1px 4px #0002;
 }
 .end .pop-body { right: 0; left: auto; width: 150px; }
+.ticket-menu .pop-body { width: 184px; }
 .project-filters.pop-body, .project-search.pop-body { width: 226px; padding: 10px; }
 .project-filters select, .project-search input { padding-block: 6px; font-size: 13px; }
 .project-filters select + select { margin-top: 7px; }
