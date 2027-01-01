@@ -8,7 +8,7 @@ import { workspaceGrants } from './workspace-grants.js'
 // Project entities are execution handles. A workspace command can be completed
 // with zero projects; a grant consults only its destination's current policy.
 export function createLibrary(db, store, access, catalog, recheck) {
-  const resources=workspaceStore(db,store)
+  const resources=workspaceStore(db)
   const rules=workspaceGrants(db,store,resources,recheck)
   const manager=(user,p)=>typeof p==='string' && access.allowed(user,p,'manage')
   const enabled=db.query('SELECT 1 FROM access_users WHERE id=? AND NOT disabled')
@@ -46,8 +46,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
       return {id:doc.id,...version}
     }))
     bot.ownerId=user.id
-    // A changed recipe must never silently replace an approved one, even
-    // for an upgraded project that retained its historical local IDs.
+    // An edited recipe requires fresh grants.
     if (prior) event.projects=rules.revokeAll(rules.byResource.all(bot.id))
     resources.save('bot',user.id,bot)
     return bot
@@ -59,16 +58,6 @@ export function createLibrary(db, store, access, catalog, recheck) {
     return {ok:true}
   }
 
-  // Compatibility for a pre-upgrade browser addressing a direct projection.
-  // Selecting a project cannot confer workspace ownership or enable re-grant.
-  function legacyResource(user,data) {
-    check(manager(user.id,data.projectId) && data.targetId!==data.projectId,'不能从此项目授权。',403)
-    const grant=db.query(`SELECT * FROM resource_grants WHERE target=? AND kind=? AND resource=?
-      AND device=? AND direct=1 AND revokedAt IS NULL`).get(data.projectId,data.kind,data.id,data.deviceId??'')
-    const row=grant && resources.read(grant.resourceId)
-    check(row && row.owner===user.id && row.body.access?.mode!=='members','请由资源所有者在工作空间授权。',409)
-    return row
-  }
   function command(user,action,data,event,origin) {
     check(user,'请先登录。',401)
     if (action==='pair') return catalog.pair(user,origin)
@@ -80,7 +69,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
     let resource
     if (action==='grant') {
       check(manager(user.id,data.targetId),'需要管理目标项目。',403)
-      resource=data.resourceId===undefined ? legacyResource(user,data) : own(user,data.resourceId)
+      resource=own(user,data.resourceId)
     }
     const run=()=>{
       if (action==='grant') {
@@ -110,8 +99,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
     return store.once(WORKSPACE_ID,user.id,'library/'+action,data,run)
   }
 
-  // Existing project UI and older clients still create-and-authorize in one
-  // transaction. Their local records never serve as a resource lookup root.
+  // Project forms create the resource and its grant atomically.
   function projectCommand(scope,path,data,origin,event) {
     const p=scope.projectId, user=scope.user
     const device=/^devices\/([^/]+)\/(refresh|revoke)$/.exec(path)

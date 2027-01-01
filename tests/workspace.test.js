@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
-import { Database } from 'bun:sqlite'
-import { createHash, randomBytes, randomUUID as uid } from 'node:crypto'
+import { randomUUID as uid } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +21,7 @@ const revoke = (user, grantId, status) => command(user, 'revoke', { grantId }, s
 const post = (user, project, path, body, status) =>
   user.project(project, path, { operationId:uid(), ...body }, status)
 
-async function setup(seed) {
+async function setup() {
   const home = mkdtempSync(join(tmpdir(), 'dubhive-workspace-'))
   let server
   async function close() {
@@ -35,12 +34,11 @@ async function setup(seed) {
   }
   try {
     const credentials = { name:'主管', password:uid() }
-    const old = seed?.(join(home,'space.sqlite'), credentials)
     await restart()
     const site = { get url() { return server.url } }
     const owner = connection(site)
-    await owner.request(seed ? 'login' : 'setup', credentials)
-    return { site, owner, restart, old, [Symbol.asyncDispose]:close }
+    await owner.request('setup', credentials)
+    return { site, owner, restart, [Symbol.asyncDispose]:close }
   } catch (error) {
     await close()
     throw error
@@ -277,115 +275,7 @@ test('workspace membership allowlists intersect with current dispatch rights in 
   for (const p of [a, b]) expect((await allowed.board(p)).bots).toEqual([])
 })
 
-// Minimal on-disk schema from f1d4fd9. Seed the pre-workspace tables directly:
-// starting the current server to create these rows would already run the migration.
-function legacy(path, credentials) {
-  const db = new Database(path, { create:true })
-  try {
-    db.exec(`
-      CREATE TABLE access_users(id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-        passwordHash TEXT NOT NULL, admin INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,
-        authRevision INTEGER NOT NULL DEFAULT 0) STRICT;
-      CREATE TABLE access_projects(id TEXT PRIMARY KEY, name TEXT NOT NULL) STRICT;
-      CREATE TABLE access_grants(projectId TEXT NOT NULL REFERENCES access_projects,
-        subjectType TEXT NOT NULL, subjectId TEXT NOT NULL, role TEXT NOT NULL,
-        PRIMARY KEY(projectId,subjectType,subjectId)) STRICT;
-      CREATE TABLE entities(project TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL,
-        PRIMARY KEY(project,kind,id), CHECK(json_extract(body,'$.id')=id)) STRICT;
-      CREATE TABLE devices(fingerprint TEXT PRIMARY KEY, project TEXT NOT NULL, device TEXT NOT NULL UNIQUE, seen INTEGER) STRICT;
-      CREATE TABLE project_skill_versions(project TEXT NOT NULL REFERENCES access_projects, id TEXT NOT NULL,
-        revision INTEGER NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL, text TEXT NOT NULL, createdAt TEXT NOT NULL,
-        files TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(project,id,revision)) STRICT;
-      CREATE TABLE resource_grants(id TEXT PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL, actor TEXT NOT NULL,
-        kind TEXT NOT NULL, resource TEXT NOT NULL, revision INTEGER NOT NULL, device TEXT NOT NULL,
-        binding TEXT, refs TEXT NOT NULL, createdAt TEXT NOT NULL, revokedAt TEXT) STRICT;
-    `)
-    const actor = uid(), project = { id:uid() }, target = { id:uid() }
-    const deviceId = uid(), skillId = uid(), botId = uid(), ticketId = uid(), assignmentId = uid()
-    const at = new Date().toISOString(), token = randomBytes(32).toString('base64url')
-    db.query('INSERT INTO access_users(id,name,passwordHash,admin) VALUES(?,?,?,1)')
-      .run(actor, credentials.name, Bun.password.hashSync(credentials.password))
-    for (const p of [project,target]) {
-      db.query('INSERT INTO access_projects VALUES(?,?)').run(p.id, p === project ? '原项目' : '曾获授权')
-      db.query("INSERT INTO access_grants VALUES(?,'user',?,'owner')").run(p.id, actor)
-    }
-    const put = (p, kind, body) => db.query('INSERT INTO entities VALUES(?,?,?,?)').run(p.id, kind, body.id, JSON.stringify(body))
-    db.query('INSERT INTO devices VALUES(?,?,?,NULL)').run(createHash('sha256').update(token).digest('hex'), project.id, deviceId)
-    const device = { ...registration, id:deviceId, createdAt:at, supportsMcp:true, sharedProjects:true, revoked:false }
-    put(project, 'device', device)
-    const version = db.query("INSERT INTO project_skill_versions VALUES(?,?,?,'用词','',?,?,'[]')")
-    version.run(project.id, skillId, 1, '初版规范', at)
-    version.run(project.id, skillId, 2, '新版规范', at)
-    const bot = { id:botId, deviceId, ownerId:actor, name:'旧版编辑', instructions:'校对', updatedAt:at,
-      revision:3, access:{ mode:'project', memberIds:[] }, harnessId:'codex', mcp, skills,
-      projectSkills:[{ id:skillId, revision:1 }] }
-    put(project, 'bot', bot)
-    put(project, 'ticket', { id:ticketId, title:'已交付文档', status:'accepted', version:4, number:1,
-      columnId:'accepted', assignmentId, dependencyIds:[], createdAt:at, updatedAt:at })
-    put(project, 'assignment', { id:assignmentId, ticketId, botId, botRevision:3, deviceId, actor,
-      status:'accepted', summary:'验收记录', generation:1, createdAt:at, completedAt:at })
-    // An existing imported Skill must remain a projection, not a second editable document.
-    const priorGrant = uid(), pin = { id:uid(), revision:1 }
-    version.run(target.id, pin.id, 1, '初版规范', at)
-    db.query("INSERT INTO resource_grants VALUES(?,?,?,?,'skill',?,1,'',NULL,?,?,NULL)")
-      .run(priorGrant, project.id, target.id, actor, skillId, JSON.stringify([pin]), at)
-    // Until this release, a standalone MCP grant could supply the only runtime binding.
-    const binding = uid()
-    put(target, 'device', { ...device, id:binding, workspace:'独立项目工作区', shared:true, skills:[], mcp:[device.mcp[0]] })
-    db.query("INSERT INTO resource_grants VALUES(?,?,?,?,'mcp','docs',1,?,?,'[]',?,NULL)")
-      .run(uid(), project.id, target.id, actor, deviceId, binding, at)
-    return { project, target, token, deviceId, skillId, botId, ticketId, assignmentId, priorGrant, pin, binding }
-  } finally { db.close() }
-}
-
-test('upgrade keeps old IDs, pins, assignments and device credentials; revoking the original project survives restart', async () => {
-  await using f = await setup(legacy)
-  const { site, owner, restart, old } = f
-  const { project, target, token, deviceId, botId, skillId, ticketId, assignmentId, pin, priorGrant } = old
-  const { client } = connection(site, token)
-  expect(await client('identity')).toMatchObject({ projectId:project.id, deviceId })
-  const board = await owner.board(project)
-  expect(board.bots[0]).toMatchObject({ id:botId, revision:3, deviceId, projectSkills:[{ id:skillId, revision:1 }] })
-  expect(board.devices[0].id).toBe(deviceId)
-  expect(board.projectSkills[0].versions.map(v => v.text)).toEqual(['初版规范','新版规范'])
-  expect((await owner.board(target)).projectSkills[0]).toMatchObject({ ...pin, text:'初版规范' })
-  const before = await library(owner)
-  expect(before.projectSkills.map(s => s.id)).toEqual([skillId])
-  const runtime = before.items.find(i => i.id === deviceId)
-  expect(runtime.grants.find(g => g.projectId === target.id).targetDeviceId).toBe(old.binding)
-  const skill = before.items.find(i => i.id === skillId)
-  expect(skill.grants.find(g => g.projectId === target.id).id).toBe(priorGrant)
-  const item = before.items.find(i => i.id === botId)
-  expect(item).toMatchObject({ projectId:null, revision:3 })
-  await revoke(owner, item.grants.find(g => g.projectId === project.id).id)
-  await revoke(owner, priorGrant)
-  await revoke(owner, runtime.grants.find(g => g.projectId === project.id).id)
-  await restart()
-  const history = await owner.board(project)
-  expect(history.bots).toEqual([])
-  expect(history.tickets[0]).toMatchObject({ id:ticketId, assignmentId, status:'accepted' })
-  expect(history.assignments[0]).toMatchObject({ id:assignmentId, ticketId, botId, deviceId, summary:'验收记录' })
-  const remaining = await owner.board(target)
-  expect(remaining.projectSkills).toEqual([])
-  expect(remaining.devices[0]).toMatchObject({ id:old.binding, revoked:false, skills:[], mcp:[registration.mcp[0]] })
-  const after = await library(owner)
-  expect(after.items.find(i => i.id === deviceId).grants.map(g => g.projectId)).toEqual([target.id])
-  const restored = after.items.filter(i => i.id === botId)
-  expect(restored).toHaveLength(1)
-  expect(restored[0]).toMatchObject({ resourceId:item.resourceId, revision:3, grants:[] })
-  // Re-granting the original project must not revive the old unscoped device queue.
-  const next = await grant(owner, restored[0], project)
-  expect(next.bindingId).not.toBe(deviceId)
-  expect(next.id).not.toBe(botId)
-  await post(owner, project, 'chats/send', { botId:next.id, botRevision:3, message:'继续校对' })
-  expect((await client('poll', native)).job).toBeNull()
-  const { job } = await client('poll', { ...native, sameProjectBindings:true })
-  expect(job).toMatchObject({ projectId:project.id, bindingId:next.bindingId })
-  expect(job.prompt).toContain('初版规范')
-  expect(job.prompt).not.toContain('新版规范')
-})
-
-test('a legacy runtime only authorizes its direct project, even after workspace edits',async()=>{
+test('a project-only runtime authorizes its direct project, even after workspace edits',async()=>{
   await using f=await setup()
   const {site,owner}=f
   const a=await owner.request('projects',{name:'已配对'})

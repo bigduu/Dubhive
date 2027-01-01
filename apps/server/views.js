@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, field, id } from './data.js'
 
 const edits = ['name', 'visibility', 'definition', 'sharedProjects']
@@ -82,7 +83,7 @@ export function createViews(db, access) {
       check(['board', 'issues', 'projects'].includes(input.scope), '视图范围无效。')
       if (input.scope === 'board') {
         check(typeof input.projectId === 'string' && input.projectId, '请选择项目。')
-        check(access.allowed(user.id, input.projectId, 'view'), '找不到该项目。', 404)
+        check(input.projectId !== WORKSPACE_SCOPE && access.allowed(user.id, input.projectId, 'view'), '找不到该项目。', 404)
       } else check(input.projectId == null, '跨项目视图不能绑定项目。')
     }
 

@@ -6,7 +6,7 @@ export function executionPolicy(db,store) {
   const active = "kind IN ('assignment','routing','chat-turn') AND (json_extract(body,'$.status')='running' OR (kind='assignment' AND json_extract(body,'$.status')='unknown'))"
   db.exec("CREATE INDEX IF NOT EXISTS capacity_busy ON entities(project) WHERE "+active)
   const count = db.query("SELECT COUNT(*) total FROM entities WHERE project=? AND "+active)
-  const lookup = db.query(`SELECT json_extract(b.body,'$.modelId') modelId, json_extract(j.body,'$.claimId') claimId
+  const lookup = db.query(`SELECT coalesce(json_extract(j.body,'$.modelId'),json_extract(b.body,'$.modelId')) modelId, json_extract(j.body,'$.claimId') claimId
     FROM entities j LEFT JOIN entities b ON b.project=j.project AND b.kind='bot'
       AND b.id=json_extract(j.body,'$.botId') AND json_extract(j.body,'$.botRevision')=json_extract(b.body,'$.revision')
     WHERE j.project=? AND j.kind IN ('assignment','routing','chat-turn') AND j.id=? AND json_extract(j.body,'$.deviceId')=?`)

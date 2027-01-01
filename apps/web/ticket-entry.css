@@ -54,7 +54,8 @@
 .ticket-entry .ticket-option summary span { display:none; }
 .ticket-entry .ticket-scope-notice { display:grid; gap:8px; }
 .ticket-entry .ticket-scope-notice:empty, .ticket-entry .ticket-scope-notice p:empty { display:none; }
-.ticket-entry .ticket-scope-notice input { flex:1; min-width:0; }
+.ticket-entry .ticket-scope-notice .hint { font-size:12px; gap:6px; }
+.ticket-entry .ticket-scope-notice .icon { width:14px; height:14px; }
 .ticket-entry .ticket-scope-notice button { justify-self:start; }
 .ticket-entry .dialog-foot { padding:11px 17px; }
 .ticket-entry .dialog-foot .actions > button { margin-right:auto; }

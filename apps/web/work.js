@@ -14,6 +14,7 @@ import { attributes, code as number, editTicket, humanDelivery, receipt, triageD
 import { runControls, intakeControls, runNotes } from "./control.js"
 import { squadEntry } from "./collaboration.js"
 import { squadProgress, squadState } from "./squad.js"
+import { ticketDestination, unscoped } from "./workspace-context.js"
 import { syncRouting } from "./routing.js"
 
 export const phases = {
@@ -22,7 +23,7 @@ export const phases = {
   stopped: "已停止", resolved: "已核对",
 }
 const find = (list, id) => list.find(item => item.id === id)
-const label = (b, ticket) => find(b.goals, ticket.goalId)?.title ?? "未归类"
+const label = (b, ticket) => unscoped(b.projectId) ? "工作空间所有成员可见" : find(b.goals, ticket.goalId)?.title ?? "未归类"
 const latest = (b, ticket) => b.assignments.findLast(a => a.ticketId === ticket.id)
 const status = a => badge(a.autonomy?.phase==="blocked" && a.status==="review" ? "需退回" : a.pendingReview ? "待人工审查" :
   a.decision === "return" ? "人工打回" : phases[a.status], a.status)
@@ -294,13 +295,13 @@ export function ticketActions(ctx, id, move) {
     !move && ticket.canEdit && button("编辑工单", "edit", () => editTicket(ctx, ticket), "quiet", "edit-ticket")),
     attributes(ticket),
     (b.ticketFields || []).map(f=>ticket.attributes?.[f.id] && hint(f.name+" · "+ticket.attributes[f.id])),
-    !move && h("div", { className: "ticket-routing", hidden: true }),
+    !move && !unscoped(b.projectId) && h("div", { className: "ticket-routing", hidden: true }),
     ticket.description && h("p", "prose", ticket.description),
     preconditions.length > 0 && h("div", "prerequisites", h("h3", "", "前置工单"),
       preconditions.map(t => button([h("code", "", number(t)), h("span", "truncate grow", t.title), ticketState(b, t)],
         t.status === "accepted" ? "accept" : "lock", event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "board", event), "quiet"))),
     h("div", "requirements", h("h3", "", "验收标准"), ticket.acceptance
-      ? h("p", "prose", ticket.acceptance) : hint("待补充。派工或提交人工交付前需填写验收标准。"))]
+      ? h("p", "prose", ticket.acceptance) : hint(unscoped(b.projectId) ? "请在人工交付前填写验收标准。" : "待补充。派工或提交人工交付前需填写验收标准。"))]
   if (blocked) fields.push(warning("还有 " + ticket.blockedBy.length + " 张前置工单未通过验收，暂不能派工或交付。"))
   if (b.intake?.paused && (waiting || current === "backlog")) {
     fields.push(warning("项目已暂停接单。新派工仍会排队，恢复接单前设备不会领取，排队时限不变。"))
@@ -316,7 +317,7 @@ export function ticketActions(ctx, id, move) {
   if (move?.columnId) fields.push(hint("确认后移至「" + move.label + "」。"))
   if (move?.action === "dispatch" && ready) fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
   const actions = []
-  const prepareWork = current === "backlog" && can("dispatch") && !!ready
+  const prepareWork = !unscoped(b.projectId) && current === "backlog" && can("dispatch") && !!ready
   const config = prepareWork && prepare(ctx, history.find(a => a.status === "rework"), ticket, move)
   if (!move && ["running", "unknown"].includes(current)) {
     const control = runControls(ctx, ticket, last)
@@ -379,7 +380,7 @@ export function ticketActions(ctx, id, move) {
   const command = receipt()
   const agentHistory = history.filter(a => a.kind !== "human")
   return {
-    title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
+    title: ticket.title, eyebrow: ticketDestination(b).name + "　/　" + number(ticket), drawer: true, fields, actions,
     init: form => syncRouting(ctx, ticket, form),
     sync: (fresh, form) => syncRouting(fresh, ticket, form),
     threads: agentHistory.length ? (form, previous) => ticketThreads(ctx, ticket, form, previous, agentHistory.toReversed(), phases, delivery) : null,
@@ -534,7 +535,7 @@ export function renderWork(ctx,topbar) {
     if (!items.length && (!m.local || !["board","swimlane"].includes(v.mode))) {
       return empty("tasks",({mine:"没有指派给我的未完成工单",checks:"没有待核对的执行",
         scheduled:"没有已预约的工单",running:"没有正在执行的工单"})[v.base] || "暂无工单",null,
-        ctx.board.projects.some(p=>ctx.board.projectActions[p.id].dispatch) && button("新建工单","plus",ctx.newTicket))
+        (!m.local || ctx.can("dispatch")) && button("新建工单","plus",ctx.newTicket))
     }
     if (v.mode==="list") return workRows(ctx,items)
     if (v.mode==="table") return tableView(ctx,items,change)

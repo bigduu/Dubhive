@@ -1,15 +1,10 @@
-import { WORKSPACE_ID } from '../../packages/resource-wire.js'
+import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current } from './data.js'
-
-export const hasRuntimeGrants = db => !!db.query(
-  "SELECT 1 FROM sqlite_master WHERE type='table' AND name='resource_grants'"
-).get()
 
 // Use the same project-scoped presence for the board and for orphan
 // resolution. The machine heartbeat belongs to its physical registration,
 // not to any specific alias, and stops being visible after withdrawal.
 export function runtimeSeen(db,project) {
-  if (!hasRuntimeGrants(db)) return new Map()
   const rows = db.query(`SELECT g.binding,d.seen FROM resource_grants g JOIN devices d ON d.device=g.device
     WHERE g.target=? AND g.revokedAt IS NULL AND g.binding IS NOT NULL AND g.kind IN ('runtime','bot')
       AND (g.binding<>g.device OR (g.kind='runtime' AND g.target=d.project))`).all(project)
@@ -56,6 +51,8 @@ export function runtimePool(db, store, policy, chats) {
       const enabled = !!row.enabled && !device.revoked && !auth.device.revoked
       scopes.push({project:row.target,device,legacy,enabled})
     }
+    const personal = chats.workspaceLane(auth.device)
+    if (personal) scopes.push(personal)
     const active = scopes.filter(s=>s.enabled)
     const busy = active.find(s=>running.get(s.project,s.device.id))
     const invoke = (scope,body=b) => {
@@ -99,6 +96,7 @@ export function runtimePool(db, store, policy, chats) {
     check(scope.enabled || op==='poll' || op==='report','共享授权已失效。',403)
     if (!scope.legacy || !scope.enabled) {
       const kind = job.id?.startsWith?.('chat-') ? 'chat-turn' : job.id?.startsWith?.('route-') ? 'routing' : 'assignment'
+      check(scope.project !== WORKSPACE_SCOPE || kind === 'chat-turn','没有此对话请求。',404)
       const item = store.get(scope.project,kind,job.id)
       check(item.deviceId===scope.device.id,'没有此任务。',404)
       current(item.generation,job.generation)
@@ -110,7 +108,7 @@ export function runtimePool(db, store, policy, chats) {
         if (op==='report' && !item.claimId && b.status==='not_started') return {ok:true}
         if (op==='report' && scope.legacy && item.claimId) return invoke({...scope,device:{...scope.device,revoked:true}})
         if (op==='report' && b.status!=='running' && item.claimId && item.claimId===b.claimId) {
-          if (kind==='chat-turn' && item.cancelled) return invoke(scope)
+          if (kind==='chat-turn' && (item.cancelled || scope.project===WORKSPACE_SCOPE)) return invoke(scope)
           if (kind==='assignment' && item.stopRequest) {
             if (['stopped','not_started','unknown'].includes(b.status)) return invoke(scope)
             // A late delivery proves the interrupted turn has ended. Drain the

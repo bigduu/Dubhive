@@ -1,9 +1,10 @@
+import { contextRoot, ticketUrl } from "./workspace-context.js"
 import { button, h, hint, icon, select, stamp, submit } from "./ui.js"
 
 const source = { upload:"附件", delivery:"交付", check:"QA" }
 const size = n => n < 1024 ? n + " B" : (n / 1024).toFixed(1) + " KiB"
 const byTicket = (ctx, ticket) => ctx.board.artifacts.filter(f => f.ticketId === ticket.id)
-const path = (ctx, file) => "/api/projects/" + ctx.board.projectId + "/tickets/" + file.ticketId + "/artifacts/" + file.id
+const path = (ctx, file) => "/api" + contextRoot(ctx.board.projectId) + "/tickets/" + file.ticketId + "/artifacts/" + file.id
 const label = (f, shortHash = true) => [
   f.generation && "第 " + f.generation + " 轮", f.actorName,
   f.kind === "check" && (f.exitCode === 0 ? "测试通过" : "未通过 · 退出码 " + f.exitCode),
@@ -75,7 +76,7 @@ async function renderPreview(ctx, file, host) {
     reader.readAsDataURL(new Blob([await response.arrayBuffer()], { type:file.preview }))
     host.replaceChildren(image)
   } catch {
-    host.replaceChildren(hint("无法预览，请刷新后核对文件和项目权限。"))
+    host.replaceChildren(hint("无法预览，请刷新后核对文件和访问权限。"))
   }
 }
 
@@ -84,8 +85,8 @@ function preview(ctx, file, versions) {
   const chooser = select("版本","revision",versions.map(f => [f.id,"v" + f.revision + " · " + stamp(f.createdAt)]),file.id)
   chooser.querySelector("select").onchange = e => preview(ctx, versions.find(f => f.id === e.target.value), versions)
   const copy = button("复制版本链接","copy",async () => {
-    const url = new URL(location.origin)
-    url.search = new URLSearchParams({ project:ctx.board.projectId, view:"ticket", ticket:file.ticketId, artifact:file.id })
+    const url = ticketUrl({projectId:ctx.board.projectId, id:file.ticketId})
+    url.searchParams.set("artifact", file.id)
     try {
       await navigator.clipboard.writeText(url.href)
       ctx.toast("已复制此版本链接")

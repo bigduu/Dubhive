@@ -1,3 +1,4 @@
+import { contextRoot, contextParams } from "./workspace-context.js"
 import { accountForm, readAccountLink } from "./account.js"
 import { button, h, hint, icon, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
@@ -64,7 +65,7 @@ const needsLibrary = key => Object.hasOwn(libraryTabs,key) || key==="teams" || k
 const hubKey = view => view === "personal" ? "chat" : view === "documents" ? "doc" : null
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
-if (projectId && ticketId) tab = "ticket"
+if (ticketId) tab = "ticket"
 let filters = {}
 let activeRead = null, saving = false
 
@@ -167,6 +168,8 @@ function chooseProject(id) {
   }
   if (tab === "ticket" && ticketId) url.searchParams.set("ticket", ticketId)
   else url.searchParams.delete("ticket")
+  if (!id && tab === "ticket") url.searchParams.set("scope","workspace")
+  else url.searchParams.delete("scope")
   if (id && (localView(tab) || scopedHub)) url.searchParams.set("project", id)
   else url.searchParams.delete("project")
   if (tab === "projects") url.searchParams.delete("view")
@@ -192,7 +195,7 @@ function reset() {
 async function mutate(command, error, fields) {
   if (saving) return
   const { path, data, success, after } = command
-  const scoped = path.startsWith("/") ? path : "/projects/" + encodeURIComponent(projectId) + "/" + path
+  const scoped = path.startsWith("/") ? path : contextRoot(projectId) + "/" + path
   const auth = ["/logout", "/login", "/setup", "/invitations/accept", "/account/reset", "/account/revoke"].includes(path)
   clearTimeout(timer)
   activeRead = null
@@ -312,7 +315,7 @@ function selectInHub(id, key, value, {refresh:reload = true, privateMode = false
   url.search = new URLSearchParams({view:tab})
   if (id) url.searchParams.set("project",id)
   if (privateMode && key === "doc" && !id) url.searchParams.set("private","1")
-  if ((id || privateMode) && value) url.searchParams.set(key,value)
+  if (value) url.searchParams.set(key,value)
   if (url.href !== location.href) history.pushState({fromResource:true}, "", url)
   return loadHub(id, reload)
 }
@@ -320,7 +323,7 @@ function selectInHub(id, key, value, {refresh:reload = true, privateMode = false
 function loadHub(id, reload = true) {
   closeModal()
   menu(false)
-  projectId = id || board.projectId
+  projectId = id
   if (projectId !== board.projectId || !board[tab]) {
     page.replaceChildren(h("div","loader","正在读取…"))
   }
@@ -350,7 +353,7 @@ async function openTicket(row, target = "board", event) {
     return
   }
   if (event?.shiftKey) {
-    if (board.projectId !== row.projectId) await activate(row.projectId, target)
+    if (board.projectId !== row.projectId) await activate(row.projectId, row.projectId === null && target === "board" ? "issues" : target)
     if (board?.projectId !== row.projectId) return
     menu(false)
     return detail(context(), row.id)
@@ -365,7 +368,7 @@ async function openTicket(row, target = "board", event) {
 
 function goBack() {
   if (history.state?.fromWork) history.back()
-  else navigate("board")
+  else navigate(projectId ? "board" : "issues")
 }
 
 window.addEventListener("popstate", async () => {
@@ -379,7 +382,7 @@ window.addEventListener("popstate", async () => {
   if (hubKey(key)) {
     tab = key
     await loadHub(params.get("project"))
-  } else await activate(params.get("project") || board.projectId, key)
+  } else await activate(params.get("project"), key)
   if (position?.scrollTop) page.scrollTop = position.scrollTop
   const grid = page.querySelector(".lanes")
   if (grid && position?.laneScroll) grid.scrollLeft = position.laneScroll
@@ -440,7 +443,7 @@ async function scopedSave(command, target = projectId) {
   activeRead = null
   saving = true
   try {
-    const data = await api("/projects/" + encodeURIComponent(target) + "/" + command.path, command.data)
+    const data = await api(contextRoot(target) + "/" + command.path, command.data)
     saving = false
     if (command.success) toast(command.success)
     command.after?.(data)
@@ -468,7 +471,7 @@ function context() {
     projectPeople: async id => (await api("/board?project=" + encodeURIComponent(id))).leadCandidates,
     reorder: async (path, data) => {
       if (saving) throw new Error("请等待当前操作完成。")
-      try { await api("/projects/" + encodeURIComponent(projectId) + "/" + path, data) }
+      try { await api(contextRoot(projectId) + "/" + path, data) }
       finally { await refresh() }
     } }
 }
@@ -530,22 +533,22 @@ function display() {
   if (["access","repositories"].includes(tab) && !manage) tab = "overview"
   if (tab === "chat" && !permissions.includes("dispatch")) tab = "overview"
   const item = projects.find(p => p.id === projectId)
-  if (!item && !Object.hasOwn(workspace, tab)) tab = "projects"
+  if (!item && tab !== "ticket" && !Object.hasOwn(workspace, tab)) tab = "projects"
   const ticket = tab === "ticket" && board.tickets.find(t => t.id === ticketId)
   if (tab === "ticket" && !ticket) {
-    tab = "board"
+    tab = item ? "board" : "issues"
     chooseProject(projectId)
-    toast("当前项目找不到该工单。")
+    toast("未找到该工单。")
   }
   const project = localView(tab) && item
-  const title = project?.name ?? workspace[tab][0]
+  const title = project?.name ?? (ticket ? "无项目" : workspace[tab][0])
   document.title = (ticket ? issueCode(ticket) + " · " + ticket.title : title) + " · Dubhive"
   const focus = document.activeElement
   const lastSearch = $("main input[type=search]")
   const scroll = page.querySelector(".lanes")?.scrollLeft
   const topbar = $("#topbar")
   const panelKey = ticket ? "showTicketPanel" : "showPanel"
-  const showPanel = !!project && !smallProject.matches && (filters[panelKey] ?? (tab === "overview" || !!ticket))
+  const showPanel = !!(project || ticket) && !smallProject.matches && (filters[panelKey] ?? (tab === "overview" || !!ticket))
   const ctx = context()
   if (isCollection(tab)) viewState(ctx)
   dismiss()
@@ -555,7 +558,7 @@ function display() {
   toggle.setAttribute("aria-expanded", String(!$("#rail").inert))
   toggle.setAttribute("aria-controls", "rail")
   topbar.replaceChildren(toggle)
-  if (project) {
+  if (project || ticket) {
     const panel = tool(ticket ? "工单属性" : "项目属性与资源", ticket || tab === "overview" ? "panel" : "doc", () => {
       if (guardEditor()) return
       if (smallProject.matches) {
@@ -652,7 +655,7 @@ function markRead(ticket) {
   const key = [board.user.id,projectId,ticket.id,ticket.version,noticeCursor].join("/")
   if (reading.has(key)) return
   reading.add(key)
-  api("/projects/"+encodeURIComponent(projectId)+"/tickets/"+encodeURIComponent(ticket.id)+"/read",{version:ticket.version,noticeCursor})
+  api(contextRoot(projectId)+"/tickets/"+encodeURIComponent(ticket.id)+"/read",{version:ticket.version,noticeCursor})
     .catch(()=>toast("暂时无法更新阅读状态。"))
     .finally(()=>reading.delete(key))
 }
@@ -679,8 +682,7 @@ function refresh(force = false) {
 async function readBoard(request, force) {
   if (!board) session.replaceChildren(h("div", "loader", icon("logo"), "正在打开工作空间…"))
   try {
-    const params = new URLSearchParams()
-    if (projectId) params.set("project",projectId)
+    const params = new URLSearchParams(contextParams(projectId))
     if (needsLibrary(tab)) params.set("library","1")
     if (hubKey(tab)) params.set("hub", tab)
     const next = await api("/board" + (params.size ? "?"+params : ""))

@@ -1,6 +1,6 @@
-import { WORKSPACE_ID } from '../../packages/resource-wire.js'
+import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { createKnowledge } from './knowledge.js'
-import { hasRuntimeGrants, runtimeSeen } from './runtime-pool.js'
+import { runtimeSeen } from './runtime-pool.js'
 import { registration } from './git.js'
 import { invocationPolicy, visibleBot } from './bot-access.js'
 import { inventory, selectHarness } from './harnesses.js'
@@ -43,15 +43,12 @@ export function createCatalog(db, store, access) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS pairings (
       fingerprint TEXT PRIMARY KEY, project TEXT NOT NULL, projectName TEXT NOT NULL,
-      owner TEXT NOT NULL, expires INTEGER NOT NULL
+      owner TEXT NOT NULL, expires INTEGER NOT NULL, pairingId TEXT
     ) STRICT;
     CREATE TABLE IF NOT EXISTS devices (
       fingerprint TEXT PRIMARY KEY, project TEXT NOT NULL, device TEXT NOT NULL UNIQUE, seen INTEGER
     ) STRICT;
   `)
-  if (!db.query('PRAGMA table_info(pairings)').all().some(c => c.name === 'pairingId')) {
-    db.exec('ALTER TABLE pairings ADD COLUMN pairingId TEXT')
-  }
 
   function canPair(owner, project) {
     return project === WORKSPACE_ID
@@ -142,12 +139,23 @@ export function createCatalog(db, store, access) {
   // Resolve it exclusively from the current session, including for history,
   // folder lookups and idempotency receipts.
   const privateScope = user => 'private-documents:' + user.id
-  function privateDocuments(user) {
-    const scope = privateScope(user)
+  function documents(scope) {
     return {
       knowledge:store.all(scope,'knowledge'),
       knowledgeFolders:store.all(scope,'knowledge-folder'),
     }
+  }
+  const privateDocuments = user => documents(privateScope(user))
+  function workspaceDocuments(user) {
+    check(user,'请先登录。',401)
+    return {projectId:null,...documents(WORKSPACE_SCOPE),knowledgeActivity:knowledge.activity(WORKSPACE_SCOPE)}
+  }
+  // Sharing a document grants no project rights. The namespace is derived
+  // from the route and only the authenticated author can change a comment.
+  function workspaceDocument(user, path, data) {
+    check(user,'请先登录。',401)
+    check(data.projectId == null && !data.private,'请核对文档所属范围。')
+    return knowledge.command({projectId:WORKSPACE_SCOPE,user,permissions:['view','dispatch','manage']},path,data)
   }
   function privateDocument(user, path, data) {
     check(user,'请先登录。',401)
@@ -157,9 +165,9 @@ export function createCatalog(db, store, access) {
   function snapshot(project, manage, userId) {
     const dispatch = access.allowed(userId, project, 'dispatch')
     const seen = runtimeSeen(db,project)
-    const imported = new Map(hasRuntimeGrants(db) ? db.query(`SELECT json_extract(pin.value,'$.id') id, g.kind FROM resource_grants g, json_each(g.refs) pin
-      WHERE g.target=? AND g.revokedAt IS NULL`).all(project).map(s=>[s.id,s.kind]) : [])
-    const readOnly = new Set(manage && hasRuntimeGrants(db) ? db.query(`SELECT r.id FROM workspace_resources r
+    const imported = new Map(db.query(`SELECT json_extract(pin.value,'$.id') id, g.kind FROM resource_grants g, json_each(g.refs) pin
+      WHERE g.target=? AND g.revokedAt IS NULL`).all(project).map(s=>[s.id,s.kind]))
+    const readOnly = new Set(manage ? db.query(`SELECT r.id FROM workspace_resources r
       JOIN resource_grants g ON g.resourceId=r.id WHERE g.target=? AND g.direct=1 AND g.revokedAt IS NULL AND r.owner<>?`)
       .all(project,userId).map(r=>r.id) : [])
     const bots = store.all(project,'bot').filter(bot=>!bot.revoked).map(bot=>visibleBot(bot,manage,userId,dispatch))
@@ -250,7 +258,7 @@ export function createCatalog(db, store, access) {
     return store.put(p,kind,bot)
   }
 
-  return { pair, register, authenticate, refresh, snapshot, manage, invalidatePairings, privateDocument, privateDocuments }
+  return { pair, register, authenticate, refresh, snapshot, manage, invalidatePairings, privateDocument, privateDocuments, workspaceDocument, workspaceDocuments }
 }
 
 export function defineBot(access,board,prior,data,device,resolve) {

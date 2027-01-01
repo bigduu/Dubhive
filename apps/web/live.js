@@ -1,3 +1,4 @@
+import { contextParams } from "./workspace-context.js"
 import { button, h, hint, icon } from "./ui.js"
 import { popup } from "./popup.js"
 
@@ -96,12 +97,12 @@ export function updateFeeds(board) {
 // relevant live regions, preserving the editor, scroll position and drag target.
 export function subscribe(current, refresh) {
   const b = current()
-  if (!b?.projectId || !window.EventSource) return disconnect()
+  if (!b?.user || !window.EventSource) return disconnect()
   const scope = b.user.id + "/" + b.projectId
   if (key === scope) return
   disconnect()
   key = scope
-  const source = stream = new EventSource("/api/events?project=" + encodeURIComponent(b.projectId))
+  const source = stream = new EventSource("/api/events?" + new URLSearchParams(contextParams(b.projectId)))
   source.onopen = () => { if (stream === source) signal(true) }
   source.onerror = () => { if (stream === source) signal(false) }
   source.addEventListener("revoked", () => {

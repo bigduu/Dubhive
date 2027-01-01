@@ -111,3 +111,7 @@
   .kb-slide.kb-next { opacity: 0; }
   .kb-backdrop { mask-image: linear-gradient(#000,transparent 14%); }
 }
+
+.kb-visibility { gap: 6px; font-size: 12px; color: var(--muted); }
+.kb-visibility .icon { width: 15px; height: 15px; flex: none; }
+.kb-visibility .hint { font-size: inherit; margin: 0; }

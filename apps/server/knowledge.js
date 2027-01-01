@@ -1,15 +1,13 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { createKnowledgeComments } from './knowledge-comments.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 
-// Keep only the latest note in the board and dispatch model. A pre-history
-// installation can recover its current revision, never fabricate older ones.
+// Store the latest revision in the board and every revision in its own scope.
 export function createKnowledge(db,store) {
   db.exec(`CREATE TABLE IF NOT EXISTS knowledge_versions (
     project TEXT NOT NULL, document TEXT NOT NULL, revision INTEGER NOT NULL,
     body TEXT NOT NULL, PRIMARY KEY(project,document,revision)
-  ) STRICT;
-  INSERT OR IGNORE INTO knowledge_versions
-    SELECT project,id,json_extract(body,'$.revision'),body FROM entities WHERE kind='knowledge';`)
+  ) STRICT`)
   const comments = createKnowledgeComments(db,store)
   const append = db.query('INSERT INTO knowledge_versions VALUES (?,?,?,?)')
   const version = db.query('SELECT body FROM knowledge_versions WHERE project=? AND document=? AND revision=?')
@@ -29,6 +27,9 @@ export function createKnowledge(db,store) {
     const folder = path === 'knowledge/folders'
     const kind = folder ? 'knowledge-folder' : 'knowledge'
     const prior = data.id == null ? null : store.get(p,kind,data.id)
+    if (p===WORKSPACE_SCOPE && prior) {
+      check(prior.ownerId===user.id || user.admin,'只有创建者或工作区管理员能修改共享文档或文件夹。',403)
+    }
     if (prior) current(prior.revision,data.revision)
     else check(data.revision == null,'新建时无需指定版本。')
     const key = prior?.id ?? id()
@@ -46,6 +47,7 @@ export function createKnowledge(db,store) {
       cursor = store.get(p,'knowledge-folder',cursor).folderId
     }
     const row = {id:key,revision:(prior?.revision ?? 0)+1,title,folderId:parentId,editor:user.name,updatedAt:now()}
+    if (p===WORKSPACE_SCOPE) Object.assign(row,{projectId:null,ownerId:prior?.ownerId ?? user.id})
     if (folder) {
       check(!store.all(p,kind).some(v=>v.id!==key && v.folderId===parentId && v.title===title),'此位置已有同名文件夹。',409)
     } else {

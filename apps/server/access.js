@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from "../../packages/resource-wire.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createProjectProfiles } from "./projects.js";
 import { createMembership } from "./membership.js";
@@ -62,7 +63,8 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS access_users (
       id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-      passwordHash TEXT NOT NULL, admin INTEGER NOT NULL CHECK(admin IN (0,1))
+      passwordHash TEXT NOT NULL, admin INTEGER NOT NULL CHECK(admin IN (0,1)),
+      disabled INTEGER NOT NULL DEFAULT 0, authRevision INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE TABLE IF NOT EXISTS access_sessions (
       digest TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES access_users,
@@ -93,10 +95,6 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     ) STRICT;
   `);
 
-  const columns = db.query("PRAGMA table_info(access_users)").all();
-  for (const col of ["disabled", "authRevision"]) {
-    if (!columns.some(c => c.name === col)) db.exec("ALTER TABLE access_users ADD COLUMN " + col + " INTEGER NOT NULL DEFAULT 0");
-  }
   db.exec(`CREATE TEMP VIEW IF NOT EXISTS access_effective_roles AS
     SELECT g.projectId, u.id AS userId, g.role FROM access_grants g
       JOIN access_users u ON g.subjectType='user' AND g.subjectId=u.id AND NOT u.disabled
@@ -105,6 +103,11 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       JOIN access_members m ON g.subjectType='team' AND g.subjectId=m.teamId
       JOIN access_users u ON u.id=m.userId AND NOT u.disabled
       WHERE g.role<>'owner'`);
+  // A workspace membership is never a project grant. Only ticket operations
+  // use this view (including the assignee cleanup on membership changes).
+  db.exec(`CREATE TEMP VIEW IF NOT EXISTS access_ticket_roles AS
+    SELECT projectId,userId,role FROM access_effective_roles
+    UNION ALL SELECT '${WORKSPACE_SCOPE}',id,'dispatcher' FROM access_users WHERE NOT disabled`);
   const projectProfiles = createProjectProfiles(db);
   const membership = createMembership(db, {
     allowed, requireUser, grant, signIn, sessionResponse, record, permissionsChanged, nameOf, validatePassword, passwordOptions,
@@ -188,6 +191,10 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
 
   function permissionsFor(userId, projectId) {
     if (typeof userId !== "string" || typeof projectId !== "string") return [];
+    if (projectId === WORKSPACE_SCOPE) {
+      return db.query("SELECT 1 FROM access_users WHERE id=? AND NOT disabled").get(userId)
+        ? ["view", "dispatch", "review"] : [];
+    }
     const paths = db.query("SELECT role FROM access_effective_roles WHERE userId=? AND projectId=?").all(userId, projectId);
     return roles.get("owner").filter(permission => paths.some(path => roles.get(path.role).includes(permission)));
   }
@@ -223,7 +230,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       if (userId) teams.get(id).memberIds.push(userId);
     }
     return { setup: false, user, users, teams: [...teams.values()], projects, projectId, permissions, grants,
-      profiles, ...projectProfiles.details(projectId, manager), ...(user.admin && { invitations: membership.pending(user) }) };
+      profiles, ...projectProfiles.details(projectId === WORKSPACE_SCOPE ? null : projectId, manager), ...(user.admin && { invitations: membership.pending(user) }) };
   }
 
   function team(user, data) {
@@ -295,6 +302,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
         return Response.json({ id, name });
       }
       const [, id, action] = route;
+      if (id === WORKSPACE_SCOPE) fail(404, "未找到项目");
       const rights = permissionsFor(user.id, id);
       if (!rights.length) fail(404, "未找到项目");
       if (!rights.includes("manage")) fail(403, "仅项目管理员可以修改项目或授权");

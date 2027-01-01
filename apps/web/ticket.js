@@ -10,17 +10,13 @@ import { ticketActivity } from "./ticket-activity.js"
 import { artifactShortcut, ticketArtifacts } from "./artifacts.js"
 import { squadOrigin } from "./squad.js"
 import { ticketWait } from "./ticket-wait.js"
+import { ticketDestination, unscoped } from "./workspace-context.js"
 
+export { ticketUrl } from "./workspace-context.js"
 export const issueCode = code
 
-export function ticketUrl(row) {
-  const url = new URL(location.href)
-  url.search = new URLSearchParams({ project: row.projectId, view: "ticket", ticket: row.id })
-  return url
-}
-
 export function ticketHeader(ctx, ticket, toggle, panelButton) {
-  const project = ctx.board.projects.find(p => p.id === ctx.board.projectId)
+  const project = ticketDestination(ctx.board)
   const follow = tool(ticket.subscribed?"取消订阅":"订阅工单","bell",()=>ctx.save({
     path:"tickets/"+encodeURIComponent(ticket.id)+"/follow",data:{subscribed:!ticket.subscribed},
     success:ticket.subscribed?"已取消订阅":"已加入「已订阅」视图",
@@ -35,13 +31,14 @@ export function ticketHeader(ctx, ticket, toggle, panelButton) {
     }
   }, "copy-ticket")
   return [toggle, tool("返回上一页", "back", ctx.goBack, "return-ticket"),
-    button(h("span", "truncate", project.name), "folder", () => ctx.navigate("overview"), "crumb-project"),
-    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), follow, copy, panelButton]
+    button(h("span", "truncate", project.name), "folder", () => ctx.navigate(unscoped(project.id) ? "issues" : "overview"), "crumb-project"),
+    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), !unscoped(project.id) && agents(ctx), follow, copy, panelButton]
 }
 
 export function ticketProperties(ctx, ticket) {
   const { board: b } = ctx
-  const p = b.projects.find(p => p.id === b.projectId)
+  const shared = unscoped(b.projectId)
+  const p = ticketDestination(b)
   const goal = b.goals.find(g => g.id === ticket.goalId)
   const current = b.assignments.find(a => a.id === ticket.assignmentId)
   const human = current?.kind === "human"
@@ -58,7 +55,7 @@ export function ticketProperties(ctx, ticket) {
     else if (select) select.focus()
     else document.querySelector("#dispatch-agent")?.click()
   }
-  const canAssign = ticket.canEdit && ticket.acceptance && !ticket.blockedBy?.length && (ctx.can("manage") || bindings(b).size > 0)
+  const canAssign = !shared && ticket.canEdit && ticket.acceptance && !ticket.blockedBy?.length && (ctx.can("manage") || bindings(b).size > 0)
   return h("aside", "properties issue-side",
     h("h2", "", "属性"),
     item("状态", h("span", "row", h("i", "point " + ticket.status), ticketState(b, ticket))),
@@ -68,16 +65,17 @@ export function ticketProperties(ctx, ticket) {
     edit("截止日期", "dueDate", due(ticket) ?? "未设置"),
     edit("标签", "labels", h("span", { className:"truncate", title:ticket.labels?.join("，") }, ticket.labels?.join("，") || (ticket.canEdit?"添加标签":"无"))),
     human ? item("提交人", h("span", "truncate", current.submitterName)) :
-    item("智能体", current ? link(current.botName, "bot", "bots","agent",current.botId) : canAssign ?
+    !shared && item("智能体", current ? link(current.botName, "bot", "bots","agent",current.botId) : canAssign ?
       button("未分配", "bot", assign, "resource unassigned")
       : "未分配"),
-    item("项目", link(p.name, "folder", "overview")),
+    item("项目", shared ? p.name : link(p.name, "folder", "overview")),
+    shared && item("可见范围", "工作空间所有成员"),
     (b.ticketFields || []).map(f=>edit(f.name,f.id,h("span",{className:"truncate", title:ticket.attributes?.[f.id]}, ticket.attributes?.[f.id] || "未设置"))),
     artifactShortcut(ctx, ticket),
     current?.squad ? item("小队", h("span","truncate",current.squad.name+" · v"+current.squad.revision)) : null,
     current?.autonomy ? item("交付方式","队长自动拆单") : human ? item("交付方式", "人工交付") :
-      item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
-    ticket.canEdit ? edit("目标", "goalId", h("span", "truncate", goal?.title || "未归类"))
+      !shared && item("工作流", button(h("span", "truncate", projectPlan(b, ticket.id)?.name ?? (ticket.status === "backlog" ? "跟随项目" : "单个智能体")), "workflow", () => workflow(ctx, ticket.id), "resource", "issue-workflow")),
+    shared ? null : ticket.canEdit ? edit("目标", "goalId", h("span", "truncate", goal?.title || "未归类"))
       : item("目标", goal ? link(goal.title, "target", "goals") : "未归类"),
     current?.deviceName && item("执行设备", link(current.deviceName, "device", "devices","device",current.deviceId)),
     (current?.machine || current?.git) && item("执行位置", executionLocation(current)),
@@ -120,7 +118,7 @@ export function ticketPage(ctx, ticket) {
   }
   const fail = h("p", { className: "error", role: "alert", hidden: true })
   const fields = h("fieldset", "", h("h1", "", ticket.title),
-    ticketWait(ctx, ticket),
+    !unscoped(ctx.board.projectId) && ticketWait(ctx, ticket),
     h("section", "issue-fields", config.fields),
     family(ctx,ticket),
     ticketArtifacts(ctx, ticket),

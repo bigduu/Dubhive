@@ -1,5 +1,6 @@
 import { choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
 import { fieldInputs, readFields } from "./ticket-fields.js"
+import { unscoped } from "./workspace-context.js"
 import { deadline } from "./deadline.js"
 import { priorities, priority } from "./project-profile.js"
 import { createDispatch } from "./create-dispatch.js"
@@ -10,7 +11,7 @@ export const code = ticket => "D-" + String(ticket.number).padStart(3, "0")
 export function triageDecision(ticket, decision) {
   return { path: "tickets/" + encodeURIComponent(ticket.id) + "/triage",
     data: { version: ticket.version, operationId: crypto.randomUUID(), decision },
-    success: decision === "return" ? "已送回待分配" : "已移出待分配，保留在原看板列" }
+    success: decision === "return" ? "已送回待分配" : "已移出待分配，留在待办" }
 }
 
 // Retries in the same editor reuse an operation ID only for an unchanged command.
@@ -59,7 +60,7 @@ function dependencies(board, ticket) {
   const contents = filterBox("搜索工单编号或标题", list)
   contents[0].onkeydown = event => { if (event.key === "Enter") event.preventDefault() }
   return h("details", "dependency-picker", h("summary", "", icon("workflow"), "前置工单", count, icon("chevron")),
-    hint("勾选的工单全部通过验收后，才可派工或提交人工交付。"), contents)
+    hint("勾选的工单全部通过验收后，才可继续交付。"), contents)
 }
 
 function compose(form, save) {
@@ -96,7 +97,8 @@ export function editTicket(ctx, ticket, options = {}) {
   if (!editor) return
   const { title, description, acceptance } = text
   const { owner, priority, dueDate, message, plan, more, prior } = editor.controls
-  ctx.dialog({ ...editor, fields: [ticket ? [title, description] : [description, title], acceptance, message,
+  ctx.dialog({ ...editor, fields: [unscoped(ctx.board.projectId) && hint("无项目 · 工作空间所有成员可见"),
+    ticket ? [title, description] : [description, title], acceptance, message,
     h("div", "ticket-edit-grid", owner, priority, dueDate), plan, more, prior] })
 }
 
@@ -105,7 +107,8 @@ export function editTicket(ctx, ticket, options = {}) {
 export function ticketEditor(ctx, ticket, text, options = {}) {
   const { board, filters } = ctx
   const command = receipt()
-  const manual = (board.boardColumns ?? []).filter(c => c.stage === "backlog" && !c.hidden)
+  const workspace = unscoped(board.projectId)
+  const manual = workspace ? [] : (board.boardColumns ?? []).filter(c => c.stage === "backlog" && !c.hidden)
   const owners = (board.members ?? []).map(m => [m.id, m.name])
   if (ticket?.assigneeId && !owners.some(([id]) => id === ticket.assigneeId))
     owners.push([ticket.assigneeId, (ticket.assigneeName || "原负责人") + "（已无权限）"])
@@ -113,7 +116,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const owner = select("负责人", "assigneeId", [["", ticket && !ticket.needsTriage && !ticket.assigneeId
     ? "未指派" : "未指派 · 待分配"], ...owners], ticket?.assigneeId ?? options.assigneeId ?? "", false)
   const mode = board.triageSettings?.mode
-  const automatic = !ticket && (mode === "auto" || mode === "suggest")
+  const automatic = !workspace && !ticket && (mode === "auto" || mode === "suggest")
   const message = automatic && h("div", "routing-notice", icon("triage"),
     hint(board.triageSettings.problem ? "分配助手需要重新配置，未指派工单将等候手动分配。" : mode === "auto"
       ? "留空负责人将触发自动" + (board.triageSettings.categorizes ? "分类和" : "") + "分配，可能直接指派成员或启动智能体、工作流。"
@@ -125,6 +128,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const save = submit(ticket ? "保存更改" : "创建工单")
   save.id = "save-ticket"
   const {acceptance} = text
+  if (workspace) acceptance.lastChild.placeholder = "提交人工交付前必填，说明如何验收"
   const prior = dependencies(board, ticket)
   const byId = new Map(board.tickets.map(t=>[t.id,t]))
   const candidates = board.tickets.filter(t=>{
@@ -138,12 +142,12 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const planning = h("div","ticket-edit-grid",
     field("开始日期","startDate",{type:"date",value:ticket?.startDate,optional:true}), ticket && dueDate,
     field("标签","labels",{value:ticket?.labels?.join("，"),optional:true,placeholder:"用逗号分隔",maxLength:328}),
-    select("所属目标","goalId",[["","未归类"],...board.goals.map(g=>[g.id,g.title])],goalId ?? "",false),
+    !workspace && select("所属目标","goalId",[["","未归类"],...board.goals.map(g=>[g.id,g.title])],goalId ?? "",false),
     !ticket && manual.length>0 && select("放入列","columnId",manual.map(c=>[c.id,c.name]),options.columnId ?? "backlog"),
     candidates.length>0 && parent, fieldInputs(board,ticket))
   const more = ticket ? planning : h("details",{className:"ticket-option",open:!!(options.parentId || options.columnId || goalId)},
-    h("summary","",icon("calendar"),"更多属性",h("span","","开始日期、标签、目标与关联"),icon("chevron")),planning)
-  const dispatch = !ticket && createDispatch(board, owner, acceptance, save, prior)
+    h("summary","",icon("calendar"),"更多属性",h("span","",workspace ? "开始日期、标签与关联" : "开始日期、标签、目标与关联"),icon("chevron")),planning)
+  const dispatch = !ticket && !workspace ? createDispatch(board, owner, acceptance, save, prior) : null
   if (options.botId) {
     if (!dispatch || !Array.from(owner.lastChild.options).some(o => o.value === "bot:" + options.botId))
       return ctx.toast("当前智能体暂时无法接单，请检查执行设备和项目接单设置。")
@@ -198,6 +202,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
       const values = Object.fromEntries(data)
       readFields(board,ticket,values)
       for (const key of ["goalId", "assigneeId", "dueDate", "startDate", "parentId"]) values[key] ||= null
+      if (workspace) delete values.goalId
       values.labels = [...new Set(values.labels.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
       values.dependencyIds = data.getAll("dependencyIds")
       if (ticket) {
@@ -213,7 +218,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
           success: "已更新工单" }
       }
       if (!values.title.trim()) delete values.title
-      values.routingRevision = board.triageSettings?.revision
+      if (!workspace) values.routingRevision = board.triageSettings?.revision
       dispatch?.apply(values)
       const success = values.dispatch ? "已创建工单并派工" : values.assigneeId || automatic ? "工单已创建" : "已创建工单，进入待分配收件箱"
       return { ...command("tickets", values), success }

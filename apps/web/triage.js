@@ -1,5 +1,6 @@
 import { button, empty, h, hint, icon, stamp, submit } from "./ui.js"
 import { code, due, editTicket, receipt, triageDecision } from "./ticket-edit.js"
+import { scopeActions, ticketDestination, ticketDestinations, unscoped } from "./workspace-context.js"
 import { picker } from "./triage-picker.js"
 import { priorities, priority } from "./project-profile.js"
 import { detail } from "./work.js"
@@ -53,7 +54,8 @@ function tags(ticket, tickets, changed) {
 
 function distribute({ ctx, ticket }) {
   const b = ctx.board
-  const project = b.projects.find(p => p.id === b.projectId)
+  const shared = unscoped(b.projectId)
+  const project = ticketDestination(b)
   const column = b.workIndex.find(t => t.id === ticket.id)?.columnName ?? "待办"
   const command = receipt()
   const path = "tickets/" + encodeURIComponent(ticket.id)
@@ -92,9 +94,9 @@ function distribute({ ctx, ticket }) {
     className:"triage-dialog",
     fields:[h("h3","triage-subject", ticket.title),
       h("div","triage-properties",person,level), field,
-      h("div","triage-choice",hint(!ticket.acceptance ? "派给智能体前需补充验收标准。" :
+      !shared && h("div","triage-choice",hint(!ticket.acceptance ? "派给智能体前需补充验收标准。" :
         blocked ? "前置工单验收后可派给智能体。" : "选择智能体或工作流，预览后派工。"),agent),
-      hint("保存分类后仍可分配。选择「留在待办」会移出队列，保留原看板列。"),
+      hint(shared ? "工作空间所有成员可见。选择「留在待办」会移出待分配队列。" : "保存分类后仍可分配。选择「留在待办」会移出队列，保留原看板列。"),
       ["queued","running","suggested"].includes(b.routing?.[ticket.id]?.status) &&
         hint("保存改动会接管当前的智能分配。")],
     actions:[confirm,defer], init: () => queueMicrotask(update),
@@ -104,8 +106,8 @@ function distribute({ ctx, ticket }) {
       const fields = { version:ticket.version, priority:level.lastChild.value, labels:values() }
       const assigneeId = person.lastChild.value
       if (action === "defer" && !assigneeId) return {
-        ...command(path + "/triage", { ...fields, decision:"defer" }), success:"已保存分类并保留在原看板列" }
-      if (action === "route" && !assigneeId) {
+        ...command(path + "/triage", { ...fields, decision:"defer" }), success:shared ? "已保存分类并留在待办" : "已保存分类并保留在原看板列" }
+      if (!shared && action === "route" && !assigneeId) {
         if (!edited()) { next(ctx); return }
         return { ...command(path + "/edit", fields), success:"已保存分类", reopen:next }
       }
@@ -128,17 +130,18 @@ export function triageKey(event, page) {
 
 export function triageList(ctx, loadProject) {
   const { board: b } = ctx
-  const projects = b.projects.filter(p => b.projectActions[p.id].dispatch)
+  const projects = ticketDestinations(b).filter(p => scopeActions(b,p.id)?.dispatch)
+  const filterKey = p => p.id ?? "without"
   const scope = ctx.filters.triageScope ??= {}
-  if (!projects.some(p => p.id === scope.project)) delete scope.project
-  const shown = projects.filter(p => !scope.project || p.id === scope.project)
-  const managed = shown.filter(p => b.projectActions[p.id].manage)
+  if (!projects.some(p => filterKey(p) === scope.project)) delete scope.project
+  const shown = projects.filter(p => !scope.project || filterKey(p) === scope.project)
+  const managed = shown.filter(p => scopeActions(b,p.id)?.manage)
   const inScope = new Set(shown.map(p => p.id))
   const pending = (b.triage ?? []).filter(t => inScope.has(t.projectId))
   const deferred = b.workIndex.filter(t => inScope.has(t.projectId) && t.status === "backlog" &&
     !t.assigneeId && !t.needsTriage)
   const items = scope.deferred ? deferred : pending
-  const projectMenu = picker("筛选项目", "triageProject", [["", "全部项目"], ...projects.map(p => [p.id, p.name])],
+  const projectMenu = picker("筛选项目", "triageProject", [["", "全部项目"], ...projects.map(p => [filterKey(p), p.name])],
     scope.project ?? "", projects.length > 5)
   projectMenu.onchange = () => { scope.project = projectMenu.lastChild.value; ctx.redraw() }
   function queue(label, rows, isDeferred) {
@@ -188,7 +191,7 @@ export function triageList(ctx, loadProject) {
     return h("div", { className: "triage-row", "data-triage": row.id },
       priority(row.priority), open,
       button("指派给我", "person", mine, "quiet"), button("分配", "group", run(distribute), "light"),
-      routingRun(row.routing, row.routingMode,
+      !unscoped(row.projectId) && routingRun(row.routing, row.routingMode,
         run(({ ctx, ticket }, decision) => routingAction(ctx, ticket, decision, row.routing)), !row.hasAcceptance))
   }
 
@@ -197,8 +200,8 @@ export function triageList(ctx, loadProject) {
       queue("待分配", pending, false), queue("留在待办", deferred, true),
       h("span","grow"),projectMenu,settings),
     h("div","triage-intro",
-      hint(scope.deferred ? "这些工单仍在项目 Backlog，可送回待分配。" :
-        "来自项目 Backlog 的未指派工单。先整理标签和优先级，再分配给成员、智能体或工作流。"),
+      hint(scope.deferred ? "这些工单仍在待办，可送回待分配。" :
+        "先整理标签和优先级，再分配给成员。项目工单还可交给智能体或工作流。"),
       h("small","",h("kbd","","J"),h("kbd","","K"),"上下选择")),
     !items.length && empty("triage",scope.deferred ? "没有暂缓分配的工单" : "没有待分配的工单",
       !projects.length ? "这里只显示你有派工权限的项目。" :
@@ -208,7 +211,7 @@ export function triageList(ctx, loadProject) {
       const rows = groups.get(p.id)
       return rows.length > 0 && h("section","triage-project",
         h("h2","",icon("folder"),h("span","truncate",p.name),h("small","",rows.length),
-          h("span","grow"),button("项目看板","board",()=>ctx.activate(p.id,"board"),"quiet")),
+          h("span","grow"),!unscoped(p.id) && button("项目看板","board",()=>ctx.activate(p.id,"board"),"quiet")),
         rows.sort(compare).map(entry))
     }))]
 }

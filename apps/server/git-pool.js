@@ -19,10 +19,6 @@ export function gitPool(db,store) {
   db.exec(`CREATE TABLE IF NOT EXISTS client_repositories (
     device TEXT PRIMARY KEY, manifest TEXT NOT NULL CHECK(json_valid(manifest))
   ) STRICT`)
-  // Older versions duplicated the legacy checkout on the workspace runtime.
-  // The direct project projection already has the pinned registration.
-  db.exec(`UPDATE workspace_resources SET body=json_set(json_remove(body,'$.git'),'$.legacyGit',json('true'))
-    WHERE kind='runtime' AND json_type(body,'$.git')='object'`)
   const lookup=db.query('SELECT manifest FROM client_repositories WHERE device=?')
   const bindings=db.query(`SELECT g.device,g.target,g.binding,e.body
     FROM resource_grants g JOIN entities e ON e.project=g.target AND e.kind='device' AND e.id=g.binding

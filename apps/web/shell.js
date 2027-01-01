@@ -20,7 +20,7 @@ export const workspace = {
 }
 const code = row => "D-" + String(row.number).padStart(3, "0")
 const point = row => h("span", { className: "point " + row.status, title: phases[row.status] })
-const projectNames = b => new Map(b.projects.map(p => [p.id, p.name]))
+const projectNames = b => new Map(b.projects.map(p => [p.id, p.name])).set(null,"无项目")
 
 export function navigation(text, glyph, action, active) {
   const el = button(text, glyph, action, "nav-link")
@@ -79,7 +79,7 @@ export function workList(ctx,topbar) {
 function tree(ctx, project) {
   const { board: b, activate, openTicket } = ctx
   const groups = new Map(b.projects.map(p => [p.id, []]))
-  for (const item of b.workIndex) groups.get(item.projectId).push(item)
+  for (const item of b.workIndex) groups.get(item.projectId)?.push(item)
   const expanded = ctx.filters.expanded ??= new Set()
   return b.projects.map(p => {
     const rows = groups.get(p.id)

@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { squadAutonomy } from './squad-autonomy.js'
 import { createTickets, needsTriage } from './tickets.js'
 import { createSubscriptions, personalFlags } from './subscriptions.js'
@@ -222,14 +223,17 @@ export function createWork(db, store, access, workflows, rules) {
 
   function portfolio({ user, projects, projectId }, ticketActions) {
     const ciBlocked = {}, stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
-    let selectedRouting = {}
-    for (const { id } of projects) {
-      projectActions[id] = {
+    let selectedRouting = {}, workspaceActions
+    for (const context of [null, ...projects]) {
+      const id = context?.id ?? WORKSPACE_SCOPE
+      const actions = {
         dispatch: access.allowed(user.id, id, 'dispatch'),
         manage: access.allowed(user.id, id, 'manage'),
       }
+      if (context) projectActions[id] = actions
+      else workspaceActions = actions
       const canReview = access.allowed(user.id, id, 'review')
-      const { routing: routes, mode } = routing.projection(id, projectActions[id].dispatch, user.id)
+      const { routing: routes, mode } = routing.projection(id, actions.dispatch, user.id)
       if (id === projectId) selectedRouting = routes
       const rows = indexed.all(user.id, id)
       const { boardColumns } = columns.snapshot(id)
@@ -242,12 +246,12 @@ export function createWork(db, store, access, workflows, rules) {
         const columnId = laneOf(row, boardColumns)
         const classification = { columnId, columnName: boardColumns.find(c => c.id === columnId)?.name,
           priority: row.priority ?? 'none', labels: row.labels ? JSON.parse(row.labels) : [] }
-        const item = { projectId: id, id: row.id, number: row.number, title: row.title, status: row.status,
+        const item = { projectId: context?.id ?? null, id: row.id, number: row.number, title: row.title, status: row.status,
           updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
         if (row.workflowRun && rules.gated(id,row.id,row.workflowRun)) ciBlocked[row.id] = true
-        const triageNeeded = projectActions[id].dispatch && needsTriage(row)
+        const triageNeeded = actions.dispatch && needsTriage(row)
         if (triageNeeded) {
-          triage.push({ projectId: id, id: row.id, number: row.number, title: row.title, version: row.version,
+          triage.push({ projectId: context?.id ?? null, id: row.id, number: row.number, title: row.title, version: row.version,
             ...(mode !== 'off' && { routingMode: mode }), ...(routes[row.id] && { routing: routes[row.id] }),
             updatedAt: row.updatedAt, ...classification, dueDate, hasAcceptance: !!row.hasAcceptance })
         }
@@ -274,20 +278,21 @@ export function createWork(db, store, access, workflows, rules) {
         if (item.status === 'running') counts.running++
         if (item.status === 'review' && (row.pendingReview || !ciBlocked[row.id])) {
           counts.review++
-          if (canReview && completedAt && (!handler || interrupted || handler.memberId === user.id)) reviews.push({ projectId: id, id: item.id, title: item.title,
+          if (canReview && completedAt && (!handler || interrupted || handler.memberId === user.id)) reviews.push({ projectId: item.projectId, id: item.id, title: item.title,
             number: item.number, ...human, botName: item.botName, ...(handler && {humanStage:handler.name}), generation, completedAt })
         }
       }
-      stats[id] = counts
+      if (context) stats[id] = counts
     }
     workIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     triage.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     reviews.sort((a, b) => a.completedAt.localeCompare(b.completedAt))
-    return { ciBlocked, stats, reviews, workIndex, triage, projectActions, routing: selectedRouting }
+    return { ciBlocked, stats, reviews, workIndex, triage, projectActions, workspaceActions, routing: selectedRouting }
   }
 
   function createTicket({ projectId: p, user, boardColumns, manualIntake, squadPlanId }, input) {
     const target = initialDispatch(input)
+    check(!target || p !== WORKSPACE_SCOPE, '请在有授权的项目中派工。', 403)
     if (target) check(!controls.intake(p).paused, '项目已暂停接单，请恢复后再创建并派工。', 409)
     const created = planning.save(p, user, input, null, manualColumn(boardColumns, input.columnId))
     if (!target) {

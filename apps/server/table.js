@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, distinct, field, id as newId, list, requireRole } from './data.js'
 
 // Run all edits within the same immediate transaction as a single-ticket write.
@@ -15,6 +16,8 @@ export function tableEdit(req, body, access, work, store, event) {
   const scopes = new Map()
   const seen = new Set()
   for (const row of rows) {
+    if (row?.projectId === null) row.projectId = WORKSPACE_SCOPE
+    else check(row?.projectId !== WORKSPACE_SCOPE, '工单上下文无效。')
     check(row && typeof row.id === 'string' && /^[a-zA-Z0-9-]{1,64}$/.test(row.id) &&
       typeof row.projectId === 'string' && row.projectId && Number.isSafeInteger(row.version) && row.version > 0, '工单或版本无效。')
     const { id, projectId } = row

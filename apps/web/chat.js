@@ -1,6 +1,6 @@
+import { contextRoot } from "./workspace-context.js"
 import { avatar, button, field, h, hint, icon, projectLabel, stamp, submit, tool, warning } from "./ui.js"
 import { picker as agentPicker } from "./triage-picker.js"
-import { showResource } from "./library.js"
 import { proposal } from "./agent-builder.js"
 import { bindings } from "./harnesses.js"
 import { execution } from "./live.js"
@@ -13,42 +13,49 @@ const limit = (text, n) => [...text].slice(0, n).join("")
 
 function ticketPreview(ctx, chat, turn) {
   const { board } = ctx
+  const workspace = chat.projectId === null
   const project = board.projects.find(p => p.id === board.projectId)
   const command = receipt()
   const title = limit(turn.summary.trim().split("\n")[0].replace(/^#+\s*/, ""), 160)
   const description = limit(turn.summary, 4000)
   let ticketId
   ctx.dialog({
-    eyebrow: project.name, title: "从回复创建工单",
+    eyebrow: workspace ? "工作空间 · 无项目" : project.name, title: "从回复创建工单",
     fields: [
-      hint("只有下面的内容会分享给项目成员。确认后，工单将按项目规则进入分配。"),
+      workspace ? warning("确认后，工作空间所有成员都能看到下面的工单内容。对话记录仍然仅你可见。")
+        : hint("只有下面的内容会分享给项目成员。确认后，工单将按项目规则进入分配。"),
       field("标题", "title", { value: title, maxLength: 160 }),
       field("说明", "description", { value: description, optional: true, rows: 6, maxLength: 4000 }),
       description !== turn.summary && hint("回复较长，仅填入前 4,000 字。请核对后再分享。"),
       field("验收标准", "acceptance", { optional: true, rows: 3, maxLength: 2000 }),
     ],
     actions: [submit("确认创建并分享", "plus")],
-    watch: next => [next.triageSettings?.revision, next.chats.find(c => c.id === chat.id)?.revision],
+    watch: next => workspace
+      ? next.personal.find(group => group.projectId === null)?.chats.find(c => c.id === chat.id)?.revision
+      : [next.triageSettings?.revision, next.chats.find(c => c.id === chat.id)?.revision],
     onSubmit(data) {
       return { ...command("chats/ticket", { chatId: chat.id, turnId: turn.id, ...Object.fromEntries(data),
-          confirm: true, routingRevision: board.triageSettings?.revision }),
-        after: result => { ticketId = result.id }, success: "已创建项目工单",
-        reopen: next => next.openTicket({ id: ticketId, projectId: board.projectId }) }
+          confirm: true, routingRevision: workspace ? undefined : board.triageSettings?.revision }),
+        after: result => { ticketId = result.id }, success: workspace ? "已创建无项目工单" : "已创建项目工单",
+        reopen: next => next.openTicket({ id: ticketId, projectId: workspace ? null : board.projectId }) }
     },
   })
 }
 
 function message(ctx, chat, turn) {
-  const ticket = turn.ticketId && ctx.board.tickets.find(t => t.id === turn.ticketId)
-  const draft = ctx.can("manage") && turn.status === "completed" && turn.summary && proposal(turn.summary)
+  const workspace = chat.projectId === null
+  const ticket = !workspace && turn.ticketId && ctx.board.tickets.find(t => t.id === turn.ticketId)
+  const draft = !workspace && ctx.can("manage") && turn.status === "completed" && turn.summary && proposal(turn.summary)
   const copy = tool("复制回复", "copy", async () => {
     try { await navigator.clipboard.writeText(turn.summary); ctx.toast("已复制回复") }
     catch { ctx.toast("无法访问剪贴板，请手动复制。") }
   })
-  const share = ticket
+  const share = workspace && turn.ticketId
+    ? button("查看工单", "tasks", () => ctx.openTicket({ id: turn.ticketId, projectId: null }), "quiet")
+    : ticket
     ? button(code(ticket) + " " + ticket.title, "tasks",
       () => ctx.openTicket({ id: ticket.id, projectId: ctx.board.projectId }), "quiet truncate")
-    : !turn.ticketId && ctx.can("dispatch") && turn.status === "completed" &&
+    : !turn.ticketId && (workspace || ctx.can("dispatch")) && turn.status === "completed" &&
       button("转为工单", "new", () => ticketPreview(ctx, chat, turn), "quiet")
   return h("article", "chat-turn",
     h("div", "chat-question", turn.inspect && h("small", "row", icon("pulse"), "项目巡检"), turn.message),
@@ -114,6 +121,8 @@ function historyPane(rows, state, selected, choose, personal, canStart) {
 function conversation(ctx, chat, state) {
   const host = h("div", { className: "chat-scroll", "aria-live": "polite" })
   const cache = state.history
+  const projectId = chat.projectId === null ? null : ctx.board.projectId
+  const route = contextRoot(projectId)
   const show = turns => {
     const log = h("div", "chat-width", turns.map(turn => message(ctx, chat, turn)))
     host.replaceChildren(log)
@@ -124,14 +133,14 @@ function conversation(ctx, chat, state) {
   host.onscroll = () => {
     if (host.isConnected) state.position = host.scrollHeight - host.clientHeight - host.scrollTop < 32 ? null : host.scrollTop
   }
-  if (cache?.id === chat.id && cache.projectId === ctx.board.projectId) {
+  if (cache?.id === chat.id && cache.projectId === projectId) {
     show(cache.turns)
     if (chat.revision === cache.revision && chat.progressSeq === cache.progressSeq) return host
   }
   else host.append(hint("正在读取对话…"))
-  ctx.api("/projects/" + ctx.board.projectId + "/chats/" + chat.id + "/read", {}).then(({ turns }) => {
+  ctx.api(route + "/chats/" + chat.id + "/read", {}).then(({ turns }) => {
     if (!host.isConnected) return
-    state.history = { projectId: ctx.board.projectId, id: chat.id, revision: chat.revision, progressSeq: chat.progressSeq, turns }
+    state.history = { projectId, id: chat.id, revision: chat.revision, progressSeq: chat.progressSeq, turns }
     show(turns)
   }).catch(error => {
     if (!host.isConnected) return
@@ -189,14 +198,10 @@ function unavailableAgent(ctx) {
       "新建智能体", () => ctx.libraryCreate("bot"))
   }
   if (only && !only.deviceId && library.canCreate) {
-    return panel("device", "智能体需要绑定运行时", "为「" + only.name + "」选择运行环境，授权给项目后即可对话。",
+    return panel("device", "智能体需要绑定运行时", "为「" + only.name + "」选择支持隔离工作目录的运行时，即可开始对话。",
       "绑定运行时", () => ctx.libraryCreate("bot", only))
   }
-  if (only && !only.grants.length && only.canShare && library.managers.length) {
-    return panel("folder", "智能体尚未授权给项目", "将「" + only.name + "」授权给你可以派工的项目，即可开始对话。",
-      "授权到项目", () => showResource(ctx, "bot", only.id, true))
-  }
-  return panel("lock", "暂无可用的对话智能体", "请确认智能体已绑定普通运行时，并检查项目授权和你的调用权限。",
+  return panel("lock", "暂无可用的对话智能体", "请为自己的智能体连接支持隔离工作目录的 Client，或检查项目智能体的调用权限。",
     "管理智能体", manage)
 }
 
@@ -235,14 +240,14 @@ export function personalPage(ctx) {
   const names = new Map(board.projects.map(p => [p.id, projectLabel(p, board.projects)]))
   const rows = [], bots = []
   for (const { projectId, chats, bots: agents, leadBotId, paused } of board.personal) {
-    const projectName = names.get(projectId)
+    const projectName = projectId === null ? "无项目" : names.get(projectId)
     for (const chat of chats) rows.push({ ...chat, projectId, projectName })
     for (const agent of agents) bots.push({ ...agent, projectId, projectName, lead: leadBotId === agent.id, paused })
   }
   const params = new URL(location.href).searchParams
   const id = params.get("chat")
   const project = params.get("project")
-  const chat = id && board.projectId === project && rows.find(c => c.id === id && c.projectId === project)
+  const chat = id && (!project || board.projectId === project) && rows.find(c => c.id === id && c.projectId === project)
   const target = chat && project + "/" + id
   if (state.target !== target) {
     state.target = target
@@ -251,12 +256,14 @@ export function personalPage(ctx) {
   }
   const allowed = new Set(board.personal.map(item => item.projectId))
   for (const [key, draft] of state.drafts) {
-    if (draft.projectId && !allowed.has(draft.projectId)) state.drafts.delete(key)
+    if (draft.projectId !== undefined && !allowed.has(draft.projectId)) state.drafts.delete(key)
   }
   if (state.botId && !bots.some(bot => agentKey(bot) === state.botId)) state.botId = ""
   if (!state.botId && bots.length && !state.drafts.get("new/")?.message) {
-    const preferred = bots.filter(bot => bot.lead)
-    state.botId = bots.length === 1 ? agentKey(bots[0]) :
+    const owned = bots.filter(bot => bot.projectId === null)
+    const choices = owned.length ? owned : bots
+    const preferred = choices.filter(bot => bot.lead)
+    state.botId = choices.length === 1 ? agentKey(choices[0]) :
       preferred.length === 1 ? agentKey(preferred[0]) : ""
   }
   return chatSurface(ctx, state, rows, bots, chat, true, id && !chat)
@@ -265,10 +272,11 @@ export function personalPage(ctx) {
 function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = false) {
   const { board } = ctx
   const key = personal ? agentKey : bot => bot.id
-  const selected = chat && personal ? agentKey({projectId:chat.projectId,id:chat.botId,revision:chat.botRevision}) :
-    chat?.botId ?? state.botId ?? board.leadBotId ?? bots[0]?.id
+  const selected = personal
+    ? (chat ? agentKey({projectId:chat.projectId,id:chat.botId,revision:chat.botRevision}) : state.botId ?? "")
+    : chat?.botId ?? state.botId ?? board.leadBotId ?? bots[0]?.id
   const bot = bots.find(b => key(b) === selected)
-  const project = personal ? chat?.projectId ?? bot?.projectId : board.projectId
+  const project = personal ? (chat || bot)?.projectId : board.projectId
   const can = personal ? !!board.personal.length : ctx.can("dispatch")
   const isLead = personal ? bot?.lead : board.leadBotId === selected && !!selected
   const draftId = chat ? project + "/" + chat.id : "new/" + selected
@@ -285,6 +293,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
       state.archived = false
       state.query = ""
       if (!personal) state.botId = null
+      else if (bots.some(b => b.projectId === null)) state.botId = ""
     }
     if (personal) return ctx.selectInHub(row?.projectId ?? null, "chat", row?.id ?? null)
     ctx.redraw()
@@ -305,18 +314,15 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     ctx.redraw()
   })
   history.hidden = !!state.collapsed
-  const picker = agentPicker("选择智能体", "chatAgent", [
-    ...(!bot ? [["", "选择智能体"]] : []),
-    ...bots.map(b => [key(b), personal ? [b.name, b.projectName, b.lead && "首选"].filter(Boolean).join(" · ") : b.name]),
-  ], bot ? selected : "", bots.length > 5)
-  picker.classList.add("chat-agent-picker")
-  const control = picker.lastChild
-  control.id = "chat-agent"
-  if (!bot) control.options[0].disabled = true
-  control.onchange = () => {
-    const id = control.value
-    // The unaddressed draft follows only the first explicit choice. A later
-    // change restores that recipient's own draft, including its inspect flag.
+  // An owned agent has one entry even when it is available in several projects.
+  // Someone else's grant stays project-bound and cannot open a private lane.
+  const workspaceBots = new Map(bots.filter(b => b.projectId === null).map(b => [b.id,b]))
+  const choices = bots.filter(b => !b.projectId || !workspaceBots.has(b.workspaceBotId))
+  const ownerBot = workspaceBots.get(bot?.workspaceBotId)
+  const contexts = ownerBot && bots.filter(b => b.workspaceBotId === ownerBot.id)
+  const select = id => {
+    // A message only follows its first explicit recipient. Changing context
+    // restores the other draft, including that project's inspect flag.
     if (personal && !selected && draft.message && !state.drafts.has("new/" + id)) {
       draft.projectId = bots.find(b => key(b) === id).projectId
       state.drafts.set("new/" + id, draft)
@@ -326,11 +332,27 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
     state.focus = true
     ctx.redraw()
   }
+  const picker = agentPicker("选择智能体", "chatAgent", [
+    ...(!bot ? [["", "选择智能体"]] : []),
+    ...choices.map(b => [key(b), [b.name, b.projectId && b.projectName, b.lead && "首选"].filter(Boolean).join(" · ")]),
+  ], bot ? key(ownerBot || bot) : "", choices.length > 5)
+  picker.classList.add("chat-agent-picker")
+  const control = picker.lastChild
+  control.id = "chat-agent"
+  if (!bot) control.options[0].disabled = true
+  control.onchange = () => select(control.value)
+  let contextPicker
+  if (!chat && contexts?.length > 1) {
+    const scope = agentPicker("项目上下文", "chatContext", contexts.map(b => [key(b), b.projectName]), selected, contexts.length > 5)
+    scope.classList.add("chat-agent-picker", "chat-context-picker")
+    scope.lastChild.onchange = () => select(scope.lastChild.value)
+    contextPicker = scope
+  }
   const lead = bot && button(isLead ? "我的首选" : "设为首选", "star", () =>
     ctx.save({ path: "chats/lead", data: { botId: isLead ? null : bot.id, operationId: crypto.randomUUID() },
-      success: isLead ? "已清除首选智能体" : "已设为项目首选智能体" }, project), "quiet chat-lead")
+      success: isLead ? "已清除首选智能体" : project === null ? "已设为首选智能体" : "已设为项目首选智能体" }, project), "quiet chat-lead")
   if (lead) {
-    lead.title = isLead ? "取消首选智能体" : "仅用于我在此项目的新对话"
+    lead.title = isLead ? "取消首选智能体" : project === null ? "仅用于我的无项目对话" : "仅用于我在此项目的新对话"
     lead.setAttribute("aria-pressed", String(isLead))
   }
   const update = (changes, after) => ctx.save({ path: "chats/update",
@@ -338,7 +360,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
   const head = h("header", "row chat-head", toggle,
     chat ? [h("strong", "truncate", chat.botName),
       personal && h("span", {className:"chat-scope truncate", title:chat.projectName}, chat.projectName)] :
-      bots.length ? picker : null,
+      bots.length ? [picker, contextPicker] : null,
     lead, h("span", "grow"),
     chat && tool(chat.pinned ? "取消置顶" : "置顶对话", chat.pinned ? "down" : "up",
       () => update({ pinned: !chat.pinned })),
@@ -361,7 +383,7 @@ function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = f
   inspect.setAttribute("aria-pressed", String(!!draft.inspect))
   const composer = h("form", "chat-compose",
     draft.inspect && hint("发送时附上最多 50 张未完成工单的编号、标题、状态和截止日期。"),
-    input, h("div", "row", bot && inspect,
+    input, h("div", "row", bot && project !== null && inspect,
       h("small", "grow truncate", bot ? [bot.projectName, bot.device.name, bot.harness.name].filter(Boolean).join(" · ") :
         "发送前请选择智能体"), send))
   input.oninput = () => {

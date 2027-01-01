@@ -78,27 +78,29 @@ export function documentsPage(ctx,topbar,rail) {
         p && h("small","truncate",projectLabel(p,board.projects))],null,()=>{
         ctx.menu(false)
         if (personal) mine.open(item.id)
-        else ctx.selectInHub(item.projectId,"doc",item.id)
+        else ctx.selectInHub(item.projectId ?? null,"doc",item.id)
       },"nav-link doc-shortcut")
       link.title = [item.title,p?.name].filter(Boolean).join(" · ")
-      if (isPrivate===personal && item.id===doc && (personal || p.id===board.projectId)) link.setAttribute("aria-current","page")
+      if (isPrivate===personal && item.id===doc && (personal || (item.projectId??null)===params.get("project"))) link.setAttribute("aria-current","page")
       return link
     })
-  const shared = recent(board.documents,false), own = recent([mine.data],true)
+  const shared = recent([board.workspaceDocuments],false)
+  const restricted = recent(board.documents,false)
+  const own = recent([mine.data],true)
   const root = personal=>{
     ctx.menu(false)
     if (personal) {mine.state.folder=null;mine.state.term="";return mine.open(null)}
     delete ctx.filters.documents
     ctx.selectInHub(null,"doc",null)
   }
-  const writable = board.projects.some(p=>board.projectActions[p.id].manage)
   ctx.filters.documents ??= {term:"",project:"",folder:null}
   const before = rail.scrollTop
   rail.replaceChildren(
     h("div","rail-head",h("strong","","知识库"),tool("收起导航","panel",()=>ctx.menu(false))),
     h("div","rail-label doc-section",button("工作区","book",()=>root(false),"quiet"),
-      writable && tool("新建项目文档","plus",()=>editor(ctx,null,false,null,null))),
-    ...(shared.length ? shared : [hint("还没有文档")]),
+      tool("新建工作区文档","plus",()=>editor(ctx,null,false,null,null))),
+    ...(shared.length ? shared : [hint("还没有工作区文档")]),
+    ...(restricted.length ? [h("div","rail-label doc-section","项目文档"),...restricted] : []),
     h("div","rail-label doc-section",button("仅自己","lock",()=>root(true),"quiet"),
       tool("添加私人文档","plus",()=>mine.create())),
     ...(own.length ? own : [hint("这里的文档仅你可见")]))

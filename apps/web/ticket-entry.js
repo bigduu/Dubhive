@@ -1,17 +1,20 @@
-import { button, h, hint, icon, projectLabel, tool } from "./ui.js"
+import { button, h, hint, icon, tool } from "./ui.js"
 import { picker } from "./triage-picker.js"
 import { ticketEditor, ticketText } from "./ticket-edit.js"
+import { loadedScope, scopeActions, ticketDestinations, contextParams, contextRoot, unscoped } from "./workspace-context.js"
 
-const eligible = b => b.projects.filter(p => b.projectActions[p.id]?.dispatch)
+const eligible = b => ticketDestinations(b).filter(p => scopeActions(b, p.id)?.dispatch)
+const valueFor = id => unscoped(id) ? "" : id
+const scopeFor = value => value === "" ? null : value
 const blank = { goals: [], tickets: [], devices: [], bots: [], workflows: [] }
 const portable = ["priority", "startDate", "dueDate", "labels"]
 
-export function workspaceTicket(ctx, initialProjectId, repeat = false) {
+export function workspaceTicket(ctx, initialProjectId = null, repeat = false) {
   const text = ticketText()
   const actor = ctx.board.user.id
   let projects = eligible(ctx.board)
-  const initial = projects.find(p => p.id === initialProjectId) ?? (projects.length === 1 ? projects[0] : null)
-  const project = picker("所属项目", "projectId", [["", "选择项目"]], "", true)
+  const initial = projects.find(p => p.id === initialProjectId)
+  const project = picker("所属项目", "projectId", [], "", true)
   const select = project.querySelector("select")
   const trigger = project.querySelector("button")
   trigger.prepend(icon("folder"))
@@ -28,7 +31,6 @@ export function workspaceTicket(ctx, initialProjectId, repeat = false) {
   text.title.lastChild.placeholder = "标题（留空时从描述提取）"
   text.description.lastChild.placeholder = "添加描述…"
   text.acceptance.lastChild.rows = 1
-  text.acceptance.lastChild.placeholder = "添加验收标准（派工时必填）"
   const writing = h("div", "entry-writing", text.title, text.description, text.acceptance)
   writing.oninput = () => {
     action.disabled = !text.title.lastChild.value.trim() && !text.description.lastChild.value.trim()
@@ -38,11 +40,12 @@ export function workspaceTicket(ctx, initialProjectId, repeat = false) {
   let form, editor, target, watchKey, serial = 0
 
   function choices(value) {
-    select.replaceChildren(new Option("选择项目", ""), ...projects.map(p => new Option(projectLabel(p, projects), p.id)))
-    select.options[0].hidden = true
-    select.value = value
+    const missing = new Option("重新选择项目", "missing")
+    missing.hidden = true
+    select.replaceChildren(...(value === undefined ? [missing] : []), ...projects.map(p => new Option(p.name, valueFor(p.id))))
+    select.value = valueFor(value) ?? "missing"
     trigger.title = select.selectedOptions[0].label
-    select.disabled = !projects.length
+    select.disabled = projects.length === 1 && select.value === ""
   }
 
   // Don't submit the previous destination while typing in the project search.
@@ -68,7 +71,9 @@ export function workspaceTicket(ctx, initialProjectId, repeat = false) {
     owner.lastChild.options[0].text = "未指派"
     priority.lastChild.options[0].text = "无优先级"
     priority.prepend(icon("levels"))
-    owner.lastChild.title = board ? "指派给成员、智能体或工作流" : "选择所属项目后可指派"
+    const shared = unscoped(board?.projectId)
+    owner.lastChild.title = shared ? "指派给工作空间成员" : "指派给成员、智能体或工作流"
+    text.acceptance.lastChild.placeholder = shared ? "添加验收标准（人工交付时必填）" : "添加验收标准（派工时必填）"
     assignee.replaceChildren(owner)
     controls.replaceChildren(priority, dueDate)
     scope.replaceChildren(...[message, plan, more, prior].filter(Boolean))
@@ -84,18 +89,22 @@ export function workspaceTicket(ctx, initialProjectId, repeat = false) {
       form.elements.assigneeId.disabled = form.elements.goalId.disabled = save.disabled = true
     }
     notice.replaceChildren()
+    if (shared) notice.append(h("span", "row hint", icon("group"), "工作空间所有成员可见"))
   }
 
   async function load(id) {
     const request = ++serial
     bind(null)
-    if (!id) return
-    notice.append(hint("正在读取项目设置…"))
+    if (id === undefined) {
+      notice.append(hint("原项目已不可用。请重新选择工单的可见范围。"))
+      return
+    }
+    notice.append(hint(unscoped(id) ? "正在读取工作空间…" : "正在读取项目设置…"))
     try {
-      const board = await ctx.api("/board?project=" + encodeURIComponent(id))
+      const board = await ctx.api("/board?" + new URLSearchParams(contextParams(id)))
       if (!form.isConnected || request !== serial) return
-      if (board.user?.id !== actor || board.projectId !== id || !board.permissions.includes("dispatch"))
-        throw Error("项目权限已变化。")
+      if (board.user?.id !== actor || !loadedScope(board, id) || !board.permissions.includes("dispatch"))
+        throw Error("工单权限已变化。")
       bind(board)
     } catch (err) {
       if (form.isConnected && request === serial)
@@ -103,46 +112,23 @@ export function workspaceTicket(ctx, initialProjectId, repeat = false) {
     }
   }
 
-  function firstProject() {
-    const name = h("input", { placeholder: "项目名称", maxLength: 100, "aria-label": "项目名称" })
-    const error = hint("")
-    const create = button("创建项目", "plus", async () => {
-      name.disabled = create.disabled = true
-      try {
-        const added = await ctx.api("/projects", { name: name.value.trim() })
-        if (!form.isConnected) return
-        if (!projects.some(p => p.id === added.id)) projects.push(added)
-        choices(added.id)
-        load(added.id)
-        ctx.refresh()
-      } catch (err) {
-        error.textContent = err.message
-        name.disabled = create.disabled = false
-      }
-    }, "light")
-    name.oninput = () => { create.disabled = !name.value.trim() }
-    name.oninput()
-    notice.replaceChildren(hint("暂无可创建工单的项目。可在这里创建一个私人项目，或向项目管理员申请派工权限。"),
-      h("div", "row", name, create), error)
-  }
-
   function sync(next) {
     const available = eligible(next.board)
     if (JSON.stringify(projects) !== JSON.stringify(available)) {
-      const id = select.value
+      const id = scopeFor(select.value)
       projects = available
       if (projects.some(p => p.id === id)) choices(id)
       else {
-        choices("")
-        load("")
-        if (!projects.length) firstProject()
+        // Never broaden a private draft to the entire workspace after revocation.
+        choices()
+        load()
       }
     }
-    if (target && target.projectId === next.board.projectId &&
+    if (target && loadedScope(next.board, target.projectId) &&
         watchKey !== JSON.stringify(editor.watch(next.board))) {
       const id = target.projectId
       bind(null)
-      notice.append(hint("项目设置有更新，请重新核对派工。"), button("重新读取", "refresh", () => load(id), "quiet"))
+      notice.append(hint("设置有更新，请重新核对工单。"), button("重新读取", "refresh", () => load(id), "quiet"))
     }
   }
 
@@ -153,22 +139,21 @@ export function workspaceTicket(ctx, initialProjectId, repeat = false) {
     actions: [h("label", "row entry-repeat", createAnother, "连续创建"), action],
     init(el) {
       form = el
-      choices(initial?.id ?? "")
+      choices(initial?.id)
       select.onchange = () => {
         trigger.title = select.selectedOptions[0].label
-        load(select.value)
+        load(scopeFor(select.value))
       }
-      if (initial && ctx.board.projectId === initial.id) bind(ctx.board)
-      else load(select.value)
-      if (!projects.length) firstProject()
+      if (initial && loadedScope(ctx.board, initial.id)) bind(ctx.board)
+      else load(initial?.id)
       queueMicrotask(() => text.description.lastChild.focus({ preventScroll: true }))
     },
     watch: next => next.user.id, sync,
     onSubmit(data) {
-      if (!target || !form.isConnected || data.get("projectId") !== target.projectId) throw Error("请先确认工单所属项目。")
+      if (!target || !form.isConnected || select.value !== valueFor(target.projectId)) throw Error("请先确认工单的可见范围。")
       data.delete("projectId")
       const result = editor.onSubmit(data)
-      return { ...result, path: "/projects/" + encodeURIComponent(target.projectId) + "/" + result.path,
+      return { ...result, path: contextRoot(target.projectId) + "/" + result.path,
         reopen: createAnother.checked ? next => workspaceTicket(next, target.projectId, true) : undefined }
     },
   })

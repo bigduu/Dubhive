@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
 
-test("personal chat opens directly, merges private history and addresses drafts to explicit project agents", { timeout: 90000 }, async t => {
+async function startBrowser(t) {
   const home = await mkdtemp(join(tmpdir(), "dubhive-personal-ui-"))
   const server = spawn("bun", ["apps/server/index.js"], {
     env: { HOME: home, PATH: process.env.PATH, DUBHIVE_HOME: home, DUBHIVE_PORT: "0" },
@@ -26,12 +26,18 @@ test("personal chat opens directly, merges private history and addresses drafts 
   page.setDefaultTimeout(10000)
   const errors = []
   page.on("pageerror", error => errors.push(error.message))
-  const post = async (path, data) => {
-    const response = await page.request.post(url + "/api/" + path, { data })
+  const post = async (path, data, token) => {
+    const headers = token ? {authorization:"Bearer "+token} : {}
+    const response = await page.request.post(url + "/api/" + path, { data, headers })
     assert.equal(response.status(), 200, await response.text())
     return response.json()
   }
   await post("setup", { name: "管理员", password: crypto.randomUUID() })
+  return {browser,page,url,post,errors}
+}
+
+test("personal chat opens directly, merges private history and addresses drafts to explicit project agents", { timeout: 90000 }, async t => {
+  const {browser,page,url,post,errors} = await startBrowser(t)
   await page.goto(url + "/?view=personal")
   const modal = page.locator("#modal")
   await page.getByText("还没有可以对话的智能体").waitFor()
@@ -139,4 +145,66 @@ test("personal chat opens directly, merges private history and addresses drafts 
   assert.equal(await peer.locator("#chat-message").inputValue(), "")
   assert.doesNotMatch(await peer.locator("#project-chat").innerText(), /后台服务|讨论发布说明|服务端专用草稿/)
   assert.deepEqual(errors, [])
+})
+
+test("chat starts before any project exists, and a project is an optional context of the same agent", {timeout:60000}, async t => {
+  const {page,url,post,errors} = await startBrowser(t)
+  const create = (route,data) => post("library/"+route,{operationId:crypto.randomUUID(),...data})
+  const {code} = await create("pair")
+  const {deviceId,token} = await post("client/register",{code,name:"本机",workspace:"个人",harness:"Bamboo"})
+  const client = (action,data) => post("client/"+action,data,token)
+  const native = {sharedProjects:true,sessions:true,nativeSessions:true}
+  await client("poll",native)
+  const bot = await create("bots",{deviceId,name:"助手",instructions:"简洁回复"})
+  const personal = url + "/?view=personal"
+  await page.goto(personal)
+  const view = page.locator("#project-chat")
+  const action = name => view.getByRole("button",{name,exact:true})
+  const message = view.locator("#chat-message")
+  await action("新建对话").click()
+  await message.fill("工作空间消息")
+  assert.equal(await action("项目巡检").count(),0)
+  await message.press("Enter")
+  await view.locator(".chat-turn").getByText("工作空间消息").waitFor()
+  const link = new URL(page.url())
+  assert.ok(link.searchParams.get("chat"))
+  assert.equal(link.searchParams.get("project"),null)
+  const {job} = await client("poll",native)
+  const claim = {id:job.id,bindingId:job.bindingId,generation:job.generation,claimId:crypto.randomUUID()}
+  await client("start",{...claim,...native})
+  const binding = {...claim,sessionId:crypto.randomUUID()}
+  await client("report",{...binding,status:"running",sessionMode:"new",resumable:true})
+  await client("report",{...binding,status:"completed",summary:"可以公开的摘要"})
+  await page.reload()
+  await action("转为工单").click()
+  const modal = page.locator("#modal")
+  await modal.getByText(/工作空间所有成员/).waitFor()
+  await modal.getByRole("button",{name:"确认创建并分享"}).click()
+  await page.waitForURL(u=>!!u.searchParams.get("ticket"))
+  assert.equal(new URL(page.url()).searchParams.get("project"),null)
+  const p = await post("projects",{name:"前端项目"})
+  await create("grant",{targetId:p.id,resourceId:bot.id,revision:bot.revision})
+  await page.goto(personal)
+  const choose = async name => {
+    await view.getByRole("combobox",{name:"项目上下文"}).click()
+    await view.getByRole("option",{name,exact:true}).click()
+  }
+  await message.fill("仅在工作空间保留的草稿")
+  assert.equal(await view.locator("#chat-agent option").count(),1)
+  await choose("前端项目")
+  assert.equal(await message.inputValue(),"")
+  await action("项目巡检").click()
+  await message.fill("仅向项目发送")
+  await choose("无项目")
+  assert.equal(await message.inputValue(),"仅在工作空间保留的草稿")
+  assert.equal(await action("项目巡检").count(),0)
+  await choose("前端项目")
+  assert.equal(await message.inputValue(),"仅向项目发送")
+  await message.press("Enter")
+  await view.locator(".chat-turn").getByText("仅向项目发送").waitFor()
+  assert.equal(new URL(page.url()).searchParams.get("project"),p.id)
+  await view.locator(".chat-item").getByText("工作空间消息").click()
+  await action("查看工单").waitFor()
+  assert.equal(page.url(),link.href)
+  assert.deepEqual(errors,[])
 })

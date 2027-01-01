@@ -1,4 +1,5 @@
 import { button, empty, h, hint, icon, stamp, tool } from "./ui.js"
+import { ticketDestinations, ticketUrl } from "./workspace-context.js"
 import { popup } from "./popup.js"
 
 const types = {
@@ -15,7 +16,7 @@ export function notificationPage(ctx) {
   const { board, filters, api } = ctx
   const state = filters.notices ??= { tab:"inbox", unread:false, offset:0 }
   const data = board.notifications
-  const projects = new Map(board.projects.map(p=>[p.id,p.name]))
+  const projects = new Map(ticketDestinations(board).map(p=>[p.id,p.name]))
   const tickets = new Map(board.workIndex.map(t=>[t.id,t]))
   const bar = h("div","row notice-bar")
   const results = h("div",{ className:"notice-list", "aria-live":"polite" })
@@ -54,7 +55,8 @@ export function notificationPage(ctx) {
       event.preventDefault()
       ctx.openTicket({...ticket,notice:n},"notifications",event)
     }
-    const href="?"+new URLSearchParams({view:"ticket",ticket:ticket.id,project:n.projectId,[n.target]:n.targetId})
+    const href=ticketUrl(ticket)
+    href.searchParams.set(n.target,n.targetId)
     return h("article",{ className:"notice-row", "data-kind":n.kind, "data-unread":!!n.unread },
       h("a",{className:"notice-open",href,onclick:jump},
         h("i","notice-dot"),icon(glyph),

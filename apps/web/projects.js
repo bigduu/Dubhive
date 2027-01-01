@@ -1,4 +1,5 @@
 import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.js"
+import { ticketDestinations } from "./workspace-context.js"
 import { workflow } from "./columns.js"
 import { createGoal } from "./work.js"
 import { projectForm, welcome } from "./onboarding.js"
@@ -33,7 +34,7 @@ export function directory(ctx,topbar) {
 }
 
 export function inbox({ board: b, openReview }) {
-  const projects = new Map(b.projects.map(x => [x.id, x]))
+  const projects = new Map(ticketDestinations(b).map(x => [x.id, x]))
   return b.reviews.length ? [h("div", "review-list", b.reviews.map(row => {
     const p = projects.get(row.projectId)
     return h("button", { className: "inbox-row", type: "button", onclick: event => openReview(row, event) },
@@ -42,7 +43,7 @@ export function inbox({ board: b, openReview }) {
       h("span", "badge", row.pendingReview ? "待审查" : "待验收"),
       h("span", "attachment", icon(row.kind === "human" ? "person" : "bot"), row.botName + " · 第 " + row.generation + " 轮"),
       h("time", "hint", stamp(row.completedAt)), icon("right"))
-  }))] : [empty("inbox", "没有待验收的交付", "你有验收权限的项目收到交付后，会在这里显示。")]
+  }))] : [empty("inbox", "没有待验收的交付", "你有权验收的交付会在这里显示。")]
 }
 
 function showTickets({ filters, navigate }, status = "", goalId = "") {

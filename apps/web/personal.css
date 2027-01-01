@@ -1,5 +1,6 @@
 #page[data-view=personal] { padding:0; overflow:hidden; container:chats / inline-size; }
 .chat-head .chat-agent-picker { width:min(54%,318px); margin:0; }
+.chat-head .chat-context-picker { width:min(30%,200px); }
 .chat-agent-picker > label { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
 .chat-head .chat-agent-picker .triage-picker-trigger {
   font-weight:550; padding:5px 9px; min-height:31px; background:transparent; border-color:var(--line);

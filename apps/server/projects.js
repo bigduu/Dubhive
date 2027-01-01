@@ -38,26 +38,6 @@ export function createProjectProfiles(db) {
       )`).run(now())
   }
 
-  // Older databases record owners but no explicit lead. Backfill once, without
-  // replacing a deliberate choice to leave the lead vacant.
-  db.transaction(() => {
-    if (!db.query('PRAGMA table_info(project_profiles)').all().some(c => c.name === 'createdAt')) {
-      db.exec("ALTER TABLE project_profiles ADD COLUMN createdAt TEXT NOT NULL DEFAULT ''")
-    }
-    db.query(`INSERT INTO project_profiles(projectId,overview,status,priority,leadId,createdAt,updatedAt)
-      SELECT p.id,?,?,?,(SELECT subjectId FROM access_grants
-        WHERE projectId=p.id AND subjectType='user' AND role='owner' ORDER BY rowid LIMIT 1),'',?
-      FROM access_projects p WHERE NOT EXISTS (
-        SELECT 1 FROM project_profiles WHERE projectId=p.id
-      )`).run(defaults.overview, defaults.status, defaults.priority, now())
-    // New projects grant ownership at creation. Older imports may have no audit trail.
-    db.exec(`UPDATE project_profiles SET createdAt=COALESCE((
-      SELECT MIN(at) FROM access_changes WHERE action='project.grant'
-        AND targetId=project_profiles.projectId AND at<=project_profiles.updatedAt
-    ),updatedAt) WHERE createdAt=''`)
-    clearDepartedLeads()
-  }).immediate()
-
   function list(userId) {
     const rows = db.query(`SELECT p.id,p.name,f.revision,f.status,f.priority,f.leadId,u.name AS leadName,
         f.startDate,f.targetDate,f.createdAt,f.updatedAt

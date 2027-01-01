@@ -33,9 +33,12 @@ async function setup() {
     mcp:[{id:'docs',tools:['lookup']}],projectSkills:[{id:skill.id,revision:1}]}
   const bot=await write(a,'bots',base)
   const list=async (actor=owner)=>(await actor.request('board?library=1')).library.items
-  const grant=(kind,id,extra={},status,actor=owner)=>actor.request('library/grant',{
-    operationId:uid(),projectId:a.id,targetId:b.id,kind,id,revision:1,deviceId:kind==='skill'?null:deviceId,...extra
-  },status)
+  const grant=async(kind,id,extra={},status,actor=owner)=>{
+    const resource=(await list()).find(r=>r.kind===kind && r.id===id)
+    return actor.request('library/grant',{
+      operationId:uid(),resourceId:resource?.resourceId ?? id,targetId:b.id,revision:1,...extra
+    },status)
+  }
   const revoke=(id,actor=owner,status)=>actor.request('library/revoke',{operationId:uid(),grantId:id},status)
   const poll=async (options={})=>(await client('poll',{...native,...options})).job
   const assign=(p,id,title,rev=1,status)=>write(p,'tickets',{title,acceptance:'逐项完成',dispatch:{botId:id,botRevision:rev}},status)
@@ -44,20 +47,20 @@ async function setup() {
     async [Symbol.asyncDispose]() {await app.stop();rmSync(home,{recursive:true,force:true})}}
 }
 
-test('the directory is opt-in and sharing requires both owners, a compatible Client and a transferable access policy',async()=>{
+test('the directory is opt-in and sharing requires resource ownership, a compatible Client and honors access policies',async()=>{
   await using f=await setup()
   const {owner,member,a,b,base,bot,write,grant,list,poll}=f
   expect((await owner.board(b)).library).toBeUndefined()
   expect(JSON.stringify(await list(member))).not.toContain(bot.name)
   await grant('bot',bot.id,{},409)
   await poll()
-  await grant('bot',bot.id,{},403,member)
+  await grant('bot',bot.id,{},404,member)
   await grant('bot',bot.id,{revision:2},409)
-  await grant('bot',bot.id,{targetId:a.id},403)
+  await grant('bot',bot.id,{targetId:a.id},409)
   await f.role(a,'dispatcher')
   const restricted=await write(a,'bots',{...base,access:{mode:'members',memberIds:[(await member.board(a)).user.id]}})
   await f.role(a,'viewer')
-  await grant('bot',restricted.id,{},409)
+  await grant('bot',restricted.id,{},404,member)
   await f.role(a,null)
   const operationId=uid()
   const g=await grant('bot',bot.id,{operationId})
@@ -73,7 +76,7 @@ test('the directory is opt-in and sharing requires both owners, a compatible Cli
   for (const text of ['甲方内部目录',a.id,bot.id,'未共享的能力',f.deviceId]) expect(JSON.stringify([target,row])).not.toContain(text)
   await write(b,'bots',{...base,id:g.id,revision:1,deviceId:g.bindingId},403)
   await write(b,'bots',{name:'复用',instructions:'试用',deviceId:g.bindingId},403)
-  await grant('bot',g.id,{projectId:b.id,targetId:f.c.id,deviceId:g.bindingId},409)
+  await grant('bot',g.id,{targetId:f.c.id},404)
   await write(b,'skills',{...g.projectSkills[0],name:'编辑',text:'改变'},403)
   await write(b,'bots',{name:'草稿',instructions:'测试',projectSkills:g.projectSkills},403)
   await f.revoke(g.id,member)
@@ -158,7 +161,7 @@ test('edited configurations invalidate sessions, and removing an unrelated proje
   expect((await owner.board(b)).bots).toHaveLength(0)
   expect(await poll()).toBeNull()
   await f.role(a,'owner')
-  await grant('skill',f.skill.id,{},409,member)
+  await grant('skill',f.skill.id,{},404,member)
   const skill=await write(a,'skills',{name:'协作规范',text:'独立的工作空间文档'},200,member)
   const share=targetId=>member.request('library/grant',{operationId:uid(),resourceId:skill.id,revision:1,targetId})
   await share(b.id)
@@ -176,7 +179,7 @@ test('a private agent remains owner-only across an explicit grant, even for a de
   await f.poll()
   const bot=await write(a,'bots',{...base,access:{mode:'private'}})
   await f.role(a,'owner')
-  await grant('bot',bot.id,{},409,member)
+  await grant('bot',bot.id,{},404,member)
   await f.role(a,null)
   const g=await grant('bot',bot.id)
   const target=await member.board(b)

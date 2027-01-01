@@ -19,30 +19,31 @@ The build produces `dist/dubhive` for the current platform and enables the brows
 
 Open [http://127.0.0.1:4317](http://127.0.0.1:4317). On first launch, create the space administrator with a password of 8 to 128 characters. One server data directory holds one space. Keep the server running.
 
-The interface uses Simplified Chinese. Choose **新建项目** to create a private project. Add an overview, priority, and dates. You start as the project lead and can change the lead later in **概览**.
+No project is required to create a ticket, start a private conversation or write a document. Choose **新建项目** to create a private project. Add an overview, priority, and dates. You start as the project lead and can change the lead later in **概览**.
 
-Expand a project in the sidebar to see its tickets. **全部工单** lists tickets across your projects. Search by project, ticket title, number, or agent. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
+Expand a project in the sidebar to see its tickets. **全部工单** lists workspace tickets and tickets from projects you can access. Search by project, ticket title, number, or agent. The **待我验收** inbox lists deliveries you can review. You can switch between light and dark themes.
 
 ## Workspace resources
 
 Open **团队 · 智能体** even in an empty workspace. Pair a runtime, create Skills and agents, and choose the MCP tools registered on that runtime. The owner can authorize a resource for projects they manage. Project creation shortcuts create a workspace resource and grant it to the current project in the same transaction.
 
-A grant does not give anyone project access. Calling an agent requires project dispatch permission and membership in its invocation policy. A private agent is owner-only. The resource owner or target manager can revoke the project grant. Editing a workspace agent withdraws its old grants. A change to a Skill leaves previously approved versions pinned. A runtime grant gives no local tools. Grant each local Skill or MCP group after the runtime, or authorize a configured agent with its own scoped dependencies.
+A grant does not give anyone project access. Calling an agent in a project requires project dispatch permission and membership in its invocation policy. A private agent is owner-only. The resource owner or target manager can revoke the project grant. Editing a workspace agent withdraws its old grants. A change to a Skill leaves previously approved versions pinned. A runtime grant gives no local tools. Grant each local Skill or MCP group after the runtime, or authorize a configured agent with its own scoped dependencies.
 
-On first launch the server transactionally migrates the existing database. Back up SQLite before switching versions. Keep the existing Client home. Old project handles, device credentials, version history and session IDs are preserved. Existing creators retain ownership. For records without a creator, migration uses the earliest active direct project owner. Upgrade Clients in place before using additional projects. Existing direct Git registrations retain their original checkout settings. New shared executions have separate working directories and use the project, binding and thread to verify native resume. For OS-level isolation use separate accounts or VMs.
+The MVP initializes the current SQLite schema directly. There is no automatic import or conversion of earlier development schemas.
 
 ## Workspace shortcuts
 
-Open personal chat to see your own recent and archived conversations across dispatchable projects. Choose a project-authorized agent when starting a chat. Drafts and project inspection settings stay separate for each recipient. Knowledge search covers accessible project documents. Private documents and folders can be created without a project and stay out of shared history, discussions and agent dispatch.
+- **个人对话** opens your private history. Start with your own workspace agent on a Client that supports isolated working directories. Selecting an authorized project starts a separate conversation with its own native session and directory. Other members cannot read the chat. Turning a reply into a ticket shares only the fields you confirm.
+- **知识库** lets you share documents with all active workspace members, keep them private or restrict them to a project. Workspace documents can be edited by their creator or a workspace administrator. Project documents follow project permissions.
 
-Open the ticket composer directly from the dock. Write a draft before choosing the destination. Changing the project keeps the text, dates, labels and priority but resets the assignee, dispatch confirmation and project-bound fields. A project is required at submission.
+- **新建工单** defaults to **无项目** from the workspace and to the current project from a project page. All active members can see, edit, assign, submit and review workspace tickets. Agent dispatch and workflows require an authorized project. Switching the destination keeps text, dates, labels and priority and clears the assignee, dispatch confirmation and project-specific fields.
 
 ## Coordinate human work and agent execution
 
 - Type a description and click **创建工单** or press ⌘ / Ctrl + Enter. An explicit title takes precedence and a title alone is also enough. For description-only tickets, the server keeps the description and derives a title locally. It takes a short single line as supplied, otherwise the first sentence of the first line or a 60-code-point prefix. Edits never regenerate titles.
 - Leave the assignee blank or select a member, agent or workflow. To dispatch immediately, supply acceptance criteria, inspect the agent or workflow and confirm **创建并派工**. This skips Triage. The server validates the target revision, intake and dependencies and commits creation and dispatch in one transaction.
 - While a ticket is in a planning column, change its goal, assignee, priority, deadline, dependencies and acceptance criteria. **我的工作** lists unfinished tickets assigned to you, earliest deadlines first. Date labels follow the browser's local calendar.
-- Leave the assignee blank to send a ticket to **待分配 · Triage**. The inbox groups tickets by project and orders them by priority and deadline. It shows only projects where you can dispatch. Use J and K to move between tickets and Enter to open one.
+- Leave the assignee blank to send a ticket to **待分配 · Triage**. The inbox groups unassigned workspace work and tickets from projects where you can dispatch. Use J and K to move between tickets and Enter to open one.
 - Use **指派给我** to claim work or **分配** to choose a member, agent or workflow. **留在待办** clears the inbox entry while keeping the ticket unassigned in its existing board column. Reopen it with **送回待分配** in ticket details. Removing an assignee, cancelling a dispatch or returning a delivery for changes puts unassigned work back in the inbox.
 - Select an assignee from project dispatchers or administrators. Assignment grants no additional permissions. If a person loses their last dispatch grant, open tickets return to unassigned. Members with dispatch or review access can comment.
 - Add acceptance criteria and wait for all prerequisite tickets to be accepted. Dependencies stay in one project and cannot form cycles. The server enforces both checks on human submission and agent dispatch. Prerequisite deliveries and comments stay in the project and are not attached to prompts.

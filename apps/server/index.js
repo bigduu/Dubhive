@@ -1,3 +1,5 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { commandContext, selectedContext } from './workspace-context.js'
 import { Database } from 'bun:sqlite'
 import { homedir } from 'node:os'
 import { mkdirSync, existsSync } from 'node:fs'
@@ -98,9 +100,10 @@ export function createServer({
   const links = createConnections(db, store, access, work, layout, rules, automations, repos)
   const pool = runtimePool(db,store,policy,chats)
   const board = db.transaction((req, selected, directory, hub) => {
-    const state = access.snapshot(req, selected)
+    const state = access.snapshot(req, selected ?? (hub === 'personal' || hub === 'documents' ? WORKSPACE_SCOPE : null))
     if (!state.user) return state
-    if (state.projectId) automations.tick(state.projectId)
+    const project = state.projectId === WORKSPACE_SCOPE ? {...state,projectId:null} : state
+    if (project.projectId) automations.tick(project.projectId)
     if (state.user.admin) state.teamUrl = publicWeb ?? null
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
@@ -112,17 +115,17 @@ export function createServer({
       state.documents = state.projects.map(({id:projectId}) => ({
         projectId, knowledge:store.all(projectId,'knowledge'), knowledgeFolders:store.all(projectId,'knowledge-folder'),
       }))
+      state.workspaceDocuments = catalog.workspaceDocuments(state.user)
       state.privateDocuments = catalog.privateDocuments(state.user)
     }
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage'), state.user.id),
-      ...chats.snapshot(state),
-      ...automations.snapshot(state), ...links.snapshot(state),
-      repositories: state.projectId ? store.all(state.projectId,'repository') : [],
-      ticketFields: state.projectId ? store.all(state.projectId, 'ticketField') : [],
+    return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...catalog.snapshot(project.projectId, state.permissions.includes('manage'), state.user.id),
+      ...chats.snapshot(project), ...automations.snapshot(project), ...links.snapshot(project),
+      repositories: project.projectId ? store.all(project.projectId,'repository') : [],
+      ticketFields: project.projectId ? store.all(project.projectId, 'ticketField') : [],
       ...(state.permissions.includes('manage') && {capacity:policy.capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
-      ...stateWork, ...portfolio, ...columns, ...workflows.snapshot(state.projectId, state.permissions.includes('manage')),
+      ...stateWork, ...portfolio, ...columns, ...workflows.snapshot(project.projectId, state.permissions.includes('manage')),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
       cliAvailable: existsSync(cli), manageAvailable: existsSync(manager), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
   })
@@ -163,12 +166,15 @@ export function createServer({
     const resource = /^\/api\/library\/(grant|revoke|pair|skills|bots|devices\/[^/]+\/(?:refresh|revoke))$/.exec(path)
     if (resource) {
       const result=library.command(access.current(req),resource[1],b,event,origin)
+      if (resource[1]==='bots' || resource[1].endsWith('/revoke')) chats.recheck(WORKSPACE_SCOPE)
       if (resource[1]==='pair') {
         if (devices) result.clientPort=devices.port
         pairingCommands(result,origin,remote)
       }
       return result
     }
+    const sharedDoc = /^\/api\/workspace\/(knowledge(?:\/(?:folders|restore|history|discussion|comment))?)$/.exec(path)
+    if (sharedDoc) return catalog.workspaceDocument(access.current(req),sharedDoc[1],b)
     const privateDoc = /^\/api\/me\/(knowledge(?:\/(?:folders|restore|history))?)$/.exec(path)
     if (privateDoc) return catalog.privateDocument(access.current(req),privateDoc[1],b)
     if (path === '/api/tickets/undo') return tableUndo(req, b, access, work, store, event)
@@ -176,9 +182,8 @@ export function createServer({
     if (path === '/api/notifications') return notifications.command(access.current(req), b)
     const view = /^\/api\/views(?:\/([^/]+)(\/delete)?)?$/.exec(path)
     if (view) return views.command(access.current(req), view[1], !!view[2], b, event)
-    const project = /^\/api\/projects\/([^/]+)\/(.+)$/.exec(path)
-    check(project, '操作不存在。', 404)
-    const [, p, route] = project
+    const [p, route] = commandContext(path)
+    if (p === WORKSPACE_SCOPE) check(b.projectId == null, '工单或对话的上下文不一致。',409)
     // Opening a ticket needs no directory snapshot, project notification or execution update.
     const personal = /^tickets\/([^/]+)\/(follow|read)$/.exec(route)
     if (personal) return work.subscription(access.current(req), p, personal[1], personal[2], b)
@@ -231,6 +236,7 @@ export function createServer({
     if (route === 'bots' || route.endsWith('/revoke')) {
       work.recheck(p)
       chats.recheck(p)
+      chats.recheck(WORKSPACE_SCOPE)
       automations.recheck(p)
     }
     return result
@@ -261,15 +267,18 @@ export function createServer({
     if (clientsOnly) check(req.method === 'POST' && clientPath.test(path), '操作不存在。', 404)
     if (req.method === 'GET') {
       const artifact = /^\/api\/projects\/([^/]+)\/tickets\/([^/]+)\/artifacts\/([^/]+)$/.exec(path)
-      if (artifact) return artifacts.download(req, ...artifact.slice(1))
+      if (artifact && artifact[1] !== WORKSPACE_SCOPE) return artifacts.download(req, ...artifact.slice(1))
+      const sharedFile = /^\/api\/workspace\/tickets\/([^/]+)\/artifacts\/([^/]+)$/.exec(path)
+      if (sharedFile) return artifacts.download(req, WORKSPACE_SCOPE, ...sharedFile.slice(1))
       if (path === '/api/events') {
-        const response = events.subscribe(req, url.searchParams.get('project'))
+        const response = events.subscribe(req, selectedContext(url.searchParams))
         server.timeout(req, 0)
         return response
       }
       if (path === '/api/board') {
-        const snapshot = board.immediate(req, url.searchParams.get('project'), url.searchParams.get('library')==='1', url.searchParams.get('hub'))
+        const snapshot = board.immediate(req, selectedContext(url.searchParams), url.searchParams.get('library')==='1', url.searchParams.get('hub'))
         if (teamRequest && snapshot.setup) return Response.json({ setup: false, localSetupRequired: true, user: null })
+        if (snapshot.projectId === WORKSPACE_SCOPE) Object.assign(snapshot, {projectId:null,scope:'workspace'})
         return Response.json(snapshot)
       }
       if (path === '/api/download/cli' || path === '/api/download/manage') {
@@ -320,8 +329,8 @@ export function createServer({
 
   const commit = db.transaction((req, path, body, origin, event) => {
     const result = mutate(req, path, body, origin, event)
-    if (event.project && !['poll','progress'].includes(event.action)) automations.tick(event.project)
-    for (const project of event.projects ?? []) automations.tick(project)
+    if (event.project && event.project !== WORKSPACE_SCOPE && !['poll','progress'].includes(event.action)) automations.tick(event.project)
+    for (const project of event.projects ?? []) if (project !== WORKSPACE_SCOPE) automations.tick(project)
     return result
   })
   const listen = (port, clientsOnly, secure) => Bun.serve({

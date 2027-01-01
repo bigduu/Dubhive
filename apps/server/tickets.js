@@ -39,7 +39,7 @@ export function requirements(ticket) {
 }
 
 export function dispatchMembers(db, project) {
-  return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r ON u.id=r.userId
+  return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r ON u.id=r.userId
     WHERE r.projectId=? AND r.role IN ('owner','dispatcher') ORDER BY u.name,u.id`).all(project)
 }
 
@@ -85,7 +85,7 @@ export function createTickets(db, store) {
   }
 
   function projectPeople(p) {
-    return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r
+    return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r
       ON u.id=r.userId WHERE r.projectId=? ORDER BY u.name`).all(p)
   }
 
@@ -208,7 +208,7 @@ export function createTickets(db, store) {
   function clearDeparted() {
     const rows = db.query(`SELECT project, body FROM entities e WHERE kind='ticket'
       AND json_extract(body,'$.assigneeId') IS NOT NULL AND json_extract(body,'$.status')!='accepted'
-      AND NOT EXISTS (SELECT 1 FROM access_effective_roles r WHERE r.projectId=e.project
+      AND NOT EXISTS (SELECT 1 FROM access_ticket_roles r WHERE r.projectId=e.project
         AND r.userId=json_extract(e.body,'$.assigneeId') AND r.role IN ('owner','dispatcher'))`).all()
     for (const { project, body } of rows) {
       const old = JSON.parse(body)

@@ -3,10 +3,10 @@ import { button, h, icon, tool } from "./ui.js"
 const line = (symbol,text,detail)=>h("div","row",symbol && icon(symbol),h("span","grow",text),detail)
 const card = (...children)=>h("div","kb-art-card",children)
 const slides = [
-  ["整理项目资料","按文件夹整理规范和清单，直接搜索所有可见项目的标题和正文。",
+  ["整理团队资料","工作区文档向所有成员共享。项目文档只对该项目成员可见，私人文档仅自己可见。",
     ()=>card(line("folder","交付手册"),h("strong","","发布前检查清单"),
       line("check","核对目标版本"),line("check","执行回归测试"),line("clock","确认回滚方案"))],
-  ["派工时附加知识","为智能体勾选项目文档。工单保留派工时的版本，不受后续修改影响。",
+  ["派工时附加知识","在项目工单中勾选该项目的文档。派工时锁定版本，后续编辑不会影响这次任务。",
     ()=>[card(line("tasks","准备发布说明"),line("doc","发布前检查清单","v2")),
       icon("down"),card(line("bot","开发智能体","已附加 1 份知识"))]],
   ["查看版本历史","对照历史内容，按版本讨论变更。恢复文档时会生成新版本，保留已有记录。",
@@ -53,22 +53,17 @@ function guide(state) {
   return panel
 }
 
-export function knowledgeIntro(state,{hasProjects,writable,create,newProject,privateCreate}) {
-  const title=!hasProjects ? "暂无可见文档" : writable ? "把团队经验写成共享文档" : "还没有共享文档"
-  const copy=!hasProjects ? privateCreate ? "先记下自己的想法。新建或加入项目后，还可以在这里查阅团队资料。" :
-    "新建项目或加入已有项目后，就能在这里查阅共享资料。" :
-    writable ? "写下团队约定、技术方案和交付经验。项目成员可以查阅，派工时也可以把资料交给智能体。" :
-    privateCreate ? "项目管理员共享的资料会显示在这里。你也可以创建一份仅自己可见的文档。" :
-    "你可以在这里查阅有权访问的项目资料。需要添加文档时，请联系项目管理员。"
+export function knowledgeIntro(state,{create,privateCreate}) {
+  const title="把团队经验写成共享文档"
+  const copy="工作区文档对所有成员可见。可以直接开始写，也可以把文档限定在某个项目，或保存为仅自己可见的草稿。"
   const backdrop=h("div",{className:"kb-backdrop","aria-hidden":true},h("div","","标题"),
     Array.from({length:12},()=>h("div","",h("span"))))
   return h("section",{className:"kb-intro","aria-labelledby":"kb-intro-title"},backdrop,
     h("div","kb-pitch",h("span","row",icon("book"),"知识库"),h("h2",{id:"kb-intro-title"},title),
       h("p","",copy),h("div","row",
-        writable && button("新建文档","plus",()=>create(false),"primary","new-note"),
-        writable && button("新建文件夹","folder",()=>create(true),"light","new-folder"),
-        !writable && privateCreate && button("新建私人文档","lock",()=>privateCreate(),"primary","kb-private-create"),
-        !hasProjects && button("新建项目","plus",newProject,privateCreate?"light":"primary"))),
+        button("新建文档","plus",()=>create(false),"primary","new-note"),
+        button("新建文件夹","folder",()=>create(true),"light","new-folder"),
+        button("新建私人文档","lock",()=>privateCreate(),"quiet","kb-private-create"))),
     guide(state))
 }
 

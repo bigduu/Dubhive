@@ -1,4 +1,5 @@
 import { button, field, h, hint, select, submit, tool } from "./ui.js"
+import { loadedScope, scopeActions, unscoped } from "./workspace-context.js"
 import { priorities } from "./project-profile.js"
 import { receipt } from "./ticket-edit.js"
 
@@ -8,7 +9,7 @@ function undoButton(ctx) {
   if (!record || record.actor !== ctx.board.user.id || (ctx.view.model.local && !record.projects.includes(ctx.board.projectId))) return null
   const op = receipt()
   return button("撤销上次编辑", "back", ()=>ctx.dialog({
-    title:"撤销"+fields[record.key]+"更改", eyebrow:record.changed+" 张工单 · "+record.projects.length+" 个项目",
+    title:"撤销"+fields[record.key]+"更改", eyebrow:record.changed+" 张工单",
     fields:[hint("仅恢复修改前的字段值，不会重新启动智能分配。如有工单已变化，整批保留现状。")],
     actions:[submit("确认撤销")],
     onSubmit:()=>({...op("/tickets/undo",{undo:record.undo}),success:"已撤销工单更改",after:()=>{undo=null}}),
@@ -19,8 +20,9 @@ const fields = { priority:"优先级",startDate:"开始日期",dueDate:"截止�
 export const editableCells = { priority:"priority",startDate:"startDate",dueDate:"dueDate",labels:"labels",assignee:"assigneeId",goal:"goalId" }
 function cellEditor(ctx,items,initial) {
   const row=items.length===1?items[0]:null
-  const local=ctx.view.model.local || items.every(t=>t.projectId===ctx.board.projectId)
-  const keys=Object.entries(fields).filter(([k])=>local || !k.endsWith("Id"))
+  const local=ctx.view.model.local || items.every(t=>loadedScope(ctx.board,t.projectId))
+  const unassigned=items.some(t=>unscoped(t.projectId))
+  const keys=Object.entries(fields).filter(([k])=>(local || !k.endsWith("Id")) && !(unassigned && k==="goalId"))
   const what=select("修改字段","key",keys,initial || "priority")
   const control=h("div")
   const set=()=>{
@@ -52,11 +54,11 @@ function cellEditor(ctx,items,initial) {
   const ids=new Set(rows.map(r=>r.id))
   ctx.dialog({
     title:initial?"编辑"+fields[initial]:"批量编辑 "+items.length+" 张工单",
-    eyebrow:row ? row.code+" · "+row.project : "涉及 "+new Set(rows.map(t=>t.projectId)).size+" 个项目",
+    eyebrow:row ? row.code+" · "+row.project : "已选择 "+rows.length+" 张工单",
     fields:[row && h("strong","",row.title),!initial && what,control,
-      items.some(t=>t.needsTriage) && hint("修改待分配工单将接管它当前的智能分配。")],
+      items.some(t=>t.needsTriage && !unscoped(t.projectId)) && hint("修改待分配工单将接管它当前的智能分配。")],
     actions:[submit("保存更改")],
-    watch:b=>b.workIndex.filter(t=>ids.has(t.id)).map(t=>[t.id,t.version,t.status,b.projectActions[t.projectId].dispatch]),
+    watch:b=>b.workIndex.filter(t=>ids.has(t.id)).map(t=>[t.id,t.version,t.status,scopeActions(b,t.projectId)?.dispatch]),
     onSubmit:form=>{
       const key=initial || form.get("key")
       const text=form.get("next")
@@ -78,7 +80,7 @@ export function tableTools(ctx,items,table) {
   const selected=new Set()
   const inputs=[]
   const header=h("input",{type:"checkbox","aria-label":"选择全部可见工单"})
-  const editable=r=>!!ctx.board.projectActions[r.projectId]?.dispatch && r.status==="backlog"
+  const editable=r=>!!scopeActions(ctx.board,r.projectId)?.dispatch && r.status==="backlog"
   const count=h("span","hint")
   const edit=button("批量编辑","edit",()=>cellEditor(ctx,items.filter(r=>selected.has(r.id))),"quiet")
   const cancel=tool("取消选择","cross",()=>selectAll(false))
@@ -121,7 +123,7 @@ export function tableTools(ctx,items,table) {
   refresh()
   function action(r,k) {
     const key=editableCells[k]
-    if (!key || !editable(r) || (key.endsWith("Id") && !m.local && ctx.board.projectId!==r.projectId)) return
+    if (!key || !editable(r) || (key==="goalId" && unscoped(r.projectId)) || (key.endsWith("Id") && !m.local && !loadedScope(ctx.board,r.projectId))) return
     return ()=>cellEditor(ctx,[r],key)
   }
   return {controls,header,checkbox,action}

@@ -1,4 +1,5 @@
 import { stageOptions, workflowStage } from "./workflow-stages.js"
+import { ticketDestinations, unscoped } from "./workspace-context.js"
 import { states, priorities } from "./project-profile.js"
 
 export const projectModes = { list: "表格", board: "看板", swimlane: "泳道", timeline: "时间线" }
@@ -36,7 +37,7 @@ export function dateKeys(value, today, open) {
 }
 
 function records(board, project, local) {
-  const names = new Map(board.projects.map(p => [p.id,p.name]))
+  const names = new Map(ticketDestinations(board).map(p => [p.id,p.name]))
   if (project) {
     const active = new Map()
     for (const t of board.workIndex) {
@@ -58,7 +59,7 @@ function records(board, project, local) {
     const placement = columns.get(ticket.id)
     const projectId = local ? board.projectId : row.projectId
     const assignee = row.assigneeId ? "member:" + row.assigneeId : row.botId && row.status !== "backlog" ? "bot:" + row.botId : no
-    return { ...row, ...ticket, ...workflowStage(row,board), projectId, project: names.get(projectId), projectStatus: board.profiles[projectId].status,
+    return { ...row, ...ticket, ...workflowStage(row,board), projectId, project: names.get(projectId), projectStatus: unscoped(projectId) ? no : board.profiles[projectId].status,
       columnId: placement?.column.id ?? row.columnId, columnName: placement?.column.name ?? row.columnName,
       position: placement?.position ?? columns.size,
       priority: row.priority ?? "none", labels: row.labels ?? [], assignee, actor: assignee.split(":")[0],
@@ -130,8 +131,8 @@ export function collection(board, tab, now = new Date()) {
     field("assignee", "负责人", "person", dynamic("assignee", "owner", "未指派"))
     field("creator", "创建者", "new", dynamic("creator", "creatorName", "未知创建者"))
     if (!local) {
-      field("project", "项目", "folder", dynamic("id", "name", null, board.projects), r => r.projectId)
-      field("projectStatus", "项目状态", "portfolio", states)
+      field("project", "项目", "folder", dynamic("id", "name", "无项目", ticketDestinations(board)), r => r.projectId)
+      field("projectStatus", "项目状态", "portfolio", { ...states, [no]: "无项目" })
     }
     field("bot", "执行智能体", "bot", dynamic("bot", "botName", "无执行智能体"))
     field("workflow", "工作流", "workflow", dynamic("workflow", "workflowName", "未使用工作流"))

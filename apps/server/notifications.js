@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, now } from './data.js'
 
 const statuses = {
@@ -109,7 +110,7 @@ export function createNotifications(db, store, access, rules) {
 
   // Check effective roles on every request. An event can have been created before
   // losing either direct access or the last team grant.
-  const visible = `recipient=?1 AND EXISTS(SELECT 1 FROM access_effective_roles
+  const visible = `recipient=?1 AND EXISTS(SELECT 1 FROM access_ticket_roles
     WHERE projectId=notifications.project AND userId=?1)`
   const active = 'archived=0 AND (wakeAt IS NULL OR wakeAt<=?2)'
   const current = db.query(`SELECT project,ticket,MAX(id) cursor,COUNT(*) total
@@ -125,7 +126,7 @@ export function createNotifications(db, store, access, rules) {
     const notifications = { ...summary.get(actor, time), unread:0 }
     for (const row of current.all(actor, time)) {
       const item = index.get(row.ticket)
-      if (item?.projectId !== row.project) continue
+      if (!item || (item.projectId ?? WORKSPACE_SCOPE) !== row.project) continue
       item.unread = true
       notifications.unread += row.total
       if (row.project === board.projectId) {
@@ -137,7 +138,7 @@ export function createNotifications(db, store, access, rules) {
   }
 
   const groups = { inbox: active, archived:'archived=1', snoozed:'archived=0 AND wakeAt>?2' }
-  const page = db.query(`SELECT id,project projectId,ticket ticketId,kind,actorName,detail,target,targetId,
+  const page = db.query(`SELECT id,NULLIF(project,'${WORKSPACE_SCOPE}') projectId,ticket ticketId,kind,actorName,detail,target,targetId,
     createdAt,unread,wakeAt FROM notifications WHERE ${visible} AND
     ((?3='inbox' AND ${active}) OR (?3='archived' AND archived=1) OR
      (?3='snoozed' AND archived=0 AND wakeAt>?2)) AND (?4=0 OR unread=1)

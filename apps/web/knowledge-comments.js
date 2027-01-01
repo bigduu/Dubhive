@@ -1,9 +1,10 @@
-import { badge, button, field, h, hint, select, stamp, submit, tool } from "./ui.js"
+import { badge, button, field, h, hint, stamp, submit, tool } from "./ui.js"
+import { picker } from "./triage-picker.js"
 import { receipt } from "./ticket-edit.js"
 
-export function discussion(ctx,note,viewVersion) {
-  const read = data => ctx.api("/projects/"+ctx.board.projectId+"/knowledge/discussion",{id:note.id,...data})
-  const allowed = ctx.can("dispatch") || ctx.can("review")
+export function discussion(ctx,note,viewVersion,{path,shared,source}) {
+  const read = data => ctx.api(path+"/discussion",{id:note.id,...data})
+  const allowed = shared || ctx.can("dispatch") || ctx.can("review")
   const list = h("div","kb-comments")
   const footer = h("div","row",hint("正在读取评论…"))
   let revisions = [note.revision]
@@ -13,12 +14,12 @@ export function discussion(ctx,note,viewVersion) {
       eyebrow: note.title,
       title: row ? "编辑评论" : "发表评论",
       fields:[
-        row ? badge("v"+row.revision) : select("讨论版本","revision",revisions.map(r=>[String(r),"v"+r+(r===note.revision?" · 当前":"")]),String(note.revision)),
+        row ? badge("v"+row.revision) : picker("讨论版本","revision",revisions.map(r=>[String(r),"v"+r+(r===note.revision?" · 当前":"")]),String(note.revision),revisions.length>6),
         field("评论","commentBody",{rows:5,maxLength:4000,value:row?.content,placeholder:"写下问题、建议或需要确认的内容"}),
-        hint("项目成员可见，保留编辑历史。评论不会随派工发给智能体。")],
-      watch:b=>b.knowledge.find(n=>n.id===note.id)?.revision,
+        hint((shared?"工作区所有成员":"项目成员")+"可见，保留编辑历史。评论不会随派工发给智能体。")],
+      watch:b=>source(b)?.knowledge.find(n=>n.id===note.id)?.revision,
       actions:[submit(row?"保存评论":"发表评论")],
-      onSubmit:values=>({...op("knowledge/comment",{id:note.id,latest:note.revision,
+      onSubmit:values=>({...op(path+"/comment",{id:note.id,latest:note.revision,
         revision:row?.revision??Number(values.get("revision")),content:values.get("commentBody"),
         ...(row && {comment:row.comment,edit:row.edit})}),success:row?"评论已更新":"评论已发表"})
     })
