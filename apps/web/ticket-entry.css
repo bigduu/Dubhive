@@ -1,0 +1,66 @@
+#modal.ticket-entry { width:min(672px,95vw); }
+#modal.ticket-entry.expanded { width:min(896px,95vw); }
+.ticket-entry .dialog-head { padding:9px 16px 4px; border-bottom:0; gap:4px; }
+.ticket-entry .dialog-head > div { display:flex; align-items:center; gap:6px; margin-right:auto; }
+.ticket-entry .dialog-head h2, .ticket-entry .dialog-head .eyebrow {
+  font-size:12px; line-height:18px; font-weight:500; margin:0; letter-spacing:0;
+}
+.ticket-entry .eyebrow .icon { width:12px; height:12px; }
+.ticket-entry .dialog-head .tool { width:28px; height:28px; margin:0; }
+.ticket-entry .dialog-head .tool .icon { width:15px; height:15px; }
+.ticket-entry .dialog-body { padding:6px 17px 10px; gap:9px; }
+.entry-assignee .field { flex-direction:row; align-items:center; color:var(--muted); font-weight:400; }
+.entry-assignee select {
+  background-color:transparent; border-color:transparent; width:fit-content; min-width:109px;
+  max-width:calc(100% - 56px); text-overflow:ellipsis; padding:4px 7px; font-size:12px;
+}
+.entry-assignee select:enabled:hover { background-color:var(--hover); }
+.ticket-entry .entry-writing { display:flex; flex-direction:column; gap:6px; }
+.entry-writing .field > span, .entry-row .triage-picker > label:first-child {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+}
+#modal .entry-writing :is(input,textarea) {
+  background:transparent; border:none; outline:none; box-shadow:none; padding:2px 0;
+  line-height:1.65; font-size:14px; resize:none; border-radius:0; field-sizing:content;
+}
+#modal .entry-writing [name=title] { font-size:18px; line-height:1.4; font-weight:600; width:100%; }
+#modal .entry-writing [name=title]::placeholder { opacity:.78; }
+#modal .entry-writing [name=description] { min-height:min(146px,22dvh); max-height:35dvh; }
+#modal.expanded .entry-writing [name=description] { min-height:45dvh; max-height:55dvh; }
+#modal .entry-writing [name=acceptance] { font-size:13px; max-height:18dvh; }
+#modal .entry-writing [name=acceptance]:required { padding-left:9px; border-left:2px solid var(--muted); }
+.entry-row { display:flex; flex-wrap:wrap; align-items:center; gap:7px; }
+.entry-row .triage-picker { max-width:min(45%,235px); }
+.entry-row .entry-controls { display:contents; }
+.entry-controls .field { position:relative; font-size:0; }
+#modal .entry-row :is(.triage-picker-trigger, select, [type=date]) {
+  height:28px; min-height:0; width:auto; min-width:0; font-size:12px; font-weight:450; gap:6px;
+  padding:3px 7px; color:var(--copy); background-color:transparent; border-radius:var(--radius-option);
+}
+#modal .entry-row .triage-picker-trigger { max-width:100%; }
+.entry-row .triage-picker-trigger[aria-expanded=true] .icon:first-child { transform:none; }
+.entry-controls .field > .icon { position:absolute; top:7px; left:7px; width:14px; height:14px; pointer-events:none; }
+#modal .entry-controls .field > select { padding-left:26px; }
+.entry-controls .field > span { position:absolute; top:6px; left:8px; pointer-events:none; font-weight:450; }
+.entry-controls .field.entry-no-date:not(:focus-within) > span { font-size:12px; }
+.entry-controls .field > span small { display:none; }
+#modal .entry-controls .field.entry-no-date:not(:focus-within) input { width:90px; color:transparent; }
+#modal .entry-controls .field.entry-no-date:not(:focus-within) input::-webkit-datetime-edit { visibility:hidden; }
+.ticket-entry .ticket-scope { display:flex; flex-direction:column; gap:10px; }
+.ticket-entry .ticket-scope :is(.dependency-picker,.ticket-option) { border:0; padding:0; }
+.ticket-entry .ticket-scope summary { color:var(--muted); font-size:12px; font-weight:450; }
+.ticket-entry .ticket-scope summary:hover { color:var(--ink); }
+.ticket-entry .ticket-scope summary .icon { width:14px; height:14px; }
+.ticket-entry .ticket-option summary span { display:none; }
+.ticket-entry .ticket-scope-notice { display:grid; gap:8px; }
+.ticket-entry .ticket-scope-notice:empty, .ticket-entry .ticket-scope-notice p:empty { display:none; }
+.ticket-entry .ticket-scope-notice input { flex:1; min-width:0; }
+.ticket-entry .ticket-scope-notice button { justify-self:start; }
+.ticket-entry .dialog-foot { padding:11px 17px; }
+.ticket-entry .dialog-foot .actions > button { margin-right:auto; }
+.ticket-entry .entry-repeat { color:var(--muted); font-size:12px; cursor:pointer; }
+.ticket-entry .entry-repeat input { margin:0; width:14px; height:14px; }
+@media (max-width:450px) {
+  .ticket-entry .entry-repeat { display:none; }
+  .entry-row .triage-picker { max-width:100%; }
+}

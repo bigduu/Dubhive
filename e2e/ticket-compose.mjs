@@ -51,7 +51,7 @@ test("compose from a description, keep an explicit title and support mobile", { 
   assert.ok(await title.isVisible())
   await title.fill("  ")
   await description.fill("　\n")
-  await save.click()
+  assert.ok(await save.isDisabled())
   assert.ok(await description.evaluate(el => !el.validity.valid))
   const request = "修复手机横屏时目录遮住正文的问题"
   await description.fill(request)

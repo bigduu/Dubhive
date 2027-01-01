@@ -7,11 +7,13 @@ import { libraryPage } from "./library.js"
 import { libraryCreate, libraryOpen } from "./library-actions.js"
 import { libraryTabs, navigation, workspace, workList, renderShell, findWork } from "./shell.js"
 import { notificationPage } from "./notifications.js"
-import { chatPage } from "./chat.js"
+import { workspaceTicket } from "./ticket-entry.js"
+import { documentsPage } from "./workspace-documents.js"
+import { chatPage, personalPage } from "./chat.js"
 import { repositoryList } from "./repositories.js"
 import { connectionsPage, usagePage } from "./connections.js"
 import { automationPage } from "./automations.js"
-import { createTicket, renderWork, detail } from "./work.js"
+import { renderWork, detail } from "./work.js"
 import { triageList, triageKey } from "./triage.js"
 import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from "./ticket.js"
 import { disconnect, subscribe, updateFeeds, agents } from "./live.js"
@@ -49,10 +51,17 @@ function toggleTheme() {
   display()
   $("#theme").focus()
 }
-const requested = new URL(location.href).searchParams.get("view")
+function resolveView(params) {
+  const view = params.get("view")
+  if (!params.has("project") && view === "knowledge") return "documents"
+  if (!params.has("project") && view === "chat") return "personal"
+  return view
+}
+const requested = resolveView(new URL(location.href).searchParams)
 let libraryProject = requested === "workflows" ? projectId : null
 let tab = Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
-const needsLibrary = key => Object.hasOwn(libraryTabs,key) || key==="teams"
+const needsLibrary = key => Object.hasOwn(libraryTabs,key) || key==="teams" || key==="personal"
+const hubKey = view => view === "personal" ? "chat" : view === "documents" ? "doc" : null
 const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
 if (projectId && ticketId) tab = "ticket"
@@ -136,9 +145,13 @@ function chooseProject(id) {
   projectId = id
   const url = new URL(location.href)
   const previous = url.searchParams.get("view") || "projects"
-  if (tab !== "chat" || url.searchParams.get("project") !== id) url.searchParams.delete("chat")
+  const hub = hubKey(tab)
+  const scopedHub = hub && previous === tab && url.searchParams.get("project") === id
+  const mine = tab==="documents" && url.searchParams.get("private")==="1"
+  if (!mine) url.searchParams.delete("private")
+  if (!(hub === "chat" && scopedHub) && (tab !== "chat" || url.searchParams.get("project") !== id)) url.searchParams.delete("chat")
   if (tab !== "bots" || url.searchParams.get("project") !== id) url.searchParams.delete("agent")
-  if (tab !== "knowledge" || url.searchParams.get("project") !== id) url.searchParams.delete("doc")
+  if (!mine && !(hub === "doc" && scopedHub) && (tab !== "knowledge" || url.searchParams.get("project") !== id)) url.searchParams.delete("doc")
   if (tab !== "devices" || url.searchParams.get("project") !== id) url.searchParams.delete("device")
   if (tab !== "skills" || url.searchParams.get("project") !== id) {
     url.searchParams.delete("skill")
@@ -154,7 +167,7 @@ function chooseProject(id) {
   }
   if (tab === "ticket" && ticketId) url.searchParams.set("ticket", ticketId)
   else url.searchParams.delete("ticket")
-  if (id && localView(tab)) url.searchParams.set("project", id)
+  if (id && (localView(tab) || scopedHub)) url.searchParams.set("project", id)
   else url.searchParams.delete("project")
   if (tab === "projects") url.searchParams.delete("view")
   else url.searchParams.set("view", tab)
@@ -218,8 +231,15 @@ async function mutate(command, error, fields) {
   if (success) toast(success)
   const project = projectId
   const owner = board?.user?.id
-  after?.(result)
-  await refresh()
+  // A successful write closes the dialog before the next snapshot arrives.
+  // Don't let another editor capture controls from the superseded snapshot.
+  page.inert = true
+  try {
+    after?.(result)
+    await refresh()
+  } finally {
+    page.inert = false
+  }
   if (board?.user && owner === board.user.id && project === projectId && !edit) command.reopen?.(context())
 }
 
@@ -276,25 +296,36 @@ function newProject() {
   projectForm(context(), true)
 }
 
-// Global shortcuts always ask which project to work in if the scope is ambiguous.
-function scope(view, create = false) {
+function newTicket() {
+  if (saving || guardEditor()) return
   menu(false)
-  const choices = board.projects.filter(p => !(create || view === "chat") || board.projectActions[p.id].dispatch)
-  const choose = async id => {
-    await activate(id, view)
-    if (create && tab === view && board?.projectId === id && board.permissions.includes("dispatch")) createTicket(context())
-  }
-  const selected = choices.find(p => localView(tab) && p.id === projectId)
-  if (selected || choices.length === 1) return choose((selected ?? choices[0]).id)
-  if (!board.projects.length) return newProject()
-  dialog({
-    title: (create ? "新建工单" : tabs[view][0]) + " · 选择项目",
-    fields: choices.length ? [h("div", "results", choices.map(p => button(p.name, "folder", () => choose(p.id), "result")))]
-      : [hint("你还没有可派工的项目。可以新建一个项目，或请项目管理员授予派工权限。"), button("新建项目", "plus", newProject)],
-    watch: next => [next.projects, next.projectActions], live: () => scope(view, create),
-  })
+  workspaceTicket(context(), localView(tab) ? projectId : undefined)
 }
-const newTicket = () => scope("board", true)
+
+// Selecting a result changes the scope of its detail only. The workspace list,
+// filters and private drafts stay mounted in the same navigation context.
+function selectInHub(id, key, value, {refresh:reload = true, privateMode = false} = {}) {
+  if (key !== hubKey(tab) || saving || guardEditor()) return
+  if (id && !board.projects.some(p => p.id === id)) return
+  closeModal()
+  const url = new URL(location.href)
+  url.search = new URLSearchParams({view:tab})
+  if (id) url.searchParams.set("project",id)
+  if (privateMode && key === "doc" && !id) url.searchParams.set("private","1")
+  if ((id || privateMode) && value) url.searchParams.set(key,value)
+  if (url.href !== location.href) history.pushState({fromResource:true}, "", url)
+  return loadHub(id, reload)
+}
+
+function loadHub(id, reload = true) {
+  closeModal()
+  menu(false)
+  projectId = id || board.projectId
+  if (projectId !== board.projectId || !board[tab]) {
+    page.replaceChildren(h("div","loader","正在读取…"))
+  }
+  if (reload) return refresh(true)
+}
 
 async function activate(id, view = "overview") {
   if (saving || guardEditor()) return
@@ -341,11 +372,14 @@ window.addEventListener("popstate", async () => {
   if (!board?.user) return
   if (saving || busyEditing()) { chooseProject(projectId); return }
   const params = new URL(location.href).searchParams
-  const view = params.get("view")
+  const view = resolveView(params)
   const position = history.state
   ticketId = params.get("ticket")
   const key = localView(view) || Object.hasOwn(workspace, view) ? view : params.get("project") ? "overview" : "projects"
-  await activate(params.get("project") || board.projectId, key)
+  if (hubKey(key)) {
+    tab = key
+    await loadHub(params.get("project"))
+  } else await activate(params.get("project") || board.projectId, key)
   if (position?.scrollTop) page.scrollTop = position.scrollTop
   const grid = page.querySelector(".lanes")
   if (grid && position?.laneScroll) grid.scrollLeft = position.laneScroll
@@ -375,7 +409,8 @@ function navigate(name) {
   closeModal()
   tab = name
   chooseProject(projectId)
-  if (needsLibrary(tab) && !board.library) return refresh(true)
+  if (hubKey(tab)) return selectInHub(null,hubKey(tab),null)
+  if ((needsLibrary(tab) && !board.library) || board.projectId !== projectId) return refresh(true)
   display()
   page.scrollTo(0, 0)
 }
@@ -423,7 +458,7 @@ async function scopedSave(command, target = projectId) {
 function context() {
   return { board, tab, api, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openReview, openTicket, openResource, redraw: display, toast,
-    newProject, newTicket, scope, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
+    newProject, newTicket, selectInHub, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack,
     libraryCreate: (kind,item) => libraryCreate(context(),kind,item),
     libraryOpen: item => libraryOpen(context(),item,context),
     newAgent: (after, proposal) => configureAgent(context(), typeof after === "function" ? after : null, proposal),
@@ -488,7 +523,7 @@ function projectAside(ctx) {
 }
 
 function display() {
-  if (!board?.user || (needsLibrary(tab) && !board.library)) return
+  if (!board?.user || (needsLibrary(tab) && !board.library) || (hubKey(tab) && !board[tab])) return
   const { projects, permissions } = board
   const manage = permissions.includes("manage")
   if (tab === "teams" && !board.user.admin) tab = "projects"
@@ -514,6 +549,7 @@ function display() {
   const ctx = context()
   if (isCollection(tab)) viewState(ctx)
   dismiss()
+  shell.classList.toggle("personal-chat",tab==="personal")
   renderShell(ctx, project)
   const toggle = tool("切换导航", "panel", toggleMenu, "hamburger")
   toggle.setAttribute("aria-expanded", String(!$("#rail").inert))
@@ -559,13 +595,15 @@ function display() {
     const choices = Object.entries(workspace).filter(([key]) => key !== "teams" || board.user.admin)
       .map(([key, [label, glyph]]) => navigation(label, glyph, () => navigate(key), key === tab))
     topbar.append(popup(titleButton, h("div", "view-choices", choices)))
-    if (!ctx.view && tab !== "views" && !Object.hasOwn(libraryTabs,tab)) {
+    if (!hubKey(tab) && !ctx.view && tab !== "views" && !Object.hasOwn(libraryTabs,tab)) {
       topbar.append(tool("搜索工作空间", "search", () => findWork(ctx)), h("span", "grow"))
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
   }
   const content = Object.hasOwn(libraryTabs, tab) ? [libraryPage(ctx,topbar)] : ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "notifications" ? notificationPage(ctx)
+    : tab === "personal" ? [personalPage(ctx,topbar)]
+    : tab === "documents" ? documentsPage(ctx,topbar,$("#rail"))
     : tab === "chat" ? [chatPage(ctx)]
     : tab === "automations" ? [automationPage(ctx)]
     : tab === "usage" ? [usagePage(ctx)]
@@ -644,6 +682,7 @@ async function readBoard(request, force) {
     const params = new URLSearchParams()
     if (projectId) params.set("project",projectId)
     if (needsLibrary(tab)) params.set("library","1")
+    if (hubKey(tab)) params.set("hub", tab)
     const next = await api("/board" + (params.size ? "?"+params : ""))
     if (activeRead !== request) return activeRead?.done
     const link = readAccountLink()
@@ -666,7 +705,10 @@ async function readBoard(request, force) {
     if (projectId && projectId !== next.projectId) throw Object.assign(new Error(), { status: 403 })
     for (const ticket of next.tickets) Object.assign(ticket, next.ticketActions?.[ticket.id])
     const changedRole = board?.user && signature(next.permissions) !== signature(board.permissions)
-    if (changedRole) { closeModal(); cancelDrag() }
+    if (changedRole) {
+      if (board.projectId || !edit?.ticketEntry) closeModal()
+      cancelDrag()
+    }
     // A concurrent rename cannot replace an unsaved overview. A membership
     // or role change, on the other hand, always refreshes the current scope.
     const sameAccess = board?.user && signature(board.projectActions) === signature(next.projectActions)
@@ -698,7 +740,9 @@ async function readBoard(request, force) {
   } catch (error) {
     if (activeRead !== request) return activeRead?.done
     if (error.status === 401 || (projectId && [403, 404].includes(error.status))) {
+      const destination = tab
       reset()
+      if (error.status !== 401 && hubKey(destination)) tab = destination
       chooseProject(null)
       toast("登录或项目权限已变化，已清除原项目内容。")
       if (error.status !== 401) return refresh()

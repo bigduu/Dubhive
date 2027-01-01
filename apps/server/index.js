@@ -97,13 +97,23 @@ export function createServer({
   const repos = repositories(store,access,rules,db)
   const links = createConnections(db, store, access, work, layout, rules, automations, repos)
   const pool = runtimePool(db,store,policy,chats)
-  const board = db.transaction((req, selected, directory) => {
+  const board = db.transaction((req, selected, directory, hub) => {
     const state = access.snapshot(req, selected)
     if (!state.user) return state
     if (state.projectId) automations.tick(state.projectId)
     if (state.user.admin) state.teamUrl = publicWeb ?? null
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
+    const portfolio = work.portfolio(state, stateWork.ticketActions)
+    // These extra projections use only the server's current membership list.
+    // Fetch them on their own pages, never on unrelated board polls.
+    if (hub === 'personal') state.personal = chats.personalIndex(state, portfolio.projectActions)
+    if (hub === 'documents') {
+      state.documents = state.projects.map(({id:projectId}) => ({
+        projectId, knowledge:store.all(projectId,'knowledge'), knowledgeFolders:store.all(projectId,'knowledge-folder'),
+      }))
+      state.privateDocuments = catalog.privateDocuments(state.user)
+    }
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return notifications.project({ ...state, ...(directory && {library:library.snapshot(state)}), savedViews: views.snapshot(state.user.id), ...catalog.snapshot(state.projectId, state.permissions.includes('manage'), state.user.id),
       ...chats.snapshot(state),
@@ -112,7 +122,7 @@ export function createServer({
       ticketFields: state.projectId ? store.all(state.projectId, 'ticketField') : [],
       ...(state.permissions.includes('manage') && {capacity:policy.capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
-      ...stateWork, ...work.portfolio(state, stateWork.ticketActions), ...columns, ...workflows.snapshot(state.projectId, state.permissions.includes('manage')),
+      ...stateWork, ...portfolio, ...columns, ...workflows.snapshot(state.projectId, state.permissions.includes('manage')),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
       cliAvailable: existsSync(cli), manageAvailable: existsSync(manager), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
   })
@@ -159,6 +169,8 @@ export function createServer({
       }
       return result
     }
+    const privateDoc = /^\/api\/me\/(knowledge(?:\/(?:folders|restore|history))?)$/.exec(path)
+    if (privateDoc) return catalog.privateDocument(access.current(req),privateDoc[1],b)
     if (path === '/api/tickets/undo') return tableUndo(req, b, access, work, store, event)
     if (path === '/api/tickets/edit') return tableEdit(req, b, access, work, store, event)
     if (path === '/api/notifications') return notifications.command(access.current(req), b)
@@ -256,7 +268,7 @@ export function createServer({
         return response
       }
       if (path === '/api/board') {
-        const snapshot = board.immediate(req, url.searchParams.get('project'), url.searchParams.get('library')==='1')
+        const snapshot = board.immediate(req, url.searchParams.get('project'), url.searchParams.get('library')==='1', url.searchParams.get('hub'))
         if (teamRequest && snapshot.setup) return Response.json({ setup: false, localSetupRequired: true, user: null })
         return Response.json(snapshot)
       }

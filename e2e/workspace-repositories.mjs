@@ -136,6 +136,7 @@ test("project Git approvals bind the intended runtime and invalidate workflows o
   await modal.locator("#repo-detach").click()
   assert.match(await modal.innerText(),/网页交付/)
   assert.deepEqual((await submit(first)).deviceIds,[])
+  await row("web").getByText("等待本机批准").waitFor()
   await bind(first,a.bindingId,api)
   const refreshed=(await board(first)).devices.find(d=>d.id===a.bindingId)
   assert.notEqual(refreshed.checkoutId,initial.checkoutId)
@@ -184,8 +185,12 @@ test("project Git approvals bind the intended runtime and invalidate workflows o
   await open(first,"connections")
   await edit("legacy")
   assert.ok(await option(direct.deviceId).isChecked())
+  // Both legacy states show an active binding. Wait for the saved name
+  // before reopening, since the dialog closes before the board refresh.
+  await modal.locator('[name="name"]').fill("兼容工作区")
   const data=await submit(first)
   assert.ok(!("repositoryKeys" in data))
+  await row("legacy").getByText("兼容工作区",{exact:true}).waitFor()
   await edit("legacy")
   assert.equal(await modal.locator("#repo-detach").count(),0)
   await option(direct.deviceId).uncheck()

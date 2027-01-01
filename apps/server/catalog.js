@@ -138,6 +138,22 @@ export function createCatalog(db, store, access) {
     return true
   }
 
+  // This namespace cannot be addressed by a project route or a Client grant.
+  // Resolve it exclusively from the current session, including for history,
+  // folder lookups and idempotency receipts.
+  const privateScope = user => 'private-documents:' + user.id
+  function privateDocuments(user) {
+    const scope = privateScope(user)
+    return {
+      knowledge:store.all(scope,'knowledge'),
+      knowledgeFolders:store.all(scope,'knowledge-folder'),
+    }
+  }
+  function privateDocument(user, path, data) {
+    check(user,'请先登录。',401)
+    return knowledge.command({projectId:privateScope(user),user,permissions:['view','manage']},path,data)
+  }
+
   function snapshot(project, manage, userId) {
     const dispatch = access.allowed(userId, project, 'dispatch')
     const seen = runtimeSeen(db,project)
@@ -234,7 +250,7 @@ export function createCatalog(db, store, access) {
     return store.put(p,kind,bot)
   }
 
-  return { pair, register, authenticate, refresh, snapshot, manage, invalidatePairings }
+  return { pair, register, authenticate, refresh, snapshot, manage, invalidatePairings, privateDocument, privateDocuments }
 }
 
 export function defineBot(access,board,prior,data,device,resolve) {

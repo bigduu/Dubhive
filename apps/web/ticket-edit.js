@@ -80,7 +80,29 @@ function compose(form, save) {
   }
 }
 
+export function ticketText(ticket) {
+  const title = field("工单标题", "title", { value: ticket?.title, maxLength: 160, optional: !ticket,
+    placeholder: ticket ? "写下可独立交付的一件事" : "留空时从任务描述中提取标题" })
+  const description = field("任务描述", "description", { value: ticket?.description, rows: 3, maxLength: 4000,
+    optional: !!ticket, required: false, placeholder: ticket ? "补充背景和工作范围" : "用一段话描述想解决的问题" })
+  const acceptance = field("验收标准", "acceptance", { value: ticket?.acceptance, rows: 2, maxLength: 2000,
+    optional: true, placeholder: "派工或提交交付前必填，说明如何验收" })
+  return {title, description, acceptance}
+}
+
 export function editTicket(ctx, ticket, options = {}) {
+  const text = ticketText(ticket)
+  const editor = ticketEditor(ctx, ticket, text, options)
+  if (!editor) return
+  const { title, description, acceptance } = text
+  const { owner, priority, dueDate, message, plan, more, prior } = editor.controls
+  ctx.dialog({ ...editor, fields: [ticket ? [title, description] : [description, title], acceptance, message,
+    h("div", "ticket-edit-grid", owner, priority, dueDate), plan, more, prior] })
+}
+
+// Project-specific controls, dispatch preview and serialization are shared
+// with the workspace composer. Only the text controls outlive a scope change.
+export function ticketEditor(ctx, ticket, text, options = {}) {
   const { board, filters } = ctx
   const command = receipt()
   const manual = (board.boardColumns ?? []).filter(c => c.stage === "backlog" && !c.hidden)
@@ -102,12 +124,7 @@ export function editTicket(ctx, ticket, options = {}) {
   }
   const save = submit(ticket ? "保存更改" : "创建工单")
   save.id = "save-ticket"
-  const title = field("工单标题", "title", { value: ticket?.title, maxLength: 160, optional: !ticket,
-    placeholder: ticket ? "写下可独立交付的一件事" : "留空时从任务描述中提取标题" })
-  const description = field("任务描述", "description", { value: ticket?.description, rows: 3, maxLength: 4000,
-    optional: !!ticket, required: false, placeholder: ticket ? "补充背景和工作范围" : "用一段话描述想解决的问题" })
-  const acceptance = field("验收标准", "acceptance", { value: ticket?.acceptance, rows: 2, maxLength: 2000,
-    optional: true, placeholder: "派工或提交交付前必填，说明如何验收" })
+  const {acceptance} = text
   const prior = dependencies(board, ticket)
   const byId = new Map(board.tickets.map(t=>[t.id,t]))
   const candidates = board.tickets.filter(t=>{
@@ -133,17 +150,11 @@ export function editTicket(ctx, ticket, options = {}) {
     owner.lastChild.value = "bot:" + options.botId
     owner.lastChild.dispatchEvent(new Event("change",{bubbles:true}))
   }
-  ctx.dialog({
+  return {
     title: ticket ? "编辑工单" : "新建工单", eyebrow: ticket && code(ticket), wide: true,
     className: ticket ? "" : "ticket-compose",
-    fields: [
-      ticket ? [title, description] : [description, title],
-      acceptance,
-      message,
-      h("div", "ticket-edit-grid", owner, select("优先级", "priority", Object.entries(priorities), ticket?.priority || options.priority || "none"),
-        !ticket && dueDate),
-      dispatch?.panel, more, prior,
-    ],
+    controls: { owner, message, dueDate: !ticket && dueDate, plan: dispatch?.panel, more, prior,
+      priority: select("优先级", "priority", Object.entries(priorities), ticket?.priority || options.priority || "none") },
     actions: [save],
     init: form => {
       if (!ticket) {
@@ -207,7 +218,7 @@ export function editTicket(ctx, ticket, options = {}) {
       const success = values.dispatch ? "已创建工单并派工" : values.assigneeId || automatic ? "工单已创建" : "已创建工单，进入待分配收件箱"
       return { ...command("tickets", values), success }
     },
-  })
+  }
 }
 
 export function humanDelivery(ctx, ticket) {

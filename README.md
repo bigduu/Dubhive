@@ -31,6 +31,12 @@ A grant does not give anyone project access. Calling an agent requires project d
 
 On first launch the server transactionally migrates the existing database. Back up SQLite before switching versions. Keep the existing Client home. Old project handles, device credentials, version history and session IDs are preserved. Existing creators retain ownership. For records without a creator, migration uses the earliest active direct project owner. Upgrade Clients in place before using additional projects. Existing direct Git registrations retain their original checkout settings. New shared executions have separate working directories and use the project, binding and thread to verify native resume. For OS-level isolation use separate accounts or VMs.
 
+## Workspace shortcuts
+
+Open personal chat to see your own recent and archived conversations across dispatchable projects. Choose a project-authorized agent when starting a chat. Drafts and project inspection settings stay separate for each recipient. Knowledge search covers accessible project documents. Private documents and folders can be created without a project and stay out of shared history, discussions and agent dispatch.
+
+Open the ticket composer directly from the dock. Write a draft before choosing the destination. Changing the project keeps the text, dates, labels and priority but resets the assignee, dispatch confirmation and project-bound fields. A project is required at submission.
+
 ## Coordinate human work and agent execution
 
 - Type a description and click **创建工单** or press ⌘ / Ctrl + Enter. An explicit title takes precedence and a title alone is also enough. For description-only tickets, the server keeps the description and derives a title locally. It takes a short single line as supplied, otherwise the first sentence of the first line or a 60-code-point prefix. Edits never regenerate titles.

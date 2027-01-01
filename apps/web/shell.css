@@ -141,3 +141,16 @@ main {
   .clear-query { font-size: 0; }
   .clear-query .icon { width: 16px; }
 }
+
+/* The personal history is the navigation pane on desktop. */
+@media (min-width: 1100px) {
+  #shell.personal-chat #rail, #shell.personal-chat #topbar { display: none; }
+  #shell.personal-chat main { grid-column: 2/4; border-radius: 12px; }
+  #shell.personal-chat { grid-template-rows: minmax(0,1fr) 0; padding-bottom: 8px; }
+  #shell.personal-chat #statusline { display:none; }
+}
+#rail .doc-section button:first-child { border: none; background: transparent; min-height: 0; gap: 6px; color: var(--muted); font-size: 13px; padding: 3px 0; }
+#rail .doc-section button:hover { color: var(--ink); }
+#rail .doc-section + .hint { margin: 3px 6px; font-size: 12px; }
+#rail .doc-shortcut small { color: var(--muted); margin-left: auto; max-width: 44%; }
+#rail .doc-shortcut span { min-width: 0; }

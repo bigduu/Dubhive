@@ -235,7 +235,9 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   await page.locator('.overview h1').filter({ hasText: 'Design' }).waitFor();
   await page.locator('.nav-link[data-view=issues]').click();
   await page.locator('#compose').click();
-  assert.deepEqual((await modal.locator('.result').allTextContents()).sort(), ['Design', 'Release']);
+  assert.ok(await input('description').isVisible());
+  assert.equal(await input('projectId').inputValue(), '');
+  assert.deepEqual((await input('projectId').locator('option:not([value=""])').allTextContents()).sort(), ['Design', 'Release']);
   await page.keyboard.press('Escape');
   await page.locator('.work-index .index-row').click({ modifiers: ['Shift'] });
   await modal.getByText(summary, { exact: true }).waitFor();

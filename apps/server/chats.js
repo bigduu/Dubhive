@@ -49,6 +49,9 @@ export function createChats(db, store, access, work, layout) {
   const runner = createChatClient(db, store, work, access, { authorized, paused })
   function snapshot({ projectId:p, user, permissions }) {
     if (!p || !permissions.includes('dispatch')) return { chats:[], leadBotId:null }
+    return listMine(p,user)
+  }
+  function listMine(p,user) {
     runner.recheck(p, user.id)
     const leadBotId = JSON.parse(personal.get(p, user.id)?.body ?? 'null')?.botId ?? null
     const chats = mine.all(p, user.id).map(({ body }) => {
@@ -58,6 +61,25 @@ export function createChats(db, store, access, work, layout) {
         canSend: status === 'completed' && !archived && !paused(p) && authorized(p, c) }
     })
     return { chats, leadBotId }
+  }
+
+  // Use the same per-user query and execution policy as a direct chat.
+  // An index entry never carries messages, prompts, recipes, or device grants.
+  function personalIndex({user, projects}, projectActions) {
+    return projects.filter(p => projectActions[p.id].dispatch).map(({id:projectId}) => {
+      const bots = []
+      for (const candidate of store.all(projectId,'bot')) {
+        try {
+          const {bot,device,harness} = target(projectId,user.id,candidate.id)
+          bots.push({id:bot.id,name:bot.name,revision:bot.revision,description:bot.description ?? '',
+            device:{name:device.name},harness:{name:harness.name}})
+        } catch (err) {
+          if (![403,404,409].includes(err.status)) throw err
+        }
+      }
+      const {chats,leadBotId} = listMine(projectId,user)
+      return {projectId,chats,bots,leadBotId:bots.some(b=>b.id===leadBotId) ? leadBotId : null,paused:paused(projectId)}
+    })
   }
 
   function send(p, actor, input, shared) {
@@ -140,5 +162,5 @@ export function createChats(db, store, access, work, layout) {
       return { id:ticket.id }
     })
   }
-  return { command, snapshot:scope=>({...snapshot(scope),...collaboration.snapshot(scope)}), collaboration, ...runner }
+  return { command, personalIndex, snapshot:scope=>({...snapshot(scope),...collaboration.snapshot(scope)}), collaboration, ...runner }
 }

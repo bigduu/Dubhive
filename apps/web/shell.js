@@ -10,6 +10,7 @@ export const libraryTabs = {
 }
 export const workspace = {
   ...libraryTabs,
+  personal:["个人对话","chat"], documents:["知识库","doc"],
   notifications:["通知","bell"],
   views: ["全部视图", "stack"],
   created:["我创建的","new"], subscribed:["已订阅","bell"],
@@ -115,13 +116,12 @@ function dock(ctx) {
     return el
   }
   const team = Object.hasOwn(libraryTabs,tab) || tab==="teams"
-  const resource = (label, glyph, key) => shortcut(label, glyph, key, () => ctx.scope(key))
   return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间  ⌘ K", "search", () => findWork(ctx), "search-all"),
     h("div", "dock-gap"),
-    shortcut("工作", "tasks", "work", () => team ? navigate("projects") : ctx.menu(true), !team && !["bots","chat","devices","knowledge","scheduled","skills","cli"].includes(tab)),
+    shortcut("工作", "tasks", "work", () => team || ["personal","documents"].includes(tab) ? navigate("projects") : ctx.menu(true), !team && !["bots","chat","personal","devices","knowledge","documents","scheduled","skills","cli"].includes(tab)),
     shortcut("团队 · 智能体", "bot", "bots", () => navigate("agents"), team && tab!=="teams"),
-    b.projects.some(p=>b.projectActions[p.id]?.dispatch) && resource("个人对话", "chat", "chat"),
-    resource("知识库", "doc", "knowledge"),
+    shortcut("个人对话", "chat", "chat", () => navigate("personal"), tab === "personal" || tab === "chat"),
+    shortcut("知识库", "doc", "knowledge", () => navigate("documents"), tab === "documents" || tab === "knowledge"),
     shortcut("已预约", "clock", "scheduled", () => navigate("scheduled")),
     h("span", "grow"),
     tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme"),

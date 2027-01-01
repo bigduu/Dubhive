@@ -1,4 +1,6 @@
-import { avatar, button, field, h, hint, icon, stamp, submit, tool, warning } from "./ui.js"
+import { avatar, button, field, h, hint, icon, projectLabel, stamp, submit, tool, warning } from "./ui.js"
+import { picker as agentPicker } from "./triage-picker.js"
+import { showResource } from "./library.js"
 import { proposal } from "./agent-builder.js"
 import { bindings } from "./harnesses.js"
 import { execution } from "./live.js"
@@ -60,9 +62,15 @@ function message(ctx, chat, turn) {
       draft && button("检查并创建","bot",()=>ctx.newAgent(null,draft),"quiet")))
 }
 
-function historyPane(ctx, state, selected, choose) {
+function historyPane(rows, state, selected, choose, personal, canStart) {
+  const header = h("header", "row", h("strong", "grow", personal ? "聊天" : "个人对话"),
+    canStart && tool("新建对话", personal ? "plus" : "new", () => choose(null), "chat-new"))
+  if (personal && !rows.length) {
+    state.query = ""
+    return h("aside", "chat-history", header, h("p", "chat-none", "暂无历史对话"))
+  }
   const list = h("div", "chat-list")
-  const search = h("input", { type: "search", name: "chatSearch", placeholder: "搜索标题或智能体",
+  const search = h("input", { type: "search", name: "chatSearch", placeholder: personal ? "搜索对话、智能体或项目" : "搜索标题或智能体",
     "aria-label": "搜索对话", value: state.query })
   const tabs = [false, true].map(archived =>
     button(archived ? "已归档" : "最近", null, () => {
@@ -72,25 +80,34 @@ function historyPane(ctx, state, selected, choose) {
   function render() {
     for (const [i, el] of tabs.entries()) el.setAttribute("aria-pressed", String(Boolean(i) === state.archived))
     const q = state.query.trim().toLocaleLowerCase()
-    const chats = ctx.board.chats.filter(c => Boolean(c.archived) === state.archived &&
-      (c.title + " " + c.botName).toLocaleLowerCase().includes(q))
+    const chats = rows.filter(c => Boolean(c.archived) === state.archived &&
+      [c.title, c.botName, c.projectName].join(" ").toLocaleLowerCase().includes(q))
       .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
     list.replaceChildren(...chats.map(c => {
       const item = button([avatar({ name: c.botName }),
         h("span", "grow",
           h("span", "row", c.pinned && icon("star"), h("span", "truncate", c.title)),
-          h("small", "row", h("span", "grow truncate", states[c.status] || c.botName), stamp(c.updatedAt)))],
-        null, () => choose(c.id), "chat-item")
-      item.title = c.title
-      if (c.id === selected?.id) item.setAttribute("aria-current", "true")
+          h("small", "row", h("span", "grow truncate", [states[c.status] || c.botName, c.projectName].filter(Boolean).join(" · ")), stamp(c.updatedAt)))],
+        null, () => choose(c), "chat-item")
+      item.title = [c.title, c.botName, c.projectName].filter(Boolean).join(" · ")
+      if (c === selected) item.setAttribute("aria-current", "true")
       return item
     }))
-    if (!chats.length) list.append(hint(q ? "没有匹配的对话" : state.archived ? "暂无归档" : "还没有对话"))
+    if (chats.length) return
+    const reset = () => {
+      search.value = state.query = ""
+      render()
+      search.focus()
+    }
+    list.append(h("div", "chat-filter-empty",
+      hint(q ? "没有匹配的对话" : state.archived ? "暂无归档" : "暂无最近对话"),
+      q && button("清除搜索", "cross", reset, "quiet"),
+      !q && state.archived && button("返回最近对话", "history", () => tabs[0].click(), "quiet"),
+      !q && !state.archived && rows.length > 0 && button("查看归档", "inbox", () => tabs[1].click(), "quiet")))
   }
   search.oninput = () => { state.query = search.value; render() }
   render()
-  return h("aside", "chat-history", h("header", "row", h("strong", "grow", "个人对话"),
-    tool("新建对话", "new", () => choose(null), "chat-new")),
+  return h("aside", "chat-history", header,
     h("label", "search", icon("search"), search), h("div", "row chat-tabs", tabs), list)
 }
 
@@ -107,19 +124,23 @@ function conversation(ctx, chat, state) {
   host.onscroll = () => {
     if (host.isConnected) state.position = host.scrollHeight - host.clientHeight - host.scrollTop < 32 ? null : host.scrollTop
   }
-  if (cache?.id === chat.id) {
+  if (cache?.id === chat.id && cache.projectId === ctx.board.projectId) {
     show(cache.turns)
     if (chat.revision === cache.revision && chat.progressSeq === cache.progressSeq) return host
   }
   else host.append(hint("正在读取对话…"))
   ctx.api("/projects/" + ctx.board.projectId + "/chats/" + chat.id + "/read", {}).then(({ turns }) => {
     if (!host.isConnected) return
-    state.history = { id: chat.id, revision: chat.revision, progressSeq: chat.progressSeq, turns }
+    state.history = { projectId: ctx.board.projectId, id: chat.id, revision: chat.revision, progressSeq: chat.progressSeq, turns }
     show(turns)
   }).catch(error => {
     if (!host.isConnected) return
     state.history = null
-    host.replaceChildren(warning(error.message), button("重新加载", "refresh", ctx.redraw))
+    const inaccessible = [403, 404].includes(error.status)
+    host.replaceChildren(h("div", "chat-empty", icon("warning"),
+      h("h2", "", inaccessible ? "无法打开这段对话" : "读取对话失败"),
+      hint(inaccessible ? "对话可能已移除，或当前账号没有访问权限。" : error.message),
+      button("重新加载", "refresh", () => ctx.refresh(true))))
   })
   return host
 }
@@ -148,54 +169,184 @@ export function chatPage(ctx) {
   if (chat) locationUrl.searchParams.set("chat", chat.id)
   else locationUrl.searchParams.delete("chat")
   if (locationUrl.href !== location.href) window.history.replaceState(window.history.state, "", locationUrl)
-  const selected = chat?.botId ?? state.botId ?? board.leadBotId ?? bots[0]?.id
-  const bot = bots.find(b => b.id === selected)
-  const isLead = board.leadBotId === selected && !!selected
-  const draftId = chat?.id || "new/" + selected
-  if (!state.drafts.has(draftId)) state.drafts.set(draftId, { message: "", send: receipt() })
+  return chatSurface(ctx, state, board.chats, bots, chat)
+}
+
+// Project grants can expose the same agent under several different handles.
+// Neither an unqualified bot id nor the last visited project identifies a recipient.
+const agentKey = bot => [bot.projectId, bot.id, bot.revision].join("/")
+
+function unavailableAgent(ctx) {
+  const { library } = ctx.board
+  const agents = library.items.filter(item => item.kind === "bot")
+  const only = agents.length === 1 && agents[0].canEdit && agents[0]
+  const manage = () => ctx.navigate("agents")
+  const panel = (glyph, title, copy, label, action) =>
+    h("div", "lib-intro chat-intro", h("div", "lib-icon", icon(glyph)), h("h2", "", title),
+      hint(copy), button(label, glyph === "bot" ? "plus" : glyph, action, "primary"))
+  if (!agents.length && library.canCreate) {
+    return panel("bot", "还没有可以对话的智能体", "创建智能体后，可以和它讨论需求，再把回复整理成工单。",
+      "新建智能体", () => ctx.libraryCreate("bot"))
+  }
+  if (only && !only.deviceId && library.canCreate) {
+    return panel("device", "智能体需要绑定运行时", "为「" + only.name + "」选择运行环境，授权给项目后即可对话。",
+      "绑定运行时", () => ctx.libraryCreate("bot", only))
+  }
+  if (only && !only.grants.length && only.canShare && library.managers.length) {
+    return panel("folder", "智能体尚未授权给项目", "将「" + only.name + "」授权给你可以派工的项目，即可开始对话。",
+      "授权到项目", () => showResource(ctx, "bot", only.id, true))
+  }
+  return panel("lock", "暂无可用的对话智能体", "请确认智能体已绑定普通运行时，并检查项目授权和你的调用权限。",
+    "管理智能体", manage)
+}
+
+function personalWelcome(bot, first, input, blocked, ctx) {
+  const starters = [
+    ["你能帮我做什么？", "简要介绍你擅长的工作和需要我提供的信息。"],
+    ["建议第一个任务", "请推荐三个适合交给你的任务，并说明如何验收。"],
+    ["把想法整理成工单草稿", "请帮我把下面的想法整理成工单草稿，列出目标、步骤和验收标准。"]
+  ]
+  function fill(text) {
+    if (input.value.trim()) return ctx.toast("已保留当前草稿。清空后可使用开场建议。")
+    input.value = text
+    input.oninput()
+    input.focus()
+  }
+  return h("div", "chat-empty",
+    bot ? avatar(bot) : icon("chat"), h("h2", "", bot ? "与 " + bot.name + " 对话" : "和你的智能体对话"),
+    bot?.description?.trim() && hint(bot.description),
+    !bot ? hint("选择智能体，或先写下想讨论的内容。") :
+      first && hint("可以先让它梳理需求、总结进展，或为你规划下一步。"),
+    bot && !blocked && h("div", { className:"chat-starters", "aria-label":"对话开场建议" },
+      starters.map(([label, text]) => {
+        const row = button(label, "right", () => fill(text), "quiet")
+        row.title = text
+        return row
+      })))
+}
+
+export function personalPage(ctx) {
+  const { board, filters } = ctx
+  const scope = board.user.id
+  if (filters.personal?.scope !== scope) {
+    filters.personal = { scope, drafts: new Map(), query: "", archived: false }
+  }
+  const state = filters.personal
+  const names = new Map(board.projects.map(p => [p.id, projectLabel(p, board.projects)]))
+  const rows = [], bots = []
+  for (const { projectId, chats, bots: agents, leadBotId, paused } of board.personal) {
+    const projectName = names.get(projectId)
+    for (const chat of chats) rows.push({ ...chat, projectId, projectName })
+    for (const agent of agents) bots.push({ ...agent, projectId, projectName, lead: leadBotId === agent.id, paused })
+  }
+  const params = new URL(location.href).searchParams
+  const id = params.get("chat")
+  const project = params.get("project")
+  const chat = id && board.projectId === project && rows.find(c => c.id === id && c.projectId === project)
+  const target = chat && project + "/" + id
+  if (state.target !== target) {
+    state.target = target
+    state.position = state.history = null
+    state.archived = !!chat?.archived
+  }
+  const allowed = new Set(board.personal.map(item => item.projectId))
+  for (const [key, draft] of state.drafts) {
+    if (draft.projectId && !allowed.has(draft.projectId)) state.drafts.delete(key)
+  }
+  if (state.botId && !bots.some(bot => agentKey(bot) === state.botId)) state.botId = ""
+  if (!state.botId && bots.length && !state.drafts.get("new/")?.message) {
+    const preferred = bots.filter(bot => bot.lead)
+    state.botId = bots.length === 1 ? agentKey(bots[0]) :
+      preferred.length === 1 ? agentKey(preferred[0]) : ""
+  }
+  return chatSurface(ctx, state, rows, bots, chat, true, id && !chat)
+}
+
+function chatSurface(ctx, state, rows, bots, chat, personal = false, missing = false) {
+  const { board } = ctx
+  const key = personal ? agentKey : bot => bot.id
+  const selected = chat && personal ? agentKey({projectId:chat.projectId,id:chat.botId,revision:chat.botRevision}) :
+    chat?.botId ?? state.botId ?? board.leadBotId ?? bots[0]?.id
+  const bot = bots.find(b => key(b) === selected)
+  const project = personal ? chat?.projectId ?? bot?.projectId : board.projectId
+  const can = personal ? !!board.personal.length : ctx.can("dispatch")
+  const isLead = personal ? bot?.lead : board.leadBotId === selected && !!selected
+  const draftId = chat ? project + "/" + chat.id : "new/" + selected
+  if (!state.drafts.has(draftId)) state.drafts.set(draftId, { projectId: project, message: "", send: receipt() })
   const draft = state.drafts.get(draftId)
-  const choose = id => {
-    state.id = id
+  const choose = row => {
+    state.composing = !row
+    state.id = row?.id
     state.position = null
     state.focus = true
     state.history = null
     state.collapsed = false
-    if (!id) {
+    if (!row) {
       state.archived = false
       state.query = ""
-      state.botId = null
+      if (!personal) state.botId = null
     }
+    if (personal) return ctx.selectInHub(row?.projectId ?? null, "chat", row?.id ?? null)
     ctx.redraw()
   }
-  const history = historyPane(ctx, state, chat, choose)
+  const history = historyPane(rows, state, chat, choose, personal, !personal || !!bots.length)
+  const page = body => h("section", { id: "project-chat" }, history, body)
+  if (personal && !chat) {
+    if (missing) return page(h("div", "chat-empty", icon("warning"),
+      h("h2", "", "无法打开这段对话"), hint("对话可能已移除，或当前账号没有访问权限。"),
+      button(bots.length ? "开始新对话" : "返回聊天", bots.length ? "plus" : "arrow", () => choose(null))))
+    if (!bots.length) return page(unavailableAgent(ctx))
+    if (!rows.length && !state.composing) {
+      return page(h("div", "chat-empty chat-prompt", icon("chat"), hint("选择一个对话，或点 + 新建")))
+    }
+  }
   const toggle = tool("切换对话记录", "panel", () => {
     state.collapsed = !state.collapsed
-    history.hidden = state.collapsed
+    ctx.redraw()
   })
   history.hidden = !!state.collapsed
-  const picker = h("select", { id: "chat-agent", "aria-label": "选择智能体" },
-    !bot && new Option("选择智能体", "", true, true),
-    bots.map(b => new Option(b.name, b.id, false, b.id === selected)))
-  picker.onchange = () => { state.botId = picker.value; state.focus = true; ctx.redraw() }
+  const picker = agentPicker("选择智能体", "chatAgent", [
+    ...(!bot ? [["", "选择智能体"]] : []),
+    ...bots.map(b => [key(b), personal ? [b.name, b.projectName, b.lead && "首选"].filter(Boolean).join(" · ") : b.name]),
+  ], bot ? selected : "", bots.length > 5)
+  picker.classList.add("chat-agent-picker")
+  const control = picker.lastChild
+  control.id = "chat-agent"
+  if (!bot) control.options[0].disabled = true
+  control.onchange = () => {
+    const id = control.value
+    // The unaddressed draft follows only the first explicit choice. A later
+    // change restores that recipient's own draft, including its inspect flag.
+    if (personal && !selected && draft.message && !state.drafts.has("new/" + id)) {
+      draft.projectId = bots.find(b => key(b) === id).projectId
+      state.drafts.set("new/" + id, draft)
+      state.drafts.delete(draftId)
+    }
+    state.botId = id
+    state.focus = true
+    ctx.redraw()
+  }
   const lead = bot && button(isLead ? "我的首选" : "设为首选", "star", () =>
     ctx.save({ path: "chats/lead", data: { botId: isLead ? null : bot.id, operationId: crypto.randomUUID() },
-      success: isLead ? "已清除首选智能体" : "新对话将默认使用 " + bot.name }), "quiet chat-lead")
+      success: isLead ? "已清除首选智能体" : "已设为项目首选智能体" }, project), "quiet chat-lead")
   if (lead) {
     lead.title = isLead ? "取消首选智能体" : "仅用于我在此项目的新对话"
     lead.setAttribute("aria-pressed", String(isLead))
   }
   const update = (changes, after) => ctx.save({ path: "chats/update",
-    data: { chatId: chat.id, revision: chat.revision, operationId: crypto.randomUUID(), ...changes }, after })
+    data: { chatId: chat.id, revision: chat.revision, operationId: crypto.randomUUID(), ...changes }, after }, project)
   const head = h("header", "row chat-head", toggle,
-    chat ? h("strong", "truncate", chat.botName) : bots.length ? picker : null,
+    chat ? [h("strong", "truncate", chat.botName),
+      personal && h("span", {className:"chat-scope truncate", title:chat.projectName}, chat.projectName)] :
+      bots.length ? picker : null,
     lead, h("span", "grow"),
     chat && tool(chat.pinned ? "取消置顶" : "置顶对话", chat.pinned ? "down" : "up",
       () => update({ pinned: !chat.pinned })),
     chat && tool(chat.archived ? "恢复对话" : "归档对话", chat.archived ? "history" : "inbox",
       () => update({ archived: !chat.archived }, () => { state.archived = !chat.archived })),
-    tool("开始新对话", "plus", () => choose(null)))
+    (!personal || state.collapsed) && tool("开始新对话", "plus", () => choose(null)))
   const input = h("textarea", { rows: 2, maxLength: 12000, value: draft.message, id: "chat-message",
-    placeholder: "输入消息，Shift + Enter 换行", "aria-label": "消息", autoComplete: "off" })
+    placeholder: bot && personal ? "给 " + bot.name + " 发消息…" : "输入消息，Shift + Enter 换行", "aria-label": "消息", autoComplete: "off" })
   const send = submit("", "up")
   send.id = "chat-send"
   send.setAttribute("aria-label", "发送消息")
@@ -210,11 +361,12 @@ export function chatPage(ctx) {
   inspect.setAttribute("aria-pressed", String(!!draft.inspect))
   const composer = h("form", "chat-compose",
     draft.inspect && hint("发送时附上最多 50 张未完成工单的编号、标题、状态和截止日期。"),
-    input, h("div", "row", inspect,
-      h("small", "grow truncate", bot && bot.device.name + " · " + bot.harness.name), send))
+    input, h("div", "row", bot && inspect,
+      h("small", "grow truncate", bot ? [bot.projectName, bot.device.name, bot.harness.name].filter(Boolean).join(" · ") :
+        "发送前请选择智能体"), send))
   input.oninput = () => {
     draft.message = input.value
-    send.disabled = !draft.message.trim()
+    send.disabled = !bot || !draft.message.trim()
   }
   input.oninput()
   input.onkeydown = event => {
@@ -236,17 +388,20 @@ export function chatPage(ctx) {
       state.archived = false
       state.position = null
       state.focus = true
-    } })
+      if (personal && !chat) ctx.selectInHub(project, "chat", result.id, { refresh: false })
+    } }, project)
     if (!ok) send.disabled = input.disabled = false
   }
   const blocked = !can ? "需要项目派工权限才能发送消息。" :
     chat?.archived ? "恢复对话后可以继续。" :
     active(chat) ? states[chat.status] + "…" :
-    board.intake?.paused ? "项目已暂停接单。" :
+    (personal ? bot?.paused : board.intake?.paused) ? "项目已暂停接单。" :
+    chat?.status === "failed" ? "本次回复失败，原对话已保留。可以新建对话重新提问。" :
+    chat?.status === "unknown" ? "尚未确认执行结果，核对前请勿重复发送。" :
     chat && !bot ? "智能体不可用或调用权限已变更，历史消息仍可查看。" :
-    !bot ? "请选择可调用的智能体。" :
+    !bot && (chat || !personal || !bots.length) ? "请选择可调用的智能体。" :
     chat && !chat.canSend ? "当前对话无法续接。请新建对话。" : null
-  const empty = h("div", "chat-empty",
+  const empty = () => h("div", "chat-empty",
     bot ? avatar(bot) : icon("chat"),
     h("h2", "", bot ? "和 " + bot.name + " 聊聊" : "新建对话"),
     hint(bot ? "讨论方案、检查项目进展，或从回复中创建工单。" :
@@ -255,9 +410,15 @@ export function chatPage(ctx) {
     can && !bots.length && (ctx.can("manage")
       ? button("创建智能体", "plus", () => ctx.newAgent())
       : button("查看智能体", "bot", () => ctx.navigate("bots"))))
-  const body = h("section", "chat-stage", head, chat ? conversation(ctx, chat, state) : empty,
+  const content = chat ? conversation(ctx, chat, state) :
+    personal ? personalWelcome(bot, !rows.length, input, blocked, ctx) : empty()
+  const status = blocked && personal && chat && !active(chat) ? h("div", "chat-banner",
+    icon(chat.archived ? "inbox" : "warning"), hint(blocked),
+    chat.status === "failed" && !chat.archived && bots.length > 0 && button("新建对话", "plus", () => choose(null), "light"),
+    !bot && button("管理智能体", "bot", () => ctx.navigate("agents"), "light")) : blocked && hint(blocked)
+  const body = h("section", "chat-stage", head, content,
     h("div", "chat-width chat-bottom",
-      blocked ? hint(blocked) : composer, h("small", "", "对话仅你可见。所选执行端会收到消息。")))
+      status || composer, h("small", "", "对话仅你可见。所选执行端会收到消息。")))
   const prior = document.querySelector("#chat-message")
   if (!blocked && (state.focus || (prior && document.activeElement === prior))) {
     const start = state.focus ? input.value.length : prior.selectionStart
@@ -265,5 +426,5 @@ export function chatPage(ctx) {
     state.focus = false
     queueMicrotask(() => { if (input.isConnected) { input.focus(); input.setSelectionRange(start, end) } })
   }
-  return h("section", { id: "project-chat" }, history, body)
+  return page(body)
 }

@@ -1,3 +1,9 @@
+// Project names can repeat. Make destinations unambiguous before publishing.
+export function projectLabel(project, projects) {
+  return projects.some(p => p.id !== project.id && p.name === project.name)
+    ? project.name + " · " + project.id.slice(0,8) : project.name
+}
+
 // Only text nodes receive values from the server.
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag)
