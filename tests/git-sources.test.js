@@ -68,3 +68,49 @@ test('matching a complete emoji supports ordered edits and preserves BOM', async
   expect(await files.apply(body)).toBe('已修改');
   expect(files.read()).toBe('\uFEFFa c a\n');
 });
+
+test('registered sources remain readable after appending to exactly 128 KiB including BOM', async () => {
+  using files = await fixture();
+  const after = 'x'.repeat(128 * 1024 - Buffer.byteLength(files.original, 'utf8'));
+  const edits = [{ path: 'notes.txt', before: '', after }];
+  expect(await files.apply(JSON.stringify({ edits, summary: '已追加' }))).toBe('已追加');
+  const content = files.read();
+  expect(content).toBe(files.original + after);
+  expect(Buffer.byteLength(content, 'utf8')).toBe(128 * 1024);
+});
+
+test('registered sources reject all edits exceeding 128 KiB by one UTF-8 byte', async () => {
+  using files = await fixture();
+  const replaced = files.original.replace('b', '汉');
+  const after = 'x'.repeat(128 * 1024 + 1 - Buffer.byteLength(replaced, 'utf8'));
+  const edits = [
+    { path: 'notes.txt', before: 'b', after: '汉' },
+    { path: 'notes.txt', before: '', after },
+  ];
+  expect(Buffer.byteLength(replaced + after, 'utf8')).toBe(128 * 1024 + 1);
+  expect(await files.apply(JSON.stringify({ edits, summary: '交付' }))).toStartWith('DUBHIVE_REWORK\n');
+  expect(files.read()).toBe(files.original);
+});
+
+test('unchanged registered files count toward the 128 KiB limit', async () => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'dubhive-files-')));
+  try {
+    const first = join(cwd, 'notes.txt');
+    const second = join(cwd, 'other.txt');
+    const original = '\uFEFF汉\n';
+    const other = 'y';
+    writeFileSync(first, original);
+    writeFileSync(second, other);
+    const checkout = { cwd, verifyClean() {} };
+    const { apply } = await sourceFiles(checkout, ['notes.txt', 'other.txt'], true);
+    const after = 'x'.repeat(128 * 1024 - Buffer.byteLength(original, 'utf8'));
+    const edits = [{ path: 'notes.txt', before: '', after }];
+    expect(Buffer.byteLength(original + after, 'utf8')).toBe(128 * 1024);
+    expect(Buffer.byteLength(original + after + other, 'utf8')).toBe(128 * 1024 + 1);
+    expect(await apply(JSON.stringify({ edits, summary: '交付' }))).toStartWith('DUBHIVE_REWORK\n');
+    expect(readFileSync(first, 'utf8')).toBe(original);
+    expect(readFileSync(second, 'utf8')).toBe(other);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
