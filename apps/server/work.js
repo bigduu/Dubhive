@@ -33,7 +33,7 @@ function publicAssignment(p, { prompt, claimId, actor, sessions, nativeSessions,
 
 // Creation can authorize one exact target, never schedules or context attachments.
 const createAndDispatchFields = new Set(['operationId', 'title', 'description', 'acceptance', 'goalId', 'priority',
-  'attributes', 'startDate', 'dueDate', 'labels', 'parentId', 'dependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
+  'attachments', 'attributes', 'startDate', 'dueDate', 'labels', 'parentId', 'dependencyIds', 'assigneeId', 'columnId', 'routingRevision', 'dispatch'])
 
 function initialDispatch(input) {
   if (!Object.hasOwn(input, 'dispatch')) return null
@@ -49,7 +49,7 @@ function initialDispatch(input) {
   return target
 }
 
-export function createWork(db, store, access, workflows, rules) {
+export function createWork(db, store, access, workflows, rules, artifacts) {
   const dispatch = createDispatch(db, store, access, workflows)
   const columns = createColumns(store)
   const planning = createTickets(db, store, rules)
@@ -334,7 +334,11 @@ export function createWork(db, store, access, workflows, rules) {
     if (path === 'goals') return store.put(p, 'goal', { id: id(), title: field(input.title, '目标', 160) })
     return store.once(p, user.id, path, input, () => {
       check(input.projectId === undefined || input.projectId === (p===WORKSPACE_SCOPE ? null : p),'请使用移动工单操作更改项目。',409)
-      if (path === 'tickets') return createTicket(board, input)
+      if (path === 'tickets') {
+        const ticket = createTicket(board, input)
+        if (input.attachments !== undefined) artifacts.attach(board,ticket.id,input.attachments)
+        return ticket
+      }
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
       if (Object.hasOwn(input, 'stageTarget')) verifyStageMove({ store, controls, rules, workflows }, board, t, action, input)

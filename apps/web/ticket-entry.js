@@ -1,3 +1,4 @@
+import { ticketFiles } from "./ticket-files.js"
 import { button, h, hint, icon, tool } from "./ui.js"
 import { picker } from "./triage-picker.js"
 import { ticketEditor, ticketText } from "./ticket-edit.js"
@@ -12,6 +13,7 @@ const portable = ["priority", "startDate", "dueDate", "labels"]
 export function workspaceTicket(ctx, initialProjectId = null, repeat = false) {
   if (ctx.board.user.guest) return
   const text = ticketText()
+  const attachments = ticketFiles(ctx)
   const actor = ctx.board.user.id
   let projects = eligible(ctx.board)
   const initial = projects.find(p => p.id === initialProjectId)
@@ -65,10 +67,11 @@ export function workspaceTicket(ctx, initialProjectId = null, repeat = false) {
     acceptance.setCustomValidity("")
     text.acceptance.querySelector("small").textContent = "选填"
     target = board
-    editor = ticketEditor({ ...ctx, board: board ?? blank, filters: {} }, null, text)
+    if (board) attachments.target(board.projectId)
+    editor = ticketEditor({ ...ctx, board: board ?? blank, filters: {} }, null, text, {attachments})
     const [save] = editor.actions
     action.replaceChildren(save)
-    const {owner, priority, dueDate, message, plan, more, prior} = editor.controls
+    const {owner, status, priority, dueDate, message, plan, more, prior} = editor.controls
     owner.lastChild.options[0].text = "未指派"
     priority.lastChild.options[0].text = "无优先级"
     priority.prepend(icon("levels"))
@@ -76,7 +79,7 @@ export function workspaceTicket(ctx, initialProjectId = null, repeat = false) {
     owner.lastChild.title = "指派给成员、智能体或工作流"
     text.acceptance.lastChild.placeholder = "添加验收标准（派工时必填）"
     assignee.replaceChildren(owner)
-    controls.replaceChildren(priority, dueDate)
+    controls.replaceChildren(...[status, priority, dueDate].filter(Boolean))
     scope.replaceChildren(...[message, plan, more, prior].filter(Boolean))
     for (const key of portable) if (previous.has(key)) form.elements[key].value = previous.get(key)
     if (expanded) more.open = true
@@ -136,10 +139,11 @@ export function workspaceTicket(ctx, initialProjectId = null, repeat = false) {
   ctx.dialog({
     title: "新建工单", eyebrow: h("span", "row", "DubHive", icon("right")),
     className: "ticket-compose ticket-entry", ticketEntry: true, wide: true, expand,
-    fields: [assignee, writing, notice, h("div","entry-row",project,controls), scope],
+    fields: [assignee, writing, notice, h("div","entry-row",project,controls,attachments.fields), attachments.files, scope],
     actions: [h("label", "row entry-repeat", createAnother, "连续创建"), action],
     init(el) {
       form = el
+      attachments.mount(form)
       choices(initial?.id)
       select.onchange = () => {
         trigger.title = select.selectedOptions[0].label

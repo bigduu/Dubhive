@@ -1,5 +1,6 @@
 import { isUtf8 } from 'node:buffer'
-import { check, field, id, now } from './data.js'
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { check, field, id, list, now } from './data.js'
 
 const maxBytes = 1024 * 1024
 const maxFiles = 64
@@ -74,17 +75,35 @@ export function createArtifacts(db, store, access) {
       store.get(project, 'ticket', ticketId)
       const a = input.assignmentId == null ? null : store.get(project, 'assignment', input.assignmentId)
       if (a) check(a.ticketId === ticketId && a.completedAt && a.summary, '未找到本工单的交付。', 404)
-      const { name, bytes, preview } = decode(input)
-      const counts = versions.get(name, project, ticketId)
-      check(counts.total < maxFiles, '每张工单最多上传 64 个文件，含历史版本。', 409)
-      const key = id()
-      save.run(project, key, bytes)
-      return store.put(project, 'artifact', {
-        id: key, kind: 'upload', ticketId, assignmentId: a?.id ?? null, generation: a?.generation,
-        head: a?.git?.head, actorId: user.id, actorName: user.name, createdAt: now(),
-        name, preview, size: bytes.length, revision: counts.sameName + 1,
-      })
+      return persist(project,user,ticketId,decode(input),a)
     })
+  }
+
+  function persist(project,user,ticketId,{name,bytes,preview},a) {
+    const counts = versions.get(name, project, ticketId)
+    check(counts.total < maxFiles, '每张工单最多上传 64 个文件，含历史版本。', 409)
+    const key = id()
+    save.run(project, key, bytes)
+    return store.put(project, 'artifact', {
+      id: key, kind: 'upload', ticketId, assignmentId: a?.id ?? null, generation: a?.generation,
+      head: a?.git?.head, actorId: user.id, actorName: user.name, createdAt: now(),
+      name, preview, size: bytes.length, revision: counts.sameName + 1,
+    })
+  }
+
+  // Files stay in the compose dialog until the ticket and all its attachments
+  // can be committed together. No unclaimed files or redirectable upload keys.
+  function attach({projectId,user},ticketId,input) {
+    check(input?.projectId === (projectId === WORKSPACE_SCOPE ? null : projectId),'请在当前范围重新确认附件。',409)
+    const files = list(input.files,'附件',4)
+    let size = 0
+    for (const file of files) {
+      check(file && typeof file === 'object','附件无效。')
+      const decoded = decode(file)
+      size += decoded.bytes.length
+      check(size <= maxBytes,'建单时附件合计不能超过 1 MiB。')
+      persist(projectId,user,ticketId,decoded)
+    }
   }
 
   function snapshot(project, assignments) {
@@ -134,5 +153,5 @@ export function createArtifacts(db, store, access) {
       'Content-Disposition': "attachment; filename*=UTF-8''" + filename,
     } })
   }
-  return { snapshot, upload, download }
+  return { snapshot, upload, download, attach }
 }

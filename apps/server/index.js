@@ -83,9 +83,9 @@ export function createServer({
   const catalog = createCatalog(db, store, access)
   const workflows = createWorkflows(store, db)
   const rules = automationStore(db)
-  const work = createWork(db, store, access, workflows, rules)
-  const notifications = createNotifications(db, store, access, rules)
   const artifacts = createArtifacts(db, store, access)
+  const work = createWork(db, store, access, workflows, rules, artifacts)
+  const notifications = createNotifications(db, store, access, rules)
 
   const layout = createColumns(store, access)
   const tickets = ticketContexts(db,store,access,work,layout,rules)

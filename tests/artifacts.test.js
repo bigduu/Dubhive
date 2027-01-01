@@ -151,3 +151,19 @@ test('generated test evidence keeps original failing output, commit and distinct
     expect(text).not.toContain('sessionId')
   }
 })
+
+test('initial attachments and manual status commit once in the confirmed destination or roll back together',async()=>{
+  await using server = workspace()
+  const {actor,project,post,board}=await setup(server)
+  const command={title:'截图',operationId:crypto.randomUUID(),columnId:'planning',
+    attachments:{projectId:project.id,files:[file('截图.png',Buffer.from([137,80,78,71,13,10,26,10]))]}}
+  await post('tickets',{...command,columnId:'running'},409)
+  await actor.request('workspace/tickets',command,409)
+  await post('tickets',{...command,attachments:{projectId:project.id,files:[file('说明.md'),file('不允许.html')]}},400)
+  expect((await board()).tickets).toHaveLength(1)
+  expect((await board()).artifacts).toHaveLength(0)
+  const t=await post('tickets',command)
+  expect(await post('tickets',command)).toEqual(t)
+  expect(t.columnId).toBe('planning')
+  expect((await board()).artifacts.map(a=>a.ticketId)).toEqual([t.id])
+})
