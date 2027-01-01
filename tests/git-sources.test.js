@@ -44,3 +44,13 @@ test('review uses source context without applying proposed edits', async () => {
   expect(await files.apply(answer)).toBe(answer);
   expect(files.read()).toBe(files.original);
 });
+
+test('registered sources remain readable after appending to exactly 128 KiB including BOM', async () => {
+  using files = await fixture();
+  const after = 'x'.repeat(128 * 1024 - Buffer.byteLength(files.original, 'utf8'));
+  const edits = [{ path: 'notes.txt', before: '', after }];
+  expect(await files.apply(JSON.stringify({ edits, summary: '已追加' }))).toBe('已追加');
+  const content = files.read();
+  expect(content).toBe(files.original + after);
+  expect(Buffer.byteLength(content, 'utf8')).toBe(128 * 1024);
+});
