@@ -5,9 +5,10 @@ import { laneControls } from "./columns.js"
 import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
 import { bindings } from "./harnesses.js"
+import { ticketThreads } from "./threads.js"
 
 export const phases = {
-  handed_off: "已交接", returned: "自动打回", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
+  handed_off: "已交接", returned: "自动打回", continued: "已继续", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
   review: "待验收", accepted: "已验收", rework: "已退回", failed: "未执行", cancelled: "已取消",
 }
 const lanes = [
@@ -166,6 +167,7 @@ function evidence(item) {
   return h("article", "evidence",
     h("div", "row", h("h3", "grow", item.workflow ? stepLabel(item.workflow) + " · 交付记录" : "第 " + item.generation + " 轮"), status(item.status)),
     h("p", "byline", source(item), executionLocation(item)), resources(item),
+    item.instruction && h("div", "decision", h("strong", "", "追加消息"), h("p", "prose", item.instruction)),
     item.notice && warning(item.notice), gitRecord(item), execution(item),
     item.summary && h("div", "delivery prose", delivery(item.summary)),
     item.decision && h("div", "decision",
@@ -274,7 +276,14 @@ function prepare(ctx, previous, ticket, move) {
 export function detail(ctx, id, move) {
   const config = ticketActions(ctx, id, move)
   if (!config) return
-  if (!move) config.expand = tool("打开工单详情", "expand", () => ctx.openTicket({ projectId: ctx.board.projectId, id }))
+  if (!move) {
+    const open = () => ctx.openTicket({ projectId: ctx.board.projectId, id })
+    config.expand = tool("打开工单详情", "expand", open)
+    if (config.threads) config.fields[0].append(button("查看会话", "chat", async () => {
+      await open()
+      document.querySelector("#ticket-sessions")?.click()
+    }, "quiet"))
+  }
   ctx.dialog(config)
 }
 
@@ -328,7 +337,9 @@ export function ticketActions(ctx, id, move) {
   const command = receipt()
   return {
     title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
+    threads: last && ((form, previous) => ticketThreads(ctx, ticket, form, previous, history.toReversed(), phases, delivery)),
     watch: next => [find(next.tickets, id)?.version, latest(next, ticket),
+      next.assignments.find(a => a.ticketId === id && a.canContinue)?.id,
       prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
         next.devices.map(item => [item.id, item.revoked, item.defaultHarnessId, item.harnesses])],
       waiting && find(next.devices, last.deviceId)?.online, (move?.columnId || current === "backlog") && next.boardColumns],

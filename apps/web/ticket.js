@@ -74,7 +74,7 @@ export function ticketPage(ctx, ticket) {
   const form = h("form", { id: "ticket-detail", key }, fields)
   form.onsubmit = event => {
     event.preventDefault()
-    if (fields.disabled) return
+    if (fields.disabled || form.threads?.open) return
     try {
       const command = config.onSubmit(new FormData(form), event.submitter?.value, form)
       if (command) ctx.submitCommand({ ...command, reopen: undefined }, fail, fields)
@@ -84,5 +84,6 @@ export function ticketPage(ctx, ticket) {
     }
   }
   config.init?.(form)
+  config.threads?.(form, previous)
   return form
 }

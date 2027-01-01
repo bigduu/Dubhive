@@ -206,7 +206,10 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   assert.equal(board.tickets[0].status, 'accepted');
   assert.equal(board.assignments.length, 1);
   const [delivery] = board.assignments;
-  assert.equal(delivery.sessionId, sessionId);
+  assert.equal(delivery.sessionId, undefined);
+  assert.equal(delivery.thread.id, delivery.id);
+  assert.equal(delivery.thread.previousId, null);
+  assert.equal(delivery.sessionMode, 'new');
   assert.equal(delivery.summary, summary);
   assert.equal(delivery.decision, 'accept');
   assert.equal(delivery.reviewer, 'Owner');

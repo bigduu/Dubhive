@@ -12,6 +12,7 @@ export function h(tag, props = {}, ...children) {
 }
 
 const paths = {
+  chat: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-8l-6 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM8 9h8m-8 4h5",
   more: "M4 12h.8M11.6 12h.8M19.2 12h.8",
   expand: "M14 4h6v6m0-6L4 20m0-6v6h6",
   portfolio: "M3 6q0-2 2-2h4l2 3h8q2 0 2 2v9q0 2-2 2H5q-2 0-2-2ZM8 15v-2m4 3v-6m4 5v-3",
