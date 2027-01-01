@@ -49,6 +49,13 @@ export function records(db) {
       WHERE kind='assignment' AND json_extract(body,'$.status') IN ('running','unknown');
     CREATE UNIQUE INDEX IF NOT EXISTS in_flight ON entities(project,json_extract(body,'$.ticketId'))
       WHERE kind='assignment' AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown','review');
+    CREATE INDEX IF NOT EXISTS routing_ticket ON entities(project,json_extract(body,'$.ticketId')) WHERE kind='routing';
+    CREATE UNIQUE INDEX IF NOT EXISTS routing_live ON entities(project,json_extract(body,'$.ticketId'))
+      WHERE kind='routing' AND json_extract(body,'$.status') IN ('queued','running','suggested');
+    CREATE UNIQUE INDEX IF NOT EXISTS routing_busy ON entities(project,json_extract(body,'$.deviceId'))
+      WHERE kind='routing' AND json_extract(body,'$.status')='running';
+    CREATE INDEX IF NOT EXISTS routing_queue ON entities(project,json_extract(body,'$.deviceId'),json_extract(body,'$.status'))
+      WHERE kind='routing' AND json_extract(body,'$.status') IN ('queued','running');
     CREATE TABLE IF NOT EXISTS receipts (
       project TEXT NOT NULL, actor TEXT NOT NULL, operation TEXT NOT NULL,
       fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(project,actor,operation)

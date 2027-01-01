@@ -8,6 +8,7 @@ import { bindings } from "./harnesses.js"
 import { sessionLabel, ticketThreads } from "./threads.js"
 import { attributes, code as number, editTicket, humanDelivery, receipt, triageDecision } from "./ticket-edit.js"
 import { runControls, intakeControls, runNotes } from "./control.js"
+import { syncRouting } from "./routing.js"
 
 export const phases = {
   handed_off: "已交接", returned: "自动打回", continued: "已继续", backlog: "待办", scheduled: "已预约", queued: "排队中", running: "进行中", unknown: "待核对",
@@ -293,6 +294,7 @@ export function ticketActions(ctx, id, move) {
       ticket.needsTriage ? "defer-triage" : "return-triage"),
     !move && ticket.canEdit && button("编辑工单", "edit", () => editTicket(ctx, ticket), "quiet", "edit-ticket")),
     attributes(ticket),
+    !move && h("div", { className: "ticket-routing", hidden: true }),
     ticket.description && h("p", "prose", ticket.description),
     preconditions.length > 0 && h("div", "prerequisites", h("h3", "", "前置工单"),
       preconditions.map(t => button([h("code", "", number(t)), h("span", "truncate grow", t.title), ticketState(b, t)],
@@ -350,6 +352,8 @@ export function ticketActions(ctx, id, move) {
   const agentHistory = history.filter(a => a.kind !== "human")
   return {
     title: ticket.title, eyebrow: find(b.projects, b.projectId).name + "　/　" + number(ticket), drawer: true, fields, actions,
+    init: form => syncRouting(ctx, ticket, form),
+    sync: (fresh, form) => syncRouting(fresh, ticket, form),
     threads: agentHistory.length ? (form, previous) => ticketThreads(ctx, ticket, form, previous, agentHistory.toReversed(), phases, delivery) : null,
     watch: next => [find(next.tickets, id), latest(next, ticket),
       preconditions.map(row => find(next.tickets, row.id)?.version),

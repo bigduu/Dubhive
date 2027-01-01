@@ -31,6 +31,18 @@ Expand a project in the sidebar to see its tickets. **全部工单** lists ticke
 - To work offline from agents, use **提交人工交付** on a ticket assigned to you or unassigned. Submit the result and an optional source. Review it in **待我验收**. Returning it for changes reopens editing. Earlier evidence and the requirements for each round remain available.
 - For a separate reviewer, use an execution account with dispatch access and a second account with review access. An administrator can hold both roles. After a change to the goal, title, description or criteria, start a fresh dispatch so the agent receives the revised brief.
 
+## Configure a project Triage Agent
+
+Open **智能体 → 分配助手** as a project manager, or choose the project from **待分配 · Triage**. Each project starts with routing off. Select a classifier bound to a non-Git device, describe the routing rules and allow up to 32 targets. Add a short specialty for each project dispatcher, direct text agent or bound workflow. Git workflows are supported. The classifier itself cannot be a target or participate in a target workflow.
+
+- **仅建议** shows the proposed destination and rationale. A dispatcher must explicitly approve the proposal.
+- **自动执行** assigns a person or queues an agent or workflow after the normal dispatch checks. A person still reviews the final delivery.
+- **关闭** leaves assignment to the team and clears the configured rules and choices.
+
+Only new tickets without an owner trigger analysis. Existing or returned tickets can be analyzed explicitly. A single-use ACP turn receives the title, description, acceptance criteria, priority, classifier instructions, project rules and labeled candidates. Analysis may incur model costs. It receives no attached Skills, MCP, knowledge or earlier deliveries. The server resolves one candidate alias or hands the ticket back to a person. It rechecks access, bindings and revisions before applying a result.
+
+Use **人工接管** in the inbox or ticket, or assign, defer, deliver or dispatch manually. A takeover invalidates late results and requests a stop from a connected, compatible Client. Use normal execution controls for already dispatched work. Changes to the ticket or routing policy invalidate pending proposals. Missing acceptance criteria, unmet prerequisites and paused intake prevent automatic execution. Confirm an eligible suggestion or request a fresh analysis after editing. Analyses expire 30 minutes after enqueue. A failed or inconclusive analysis leaves the ticket available for manual assignment.
+
 ## Control execution
 
 Use **暂停接单** on the project board to suspend new device claims across that project. Active work can still report. Scheduled and queued jobs keep their start deadlines. Use **恢复接单** to release eligible work. The project status field is independent.

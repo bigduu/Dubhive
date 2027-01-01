@@ -95,7 +95,7 @@ export function createServer({
     Object.assign(event, { project: p, action: route })
     if (route === 'workflows' || route.startsWith('workflows/')) {
       const result = workflows.command(scope, route, b)
-      if (route === 'workflows' && result.disabled) work.recheck(p)
+      if (route === 'workflows') work.recheck(p)
       return result
     }
     if (route === 'columns') return layout.save(scope, b)

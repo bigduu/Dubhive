@@ -2,6 +2,8 @@ import { button, empty, h, hint, icon, select, stamp, submit } from "./ui.js"
 import { code, due, editTicket, receipt, triageDecision } from "./ticket-edit.js"
 import { priority } from "./project-profile.js"
 import { detail } from "./work.js"
+import { routingSettings } from "./routing-settings.js"
+import { routingAction, routingRun } from "./routing.js"
 
 const order = ["urgent", "high", "medium", "low", "none"]
 const compare = (a, b) => order.indexOf(a.priority) - order.indexOf(b.priority) ||
@@ -57,16 +59,35 @@ export function triageKey(event, page) {
 export function triageList(ctx, loadProject) {
   const { board: b } = ctx
   const projects = b.projects.filter(p => b.projectActions[p.id].dispatch)
+  const managed = projects.filter(p => b.projectActions[p.id].manage)
+  async function configure(project) {
+    const current = await loadProject({ projectId: project.id })
+    if (current) routingSettings(current.ctx)
+  }
+  const choose = () => {
+    if (managed.length === 1) return configure(managed[0])
+    ctx.dialog({
+      title: "分配助手 · 选择项目",
+      fields: [h("div", "results", managed.map(p => {
+        const item = button(p.name, "folder", () => configure(p), "result")
+        item.dataset.routingProject = p.id
+        return item
+      }))],
+      watch: next => [next.projects, next.projectActions],
+      live: next => next.closeModal(),
+    })
+  }
+  const settings = managed.length > 0 && button("分配助手", "triage", choose, "light", "triage-configure")
   if (!b.triage?.length) return [empty("triage", "没有待分配的工单",
     projects.length ? "新建工单时可先留空负责人，之后在这里统一分配。" : "这里只显示你有派工权限的项目。",
-    projects.length > 0 && button("新建工单", "plus", ctx.newTicket, "light"))]
+    projects.length > 0 && h("div", "actions", settings, button("新建工单", "plus", ctx.newTicket, "light")))]
   const groups = new Map(projects.map(p => [p.id, []]))
   for (const row of b.triage) groups.get(row.projectId)?.push(row)
 
   function entry(row) {
-    const run = action => async () => {
+    const run = action => async value => {
       const target = await loadProject(row)
-      if (target) action(target)
+      if (target) action(target, value)
     }
     const mine = run(({ ctx, ticket }) => ctx.save(assign(ticket, ctx.board.user.id)))
     const open = button([h("code", "", code(row)), h("span", "truncate grow", row.title),
@@ -76,12 +97,14 @@ export function triageList(ctx, loadProject) {
     open.title = "打开工单 · " + row.title
     return h("div", { className: "triage-row", "data-triage": row.id },
       priority(row.priority), open,
-      button("指派给我", "person", mine, "quiet"), button("分配", "group", run(distribute), "light"))
+      button("指派给我", "person", mine, "quiet"), button("分配", "group", run(distribute), "light"),
+      routingRun(row.routing, row.routingMode,
+        run(({ ctx, ticket }, decision) => routingAction(ctx, ticket, decision, row.routing)), !row.hasAcceptance))
   }
 
   return [h("div", "triage-list",
     h("div", "triage-heading", h("span", "grow", "未指派的工单", h("span", "counter", b.triage.length)),
-      h("small", "", h("kbd", "", "J"), h("kbd", "", "K"), "上下选择", h("kbd", "", "Enter"), "打开")),
+      h("small", "", h("kbd", "", "J"), h("kbd", "", "K"), "上下选择", h("kbd", "", "Enter"), "打开"), settings),
     projects.map(p => {
       const rows = groups.get(p.id)
       return rows.length > 0 && h("section", "triage-project",

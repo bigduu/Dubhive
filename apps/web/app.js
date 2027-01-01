@@ -111,7 +111,8 @@ function dialog(config) {
 }
 
 function watchDialog() {
-  if (!edit?.watch || edit.stale || JSON.stringify(edit.watch(board)) === edit.key) return
+  if (!edit?.watch || edit.stale) return
+  if (JSON.stringify(edit.watch(board)) === edit.key) return edit.sync?.(context(), edit.fieldset)
   if (edit.live) return edit.live(context())
   edit.stale = true
   for (const control of modal.querySelectorAll('[type="submit"], select, input[type=checkbox]')) control.disabled = true
@@ -329,6 +330,7 @@ async function triageProject(row) {
   const actor = board.user.id
   if (row.projectId !== board.projectId) await activate(row.projectId, "triage")
   if (tab !== "triage" || actor !== board?.user?.id || board.projectId !== row.projectId) return
+  if (!row.id) return board.permissions.includes("manage") && { ctx: context() }
   const ticket = board.tickets.find(t => t.id === row.id)
   if (!ticket?.needsTriage || ticket.version !== row.version) {
     toast("工单已更新，请核对后再分配。")

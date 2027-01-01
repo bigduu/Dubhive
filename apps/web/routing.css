@@ -1,0 +1,91 @@
+/* Project-scoped assignment settings */
+#triage-settings, #triage-configure { gap: 7px; }
+#triage-settings .icon, #triage-configure .icon { color: var(--accent); }
+.routing-mode { border-left: 1px solid var(--border); padding-left: 7px; font-size: 12px; color: var(--muted); }
+.section-head:has(#triage-settings), .actions:has(#triage-settings) { flex-wrap: wrap; }
+.section-head:has(#triage-settings) > .actions { max-width: 100%; }
+#modal.routing-settings { width: min(604px, 96vw); }
+.routing-settings :is(.dialog-head,.dialog-foot) { padding-block: 15px; }
+.routing-settings .dialog-body { gap: 11px; padding-block: 19px; }
+.routing-selectors { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px; }
+.routing-selectors:has(.field[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.routing-config { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.routing-config .row { flex-wrap: wrap; }
+.routing-settings .field { gap: 6px; }
+.routing-settings :is(select,textarea) { font-size: 13px; padding: 8px 10px; }
+.routing-settings select { height: 36px; }
+.routing-intro, .routing-cost, .routing-count, .routing-type, .routing-target small {
+  color: var(--muted); font-size: 12px; font-weight: 420;
+}
+.routing-intro { text-wrap: pretty; }
+.routing-picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.routing-picker h3 { font-size: 13px; letter-spacing: 0; }
+.routing-picker .search { max-width: none; }
+.routing-count { font-variant-numeric: tabular-nums; }
+.routing-targets { max-height: min(32dvh, 286px); overflow: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+.routing-targets:not(:empty) { border: 1px solid var(--line); border-radius: 8px; }
+.routing-target + .routing-target { border-top: 1px solid var(--line); }
+.routing-target { padding-inline: 11px; }
+.routing-target:has(:checked) { background: var(--layer); }
+.routing-target:hover { background: var(--hover); }
+.routing-target label {
+  display: flex; gap: 9px; align-items: center; cursor: pointer;
+  font-size: 13px; font-weight: 510; min-height: 39px;
+}
+.routing-target label:has(:disabled) { cursor: not-allowed; color: var(--faint); }
+.routing-target .icon, .routing-cost .icon { width: 15px; height: 15px; color: var(--muted); }
+.routing-target input { margin: 0; }
+.routing-target textarea {
+  display: block; margin: 0 0 10px 24px; width: calc(100% - 24px); padding-block: 6px;
+  field-sizing: content; max-height: 120px;
+}
+.routing-type { margin-left: auto; white-space: nowrap; }
+.routing-cost { display: flex; gap: 9px; text-wrap: pretty; }
+.routing-cost .icon { margin-top: 2px; }
+.routing-cost.auto { color: var(--copy); }
+.routing-cost.auto .icon { color: var(--amber); }
+.routing-confirm strong { display: flex; align-items: center; gap: 8px; }
+.routing-confirm p { margin-top: 8px; }
+.routing-notice { display: flex; gap: 8px; padding: 10px; background: var(--wash); border-radius: 7px; }
+.routing-notice .icon { color: var(--accent); }
+.routing-notice .hint { color: var(--copy); }
+
+/* Compact run status in the inbox and inside ticket detail. */
+.routing-run { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; min-width: 0; font-size: 12px; }
+.routing-details { flex: 1 1 250px; min-width: 0; overflow-wrap: anywhere; }
+.routing-summary, .routing-state, .routing-destination, .routing-actions { display: flex; align-items: center; gap: 6px; }
+.routing-summary { flex-wrap: wrap; gap: 4px 10px; line-height: 1.65; }
+.routing-run .icon, .triage-row .routing-run .icon { width: 14px; height: 14px; }
+.routing-origin, .routing-summary time, .routing-state { color: var(--muted); }
+.routing-state { font-weight: 530; }
+.routing-run:is([data-routing-status=running],[data-routing-status=suggested]) .routing-state { color: var(--accent); }
+.routing-run[data-routing-status=failed] .routing-state { color: var(--red); }
+.routing-run[data-routing-status=applied] .routing-state { color: var(--blue); }
+.routing-run[data-routing-status=queued] .routing-state { color: var(--amber); }
+.routing-destination { color: var(--ink); font-weight: 530; }
+.routing-destination .icon { color: var(--faint); }
+.routing-reason { margin: 3px 0 0 20px; color: var(--muted); white-space: pre-wrap; }
+.routing-actions { flex-wrap: wrap; gap: 4px; }
+.routing-actions button, .triage-row .routing-actions button { padding: 4px 7px; font-size: 12px; min-height: 28px; }
+.routing-actions [data-routing-action=apply] { padding-inline: 10px; }
+.triage-row .routing-run { grid-column: 2 / -1; padding: 0 0 5px 5px; margin-top: -6px; }
+.triage-row .routing-summary time { display: none; }
+.triage-row .routing-reason { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ticket-routing .routing-run { background: var(--layer); padding: 12px 14px; border-radius: 8px; }
+.ticket-routing .routing-summary, .ticket-routing .routing-reason { font-size: 13px; }
+.ticket-routing .routing-reason { margin-top: 6px; color: var(--copy); }
+.ticket-routing .routing-summary time { font-size: 12px; }
+@media (max-width: 660px) {
+  .triage-row .routing-run { grid-column: 1 / -1; margin: 5px 0 0; border-top: 1px dashed var(--line); padding: 9px 2px 0; }
+  .routing-actions { margin-left: auto; }
+  .routing-actions button, .triage-row .routing-actions button { min-height: 33px; }
+  .routing-state { white-space: nowrap; }
+  .routing-selectors { grid-template-columns: minmax(0,1fr); gap: 11px; }
+  .routing-targets { max-height: 34dvh; }
+  .routing-target label { min-height: 43px; }
+  .routing-settings .dialog-body { padding: 16px; }
+  .routing-settings :is(input,select,textarea) { font-size: 16px; }
+  .routing-settings :is(.dialog-head,.dialog-foot) { padding: 13px 16px; }
+  .routing-target textarea { margin-left: 0; width: 100%; }
+  #triage-configure { min-height: 31px; padding-inline: 8px; font-size: 12px; }
+}

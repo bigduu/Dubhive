@@ -83,6 +83,7 @@ export function ticketPage(ctx, ticket) {
     if (chip && previous.day !== ctx.board.calendarDay) chip.replaceWith(due(ticket))
     previous.day = ctx.board.calendarDay
     previous.syncActivity(ctx.board)
+    config.sync(ctx, previous)
     return previous
   }
   const fail = h("p", { className: "error", role: "alert", hidden: true })

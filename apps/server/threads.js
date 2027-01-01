@@ -18,7 +18,7 @@ export function threadFor(a, previous) {
   return { id: previous.thread.id, previousId: previous.id, ...binding }
 }
 
-export function bindSession(store, project, a, { sessionId, sessionMode, resumable }) {
+export function bindSession(store, project, a, { sessionId, sessionMode, resumable }, kind = 'assignment') {
   if (a.sessionId) {
     current(a.sessionId, sessionId)
     current(a.sessionMode, sessionMode)
@@ -38,7 +38,7 @@ export function bindSession(store, project, a, { sessionId, sessionMode, resumab
     check(sessionId === previous.sessionId, '执行端返回的会话编号与原会话不一致。', 409)
     current(resumable, previous.resumable)
   }
-  store.put(project, 'assignment', { ...a, sessionId, sessionMode, resumable })
+  store.put(project, kind, { ...a, sessionId, sessionMode, resumable })
 }
 
 // Manual changes go through the author and then every downstream check again.

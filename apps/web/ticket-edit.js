@@ -67,6 +67,15 @@ export function editTicket(ctx, ticket, options = {}) {
   if (ticket?.assigneeId && !owners.some(([id]) => id === ticket.assigneeId))
     owners.push([ticket.assigneeId, (ticket.assigneeName || "原负责人") + "（已无权限）"])
   const goalId = ticket ? ticket.goalId : options.goalId ?? filters.goalId
+  const owner = select("负责人", "assigneeId", [["", ticket && !ticket.needsTriage && !ticket.assigneeId
+    ? "未指派" : "未指派 · 进入待分配"], ...owners], ticket?.assigneeId ?? "", false)
+  const mode = board.triageSettings?.mode
+  const automatic = !ticket && (mode === "auto" || mode === "suggest")
+  const message = automatic && h("div", "routing-notice", icon("triage"),
+    hint(board.triageSettings.problem ? "分配助手需要重新配置，未指派工单将等候手动分配。" : mode === "auto"
+      ? "留空负责人将触发自动分配，可能直接指派成员或启动智能体、工作流。"
+      : "留空负责人后，分配助手将分析工单，供你在待分配收件箱中确认。"))
+  if (automatic) owner.onchange = () => { message.hidden = !!owner.lastChild.value }
   const save = submit(ticket ? "保存更改" : "创建工单")
   save.id = "save-ticket"
   ctx.dialog({
@@ -75,9 +84,9 @@ export function editTicket(ctx, ticket, options = {}) {
       field("工单标题", "title", { value: ticket?.title, maxLength: 160, placeholder: "写下可独立交付的一件事" }),
       field("任务描述", "description", { value: ticket?.description, rows: 3, maxLength: 4000, optional: true, placeholder: "补充背景和工作范围" }),
       field("验收标准", "acceptance", { value: ticket?.acceptance, rows: 2, maxLength: 2000, optional: true, placeholder: "派工或提交交付前必填，说明如何验收" }),
+      message,
       h("div", "ticket-edit-grid",
-        select("负责人", "assigneeId", [["", ticket && !ticket.needsTriage && !ticket.assigneeId
-          ? "未指派" : "未指派 · 进入待分配"], ...owners], ticket?.assigneeId ?? "", false),
+        owner,
         select("优先级", "priority", Object.entries(priorities), ticket?.priority || "none"),
         field("截止日期", "dueDate", { type: "date", value: ticket?.dueDate, optional: true }),
         select("所属目标", "goalId", [["", "未归类"], ...board.goals.map(g => [g.id, g.title])], goalId ?? "", false),
@@ -88,7 +97,7 @@ export function editTicket(ctx, ticket, options = {}) {
     init: form => {
       if (options.focus) queueMicrotask(() => form.elements.namedItem(options.focus)?.focus())
     },
-    watch: next => ticket ? next.tickets.find(t => t.id === ticket.id)?.version : null,
+    watch: next => ticket ? next.tickets.find(t => t.id === ticket.id)?.version : next.triageSettings?.revision,
     onSubmit: data => {
       const values = Object.fromEntries(data)
       for (const key of ["goalId", "assigneeId", "dueDate"]) values[key] ||= null
@@ -105,7 +114,8 @@ export function editTicket(ctx, ticket, options = {}) {
         return { ...command("tickets/" + encodeURIComponent(ticket.id) + "/edit", { version: ticket.version, ...changes }),
           success: "已更新工单" }
       }
-      return { ...command("tickets", values), success: values.assigneeId ? "工单已创建" : "已创建工单，进入待分配收件箱", after: item => {
+      values.routingRevision = board.triageSettings?.revision
+      return { ...command("tickets", values), success: values.assigneeId || automatic ? "工单已创建" : "已创建工单，进入待分配收件箱", after: item => {
         if (filters.goalId !== item.goalId) filters.goalId = ""
         filters.status = filters.query = ""
       } }

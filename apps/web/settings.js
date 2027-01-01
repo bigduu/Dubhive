@@ -1,4 +1,5 @@
 import { memberDirectory } from "./team.js"
+import { settingsButton } from "./routing-settings.js"
 import { avatar, badge, block, button, choice, empty, executionLocation, field, filterBox, gitTransportName, h, hint, icon,
   listRow, select, stamp, submit, tool, warning } from "./ui.js"
 import { authHint, harnessFor, harnessPicker, harnessState, inventory } from "./harnesses.js"
@@ -419,6 +420,7 @@ function bots(ctx) {
   const manage = can("manage")
   const available = board.devices.some(d => !d.revoked)
   const create = manage && button("新建智能体", "plus", () => configureAgent(ctx), "primary", "new-bot")
+  const routing = settingsButton(ctx)
   const register = manage && !available && button("注册设备", "device", () => registerDevice(ctx), "light")
   if (!board.bots.length) {
     const next = available ? "为智能体写下工作指引，选择设备和执行端后即可派工。"
@@ -427,10 +429,10 @@ function bots(ctx) {
       h("div", "agent-symbol", icon("bot")),
       h("h2", "", manage ? "为项目添加智能体" : "项目还没有智能体"),
       hint(manage ? next : "项目管理员可以创建智能体并绑定执行设备。"),
-      manage && h("div", "actions", create, register))]
+      manage && h("div", "actions", create, register, routing))]
   }
   return [
-    block("项目智能体", "派工时选择智能体，任务将交给它绑定的 ACP 执行端。", register, create),
+    block("项目智能体", "派工时选择智能体，任务将交给它绑定的 ACP 执行端。", routing, register, create),
     h("div", "agent-grid", board.bots.map(bot => agentCard(ctx, bot))),
   ]
 }

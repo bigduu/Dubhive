@@ -7,6 +7,8 @@ import { bindSession, retainSession, threadFor } from './threads.js'
 import { createColumns, manualColumn } from './columns.js'
 import { progressSnapshot } from './progress.js'
 import { createControls } from './controls.js'
+import { createRouting } from './routing.js'
+import { isRouting } from './routing-client.js'
 
 const pending = ['scheduled', 'queued']
 const active = ['running', 'unknown']
@@ -20,6 +22,7 @@ export function createWork(db, store, access, workflows) {
   const columns = createColumns(store)
   const planning = createTickets(db, store)
   const controls = createControls(db, store, update)
+  const routing = createRouting(db, store, access, workflows, planning, dispatch, controls)
   const openWork = db.query(`SELECT body FROM entities WHERE project=?1 AND kind='assignment'
     AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')
     AND (?2 IS NULL OR json_extract(body,'$.deviceId')=?2) ORDER BY rowid`)
@@ -74,6 +77,7 @@ export function createWork(db, store, access, workflows) {
   }
 
   function recheck(projectId) {
+    routing.recheck(projectId)
     if (projectId) return reconcile(projectId)
     planning.clearDeparted()
     for (const { project } of db.query(`SELECT DISTINCT project FROM entities WHERE kind='assignment'
@@ -98,7 +102,7 @@ export function createWork(db, store, access, workflows) {
         if (selected) selected.source.canContinue = true
       }
     }
-    return { ...(scope && planning.snapshot(scope, tickets)), intake: controls.intake(p),
+    return { ...(scope && { ...planning.snapshot(scope, tickets), ...routing.snapshot(scope) }), intake: controls.intake(p),
       goals: store.all(p, 'goal'), tickets, assignments: assignments.map(publicAssignment) }
   }
 
@@ -126,14 +130,17 @@ export function createWork(db, store, access, workflows) {
     AND a.id=json_extract(t.body,'$.assignmentId')
     WHERE t.project=? AND t.kind='ticket'`)
 
-  function portfolio({ user, projects }) {
+  function portfolio({ user, projects, projectId }) {
     const stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
+    let selectedRouting = {}
     for (const { id } of projects) {
       projectActions[id] = {
         dispatch: access.allowed(user.id, id, 'dispatch'),
         manage: access.allowed(user.id, id, 'manage'),
       }
       const canReview = access.allowed(user.id, id, 'review')
+      const { routing: routes, mode } = routing.projection(id, projectActions[id].dispatch)
+      if (id === projectId) selectedRouting = routes
       const rows = indexed.all(id)
       const online = new Set(db.query('SELECT device FROM devices WHERE project=? AND seen>?')
         .all(id, Date.now() - 20000).map(r => r.device))
@@ -144,6 +151,7 @@ export function createWork(db, store, access, workflows) {
           updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
         if (projectActions[id].dispatch && needsTriage(row)) {
           triage.push({ projectId: id, id: row.id, number: row.number, title: row.title, version: row.version,
+            ...(mode !== 'off' && { routingMode: mode }), ...(routes[row.id] && { routing: routes[row.id] }),
             updatedAt: row.updatedAt, priority: row.priority ?? 'none', dueDate, hasAcceptance: !!row.hasAcceptance })
         }
         const human = kind === 'human' ? { kind } : {}
@@ -163,28 +171,38 @@ export function createWork(db, store, access, workflows) {
     workIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     triage.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     reviews.sort((a, b) => a.completedAt.localeCompare(b.completedAt))
-    return { stats, reviews, workIndex, triage, projectActions }
+    return { stats, reviews, workIndex, triage, projectActions, routing: selectedRouting }
   }
 
   function command(board, path, input) {
     const { projectId: p, permissions, user } = board
+    if (path === 'tickets/triage-settings') return routing.configure(board, input)
     if (path === 'tickets/intake') {
       requireRole(permissions, 'manage')
       return store.once(p, user.id, path, input, () => controls.changeIntake(p, user, input))
     }
-    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop|edit|comment|submit|interrupt|resolve|triage)$/.exec(path)
+    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop|edit|comment|submit|interrupt|resolve|triage|routing)$/.exec(path)
     check(match || path === 'goals' || path === 'tickets', '操作不存在。', 404)
     const action = match?.[2]
     const review = action === 'review' || (action === 'comment' && permissions.includes('review'))
     requireRole(permissions, action === 'resolve' ? 'manage' : review ? 'review' : 'dispatch')
     if (path === 'goals') return store.put(p, 'goal', { id: id(), title: field(input.title, '目标', 160) })
     return store.once(p, user.id, path, input, () => {
-      if (path === 'tickets') return planning.save(p, user, input, null, manualColumn(board.boardColumns, input.columnId))
+      if (path === 'tickets') {
+        const created = planning.save(p, user, input, null, manualColumn(board.boardColumns, input.columnId))
+        routing.enqueue(p, created, user, true, input.routingRevision)
+        return created
+      }
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
-      if (action === 'triage') return planning.triage(p, t, user, input)
-      if (action === 'edit') return planning.save(p, user, input, t)
+      if (action === 'routing') return routing.decide(p, t, user, input)
+      if (action === 'triage' || action === 'edit') {
+        const result = action === 'edit' ? planning.save(p, user, input, t) : planning.triage(p, t, user, input)
+        if (result.version !== t.version) routing.override(p, t, user)
+        return result
+      }
       if (action === 'comment') return planning.comment(p, t, user, input)
+      if (['submit', 'dispatch', 'continue'].includes(action)) routing.override(p, t, user)
       if (action === 'submit') return planning.submit(p, t, user, input)
       if (action === 'dispatch' || action === 'continue') planning.ready(p, t)
       if (action === 'dispatch') return publicAssignment(dispatch.start(p, t, input, user.id, board))
@@ -229,6 +247,10 @@ export function createWork(db, store, access, workflows) {
     const eligible = a => (advertised || !a.harnessId || a.harnessId === device.defaultHarnessId) &&
       (sessions || !a.sessions) && (native || !requiresNative(a))
     const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued' && eligible(x))
+    if (!a || !active.includes(a.status)) {
+      const analysis = routing.offer(p, device, advertised, sessions, !a)
+      if (analysis) return analysis
+    }
     if (!a || !eligible(a) || (a.status === 'queued' && controls.intake(p).paused)) return { job: null }
     const revoked = !!a.stopRequest || !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || launchBlocked(p, a, device)
     return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
@@ -248,7 +270,10 @@ export function createWork(db, store, access, workflows) {
     if (operation === 'poll') {
       // A human may have closed an orphan while the Client was offline.
       // Tell that process to stop as well, even after this queue has moved on.
-      if (b.executing) {
+      if (isRouting(b.executing?.id)) {
+        const stop = routing.heartbeat(p, device, b.executing)
+        if (stop) return stop
+      } else if (b.executing) {
         const currentRun = store.get(p, 'assignment', b.executing.id)
         check(currentRun.deviceId === device.id, '没有此派工。', 404)
         current(currentRun.generation, b.executing.generation)
@@ -260,6 +285,8 @@ export function createWork(db, store, access, workflows) {
       return poll(p, device, !!b.harnesses, sessions, native)
     }
     check(['start', 'progress', 'report'].includes(operation), '操作不存在。', 404)
+    if (isRouting(b.id)) return routing.client(operation, p, device, b,
+      () => poll(p, device, b.harnessId != null, sessions, native).job)
     const a = store.get(p, 'assignment', b.id)
     check(a.deviceId === device.id, '没有此派工。', 404)
     current(a.generation, b.generation)

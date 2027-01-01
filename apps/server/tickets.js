@@ -21,12 +21,12 @@ export function requirements(ticket) {
   return { title, description, acceptance, goalId, version, assigneeId, assigneeName, dueDate, priority, dependencyIds }
 }
 
-export function createTickets(db, store) {
-  function members(project) {
-    return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r ON u.id=r.userId
-      WHERE r.projectId=? AND r.role IN ('owner','dispatcher') ORDER BY u.name,u.id`).all(project)
-  }
+export function dispatchMembers(db, project) {
+  return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_effective_roles r ON u.id=r.userId
+    WHERE r.projectId=? AND r.role IN ('owner','dispatcher') ORDER BY u.name,u.id`).all(project)
+}
 
+export function createTickets(db, store) {
   function snapshot(scope, tickets) {
     const { projectId: p, user, permissions } = scope
     const done = new Set(tickets.filter(t => t.status === 'accepted').map(t => t.id))
@@ -39,7 +39,13 @@ export function createTickets(db, store) {
         needsTriage: dispatch && needsTriage(t),
         blockedBy: (t.dependencyIds ?? []).filter(key => !done.has(key)) }]
     }))
-    return { ticketActions, members: dispatch ? members(p) : [], activity: store.all(p, 'activity') }
+    const activity = store.all(p, 'activity')
+    if (!dispatch) {
+      for (const event of activity) {
+        if (event.kind === 'routing') event.body = '更新了工单分配进度'
+      }
+    }
+    return { ticketActions, members: dispatch ? dispatchMembers(db, p) : [], activity }
   }
 
   function activity(p, ticket, user, kind, body) {
@@ -87,7 +93,7 @@ export function createTickets(db, store) {
     const base = { ...defaults, ...previous }
     const data = { ...base, ...input }
     const ticketId = previous?.id ?? id()
-    const assignee = data.assigneeId === null ? null : members(p).find(m => m.id === data.assigneeId)
+    const assignee = data.assigneeId === null ? null : dispatchMembers(db, p).find(m => m.id === data.assigneeId)
     check(assignee !== undefined, '请选择当前项目中有派工权限的成员。', 409)
     check(priorities.includes(data.priority), '请选择有效的优先级。')
     const goal = data.goalId == null ? null : store.get(p, 'goal', data.goalId)
@@ -144,6 +150,6 @@ export function createTickets(db, store) {
     }
   }
 
-  return { snapshot, clearDeparted, ready, save, submit, triage,
+  return { snapshot, clearDeparted, ready, save, submit, triage, activity,
     comment: (p, ticket, user, input) => activity(p, ticket, user, 'comment', field(input.body, '评论', 4000)) }
 }
