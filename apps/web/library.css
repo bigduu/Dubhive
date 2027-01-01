@@ -25,8 +25,9 @@
   font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums;
   background: var(--hover); border-radius: var(--radius-chip); margin-left: 6px; padding: 1px 7px;
 }
-#library-create { min-height: 30px; gap: 5px; padding: 5px 10px; font-size: 12px; }
-#library-create .icon { height: 15px; width: 15px; }
+#library-cli, #library-create { min-height: 30px; gap: 5px; padding: 5px 10px; font-size: 12px; }
+#library-cli .icon, #library-create .icon { height: 15px; width: 15px; }
+.lib-runtime-note { padding: 12px var(--gutter); font-size: 13px; line-height: 1.6; color: var(--muted); border-bottom: 1px solid var(--line); }
 .lib-table {
   table-layout: fixed; border-spacing: 0; width: 100%; font-size: 13px;
   color: var(--copy); text-align: left;

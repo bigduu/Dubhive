@@ -54,8 +54,12 @@ test("workspace resources open without a project, allow scoped grants and honor 
   await page.keyboard.press("Escape")
 
   await page.goto(url+"/?view=runtimes")
+  await page.locator("#library-create").waitFor()
+  assert.equal(await page.getByRole("button",{name:"连接设备",exact:true}).count(),1)
+  assert.match(await page.locator(".lib-intro").innerText(),/Client.*Bamboo.*Codex/s)
   await page.locator("#library-cli").click()
   assert.match(await modal.innerText(),/--config/)
+  assert.match(await modal.innerText(),/不会自动授权给项目/)
   await page.keyboard.press("Escape")
   await page.locator("#library-create").click()
   const {code} = await save("pair",modal.locator("button[type=submit]"))
@@ -69,11 +73,11 @@ test("workspace resources open without a project, allow scoped grants and honor 
   })
   assert.equal(registration.status,200)
   const {deviceId,token} = await registration.json()
-  const poll = await fetch(url+"/api/client/poll", {
+  const poll = (harnesses=inventory.harnesses) => fetch(url+"/api/client/poll", {
     method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
-    body:JSON.stringify({...inventory,sharedProjects:true,sessions:true,nativeSessions:true,supportsRefresh:true}),
+    body:JSON.stringify({...inventory,harnesses,sharedProjects:true,sessions:true,nativeSessions:true,supportsRefresh:true}),
   })
-  assert.equal(poll.status,200)
+  assert.equal((await poll()).status,200)
   await modal.locator("#paired-runtime").click()
   await modal.locator("#library-disconnect").waitFor()
   assert.equal(await modal.locator("#library-grant").count(),0)
@@ -173,6 +177,7 @@ test("workspace resources open without a project, allow scoped grants and honor 
   assert.equal(await modal.locator("#library-grant").count(),0)
   await modal.locator("#library-prerequisite").waitFor()
   await open("runtimes","runtime")
+  assert.match(await row("runtime").innerText(),/Codex/)
   await share("runtime",["测试机器"])
   await open("librarySkills","skill")
   await share("skill",[skill.name])
@@ -260,7 +265,10 @@ test("workspace resources open without a project, allow scoped grants and honor 
   assert.equal((await library()).bots[0].workspaceShared,true)
   assert.deepEqual((await library()).bots[0].access.memberIds,[viewer.id])
   assert.equal((await projectBoard(other)).bots.length,0)
+  // Device heartbeats can continue even if the default harness needs a login.
+  assert.equal((await poll([{...inventory.harnesses[0],status:"login_required"}])).status,200)
   await open("runtimes","runtime")
+  assert.match(await row("runtime").innerText(),/在线.*暂无可用执行端/s)
   await row("runtime").click()
   await modal.locator("#library-disconnect").click()
   await save("devices/"+deviceId+"/revoke",modal.locator("button[type=submit]"))

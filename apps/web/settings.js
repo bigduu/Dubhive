@@ -137,7 +137,7 @@ function pairRequest(ctx, botId, back) {
 
 function heading(ctx, title, back, deviceId) {
   const { board } = ctx
-  const dialog = { title, className: "connect-dialog", eyebrow: ctx.workspace ? "工作空间 · 运行时" : board.projects.find(p => p.id === board.projectId).name }
+  const dialog = { title, className: "connect-dialog", eyebrow: ctx.workspace ? "工作空间 · 执行环境" : board.projects.find(p => p.id === board.projectId).name }
   if (!back) return dialog
   let current = ctx
   return { ...dialog, cancelLabel: "返回选择", onCancel: () => back(current, deviceId),
@@ -154,8 +154,8 @@ export function registerDevice(ctx, botId, back) {
     ...heading(ctx, "连接执行设备", back),
     fields: [h("div", "connect-flow", downloadStep(ctx.board),
       step(2, "运行一条连接命令",
-        hint("自动创建独立工作区，尝试设置后台自启。客户端断线后会自动重连。"))),
-    hint(ctx.workspace ? "连接命令 10 分钟内有效，仅用于登记工作空间运行时。配对后按需授权给项目。" : "命令仅限本项目使用，10 分钟内有效。请只在可信设备上运行。")],
+        hint("Client 会检测本机的 Bamboo、Codex 等执行端，创建独立工作目录并尝试设置后台自启。断线后自动重连。"))),
+    hint(ctx.workspace ? "连接命令 10 分钟内有效。设备接入工作空间后，创建智能体时即可选择它。项目使用需单独授权。" : "命令仅限本项目使用，10 分钟内有效。请只在可信设备上运行。")],
     actions: [submit("生成连接命令", "arrow")],
     onSubmit: () => pairRequest(ctx, botId, back),
   })
@@ -274,7 +274,7 @@ function guide(ctx, pairingId, pending, botId, back) {
     ],
     actions: [
       !device.revoked && state(active ? "已收到心跳" : device.lastSeenAt ? "等待重连" : "等待上线", active),
-      back ? button("返回选择运行时", "arrow", receipt.onCancel, "primary", "paired-return")
+      back ? button("返回选择执行环境", "arrow", receipt.onCancel, "primary", "paired-return")
         : ctx.workspace && !device.revoked ? button("查看授权","folder",()=>ctx.showResource("runtime",device.id),"light","paired-runtime") :
       button(ctx.tab === "devices" ? "返回设备列表" : ctx.tab === "cli" ? "返回 CLI" : "返回智能体", null, closeModal),
       !back && canBind && button(botId ? "绑定智能体" : "新建智能体", botId ? "arrow" : "plus", configure, "primary", "paired-bot"),

@@ -91,14 +91,14 @@ export function libraryCreate(ctx,kind,item,focus) {
   }
   if (kind==="runtime") return registerDevice(scope)
   const mcp=kind==="mcp"
-  ctx.dialog({title:mcp ? "接入 MCP" : "Client CLI 接入指南",eyebrow:"工作空间 · 运行时",
+  ctx.dialog({title:mcp ? "接入 MCP" : "Client CLI 接入指南",eyebrow:"工作空间 · 执行环境",
     fields:[download(scope.board),
-      h("p","","在执行机器上运行一次连接命令。Client 会发现本机执行端，可在多个项目中复用。"),
+      h("p","","在要运行任务的电脑或服务器上执行一次连接命令。DubHive Client 会检测本机已安装的 Bamboo、Codex 等执行端。"),
+      hint("创建智能体时选择设备和执行端。连接设备不会自动授权给项目，你可以把同一台设备分别授权给多个项目。"),
       h("div","lib-scope",h("div","",
         h("strong","",mcp ? "登记 MCP 服务" : "附加本机能力"),
         hint("在连接命令末尾加 --config /path/to/config.json，指定本机 MCP 服务与允许的工具。地址和凭据保存在本机。"),
         !mcp && hint("如果只需登记本机 Skill，可改用 --skill ./SKILL.md。"))),
-      !mcp && hint("可在项目的 Git 仓库设置中复制项目 ID 并查看多仓库配置示例。"),
-      hint("连接后可以直接配置智能体。单独共享 MCP 或本地 Skill 时，先将运行时授权给目标项目。")],
-    actions:[button("添加运行时","plus",()=>registerDevice(scope),"primary")]})
+      !mcp && hint("可在项目的 Git 仓库设置中复制项目 ID 并查看多仓库配置示例。")],
+    actions:[button("连接设备","plus",()=>registerDevice(scope),"primary")]})
 }
