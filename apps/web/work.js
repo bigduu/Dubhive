@@ -6,7 +6,7 @@ import { popup } from "./popup.js"
 import { movable } from "./dnd.js"
 import { bindings } from "./harnesses.js"
 import { sessionLabel, ticketThreads } from "./threads.js"
-import { attributes, code as number, editTicket, humanDelivery, receipt } from "./ticket-edit.js"
+import { attributes, code as number, editTicket, humanDelivery, receipt, triageDecision } from "./ticket-edit.js"
 import { runControls, intakeControls, runNotes } from "./control.js"
 
 export const phases = {
@@ -288,6 +288,9 @@ export function ticketActions(ctx, id, move) {
   const blocked = !!ticket.blockedBy?.length
   const ready = ticket.acceptance?.trim() && !blocked
   const fields = [h("div", "row issue-labels", badge(ticketState(b, ticket), current), h("span", "hint grow", label(b, ticket)),
+    !move && ticket.canEdit && !ticket.assigneeId && button(ticket.needsTriage ? "留在待办" : "送回待分配", "triage",
+      () => ctx.save({ ...triageDecision(ticket, ticket.needsTriage ? "defer" : "return"), after: ctx.closeModal }), "quiet",
+      ticket.needsTriage ? "defer-triage" : "return-triage"),
     !move && ticket.canEdit && button("编辑工单", "edit", () => editTicket(ctx, ticket), "quiet", "edit-ticket")),
     attributes(ticket),
     ticket.description && h("p", "prose", ticket.description),

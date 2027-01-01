@@ -5,7 +5,7 @@ import { phases } from "./work.js"
 
 export const workspace = {
   projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
-  mine: ["我的工作", "person"], checks: ["待核对", "warning"],
+  mine: ["我的工作", "person"], triage: ["待分配 · Triage", "triage"], checks: ["待核对", "warning"],
   running: ["运行中", "bot"], scheduled: ["已预约", "clock"], teams: ["成员与团队", "group"],
 }
 const code = row => "D-" + String(row.number).padStart(3, "0")
@@ -148,6 +148,8 @@ export function renderShell(ctx, project) {
   const rail = document.querySelector("#rail")
   const scroll = rail.scrollTop
   const inbox = nav("inbox")
+  const triage = nav("triage")
+  if (b.triage?.length) triage.append(h("span", "counter", b.triage.length))
   const checks = nav("checks")
   checks.classList.add("needs-check")
   const pending = b.workIndex.filter(row => row.needsCheck).length
@@ -156,7 +158,7 @@ export function renderShell(ctx, project) {
   rail.replaceChildren(
     h("div", "rail-head", h("strong", "", "工作"), tool("收起导航", "panel", () => menu(false))),
     h("div", "rail-label", h("span", "", "收件箱"), tool("刷新", "refresh", ctx.refresh, "refresh")),
-    inbox,
+    triage, inbox,
     ...b.reviews.slice(0, 3).map(row => button([point({status:"review"}), h("span", "truncate", row.title)],
       null, event => ctx.openReview(row, event), "nav-link preview-item")),
     checks,

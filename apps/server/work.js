@@ -1,4 +1,4 @@
-import { createTickets } from './tickets.js'
+import { createTickets, needsTriage } from './tickets.js'
 import { evidence } from './git.js'
 import { harnessChanged } from './harnesses.js'
 import { check, current, field, id, now, requireRole } from './data.js'
@@ -118,6 +118,8 @@ export function createWork(db, store, access, workflows) {
     json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
     json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
     json_extract(t.body,'$.assigneeId') assigneeId, json_extract(t.body,'$.assigneeName') assigneeName,
+    json_extract(t.body,'$.version') version, json_extract(t.body,'$.priority') priority,
+    json_extract(t.body,'$.triageDeferred') triageDeferred, length(json_extract(t.body,'$.acceptance')) > 0 hasAcceptance,
     json_extract(t.body,'$.dueDate') dueDate, json_extract(a.body,'$.stopRequest.at') stopRequestedAt,
     json_extract(a.body,'$.deviceId') deviceId, json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
     FROM entities t LEFT JOIN entities a ON t.project=a.project AND a.kind='assignment'
@@ -125,7 +127,7 @@ export function createWork(db, store, access, workflows) {
     WHERE t.project=? AND t.kind='ticket'`)
 
   function portfolio({ user, projects }) {
-    const stats = {}, reviews = [], workIndex = [], projectActions = {}
+    const stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
     for (const { id } of projects) {
       projectActions[id] = {
         dispatch: access.allowed(user.id, id, 'dispatch'),
@@ -136,7 +138,14 @@ export function createWork(db, store, access, workflows) {
       const online = new Set(db.query('SELECT device FROM devices WHERE project=? AND seen>?')
         .all(id, Date.now() - 20000).map(r => r.device))
       const counts = { total: rows.length, accepted: 0, review: 0, running: 0 }
-      for (const { generation, completedAt, kind, assigneeId, assigneeName, dueDate, stopRequestedAt, deviceId, ...item } of rows) {
+      for (const row of rows) {
+        const { generation, completedAt, kind, assigneeId, assigneeName, dueDate, stopRequestedAt, deviceId } = row
+        const item = { projectId: id, id: row.id, number: row.number, title: row.title, status: row.status,
+          updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
+        if (projectActions[id].dispatch && needsTriage(row)) {
+          triage.push({ projectId: id, id: row.id, number: row.number, title: row.title, version: row.version,
+            updatedAt: row.updatedAt, priority: row.priority ?? 'none', dueDate, hasAcceptance: !!row.hasAcceptance })
+        }
         const human = kind === 'human' ? { kind } : {}
         const checking = item.status === 'unknown' || (item.status === 'running' && (stopRequestedAt || !online.has(deviceId)))
         workIndex.push({ ...item, ...human, ...(checking && { needsCheck: true }), ...(assigneeId && { assigneeId, assigneeName }), ...(dueDate && { dueDate }),
@@ -152,8 +161,9 @@ export function createWork(db, store, access, workflows) {
       stats[id] = counts
     }
     workIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    triage.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     reviews.sort((a, b) => a.completedAt.localeCompare(b.completedAt))
-    return { stats, reviews, workIndex, projectActions }
+    return { stats, reviews, workIndex, triage, projectActions }
   }
 
   function command(board, path, input) {
@@ -162,7 +172,7 @@ export function createWork(db, store, access, workflows) {
       requireRole(permissions, 'manage')
       return store.once(p, user.id, path, input, () => controls.changeIntake(p, user, input))
     }
-    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop|edit|comment|submit|interrupt|resolve)$/.exec(path)
+    const match = /^tickets\/([^/]+)\/(dispatch|continue|review|cancel|stop|edit|comment|submit|interrupt|resolve|triage)$/.exec(path)
     check(match || path === 'goals' || path === 'tickets', '操作不存在。', 404)
     const action = match?.[2]
     const review = action === 'review' || (action === 'comment' && permissions.includes('review'))
@@ -172,6 +182,7 @@ export function createWork(db, store, access, workflows) {
       if (path === 'tickets') return planning.save(p, user, input, null, manualColumn(board.boardColumns, input.columnId))
       const t = store.get(p, 'ticket', match[1])
       current(t.version, input.version)
+      if (action === 'triage') return planning.triage(p, t, user, input)
       if (action === 'edit') return planning.save(p, user, input, t)
       if (action === 'comment') return planning.comment(p, t, user, input)
       if (action === 'submit') return planning.submit(p, t, user, input)

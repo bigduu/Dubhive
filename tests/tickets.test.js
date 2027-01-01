@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,8 +11,12 @@ function space() {
   let app = createServer({ home, port: 0 })
   return {
     get url() { return app.url },
-    async restart() {
+    async restart(seed) {
       await app.stop()
+      if (seed) {
+        const db = new Database(join(home, 'space.sqlite'))
+        try { seed(db) } finally { db.close() }
+      }
       app = createServer({ home, port: 0 })
     },
     async [Symbol.asyncDispose]() {
@@ -134,10 +139,116 @@ test('assignees require live project access and losing the last access path rele
   await post('grants', { subjectId: dispatcher.id, subjectType: 'user', role: 'dispatcher' })
   await owner.request('teams', { ...team, memberIds: [] })
   expect((await board()).tickets[0].assigneeId).toBe(dispatcher.id)
+  expect((await board()).triage).toEqual([])
   await post('grants', { subjectId: dispatcher.id, subjectType: 'user', role: null })
   expect((await board()).tickets[0]).toMatchObject({ assigneeId: null, version: 2 })
+  expect((await board()).triage.map(row => row.id)).toEqual([t.id])
   expect((await board()).activity.at(-1).actorId).toBeNull()
   await owner.request('teams', team)
   expect((await dispatcher.board()).tickets[0].assigneeId).toBeNull()
   await post(route(t, 'edit'), { version: 1, assigneeId: dispatcher.id }, 409)
+})
+
+test('a legacy ticket lacking assignment fields enters triage without rewriting its version', async () => {
+  await using server = space()
+  const owner = connection(server)
+  await owner.request('setup', credentials('管理员'))
+  const project = await owner.request('projects', { name: '旧项目' })
+  const post = call(owner, project)
+  const t = await post('tickets', { title: '历史工单', acceptance: '可验收' })
+  await server.restart(db => db.run(`UPDATE entities SET body=json_remove(body,
+    '$.priority','$.dueDate','$.dependencyIds','$.assigneeId','$.assigneeName') WHERE kind='ticket'`))
+  const state = await owner.board(project)
+  expect(state.triage).toMatchObject([{ id: t.id, version: 1, priority: 'none', dueDate: null, hasAcceptance: true }])
+  expect(state.ticketActions[t.id].needsTriage).toBe(true)
+  await post(route(t, 'triage'), { version: 1, decision: 'defer' })
+  expect((await owner.board(project)).triage).toEqual([])
+})
+
+test('triage is a minimal cross-project inbox restricted to current dispatchers', async () => {
+  await using server = space()
+  const { post, owner, project, dispatcher, reviewer, viewer } = await fixture(server)
+  const other = await owner.request('projects', { name: '保密' })
+  const t = await post('tickets', { title: '整理报告', description: '内部说明', acceptance: '附件齐全',
+    priority: 'high', dueDate: '2028-02-29', triageDeferred: true })
+  const hidden = await call(owner, other)('tickets', { title: '其他项目' })
+  const entry = { projectId: project.id, id: t.id, number: t.number, title: t.title, updatedAt: t.updatedAt,
+    version: t.version, priority: t.priority, dueDate: t.dueDate, hasAcceptance: true }
+  const portfolio = await owner.board(other)
+  expect(portfolio.triage).toHaveLength(2)
+  expect(portfolio.triage).toContainEqual(entry)
+  expect(portfolio.triage.find(row => row.id === hidden.id)).toMatchObject({
+    hasAcceptance: false, dueDate: null, priority: 'none' })
+  expect(JSON.stringify(portfolio)).not.toContain('附件齐全')
+  expect((await dispatcher.board()).triage).toEqual([entry])
+  expect((await dispatcher.board()).ticketActions[t.id].needsTriage).toBe(true)
+  const decision = { version: t.version, decision: 'defer' }
+  for (const member of [viewer, reviewer]) {
+    const board = await member.board()
+    expect(board.triage).toEqual([])
+    expect(board.ticketActions[t.id].needsTriage).toBe(false)
+    await member.post(route(t, 'triage'), decision, 403)
+  }
+  await dispatcher.post(route(hidden, 'triage'), decision, 404)
+})
+
+test('triage deferral preserves the planning column, versions and activity across restart', async () => {
+  await using server = space()
+  const { post, board, dispatcher, owner, team } = await fixture(server)
+  const t = await post('tickets', { title: '讨论范围', columnId: 'planning' })
+  const path = route(t, 'triage')
+  const input = { operationId: 'later', version: 1, decision: 'defer' }
+  await post(path, { ...input, decision: 'invalid' }, 400)
+  const deferred = await dispatcher.post(path, input)
+  expect(deferred).toMatchObject({ id: t.id, status: 'backlog', columnId: 'planning', version: 2 })
+  expect(await dispatcher.post(path, input)).toEqual(deferred)
+  await dispatcher.post(path, { ...input, decision: 'return' }, 409)
+  await post(path, { decision: 'return', version: 1 }, 409)
+  expect(await post(path, { decision: 'defer', version: 2 })).toEqual(deferred)
+  await post(route(t, 'edit'), { title: '确认范围', version: 2 })
+  await server.restart()
+  const state = await board()
+  expect(state.triage).toEqual([])
+  expect(state.ticketActions[t.id].needsTriage).toBe(false)
+  expect(state.activity).toHaveLength(3)
+  expect(state.activity[1]).toMatchObject({ actorId: dispatcher.id, ticketId: t.id, version: 2, kind: 'edited' })
+  expect(await dispatcher.post(path, input)).toEqual(deferred)
+  expect(await post(path, { version: 3, decision: 'return' })).toMatchObject({
+    version: 4, status: 'backlog', columnId: 'planning', title: '确认范围' })
+  expect((await board()).triage.map(row => row.id)).toEqual([t.id])
+  expect((await board()).activity.at(-1).body).toContain('待分配')
+  await owner.request('teams', { ...team, memberIds: [] })
+  await dispatcher.post(path, input, 404)
+})
+
+test('assignment, dispatch and human delivery consume a deferral and return unowned work to triage', async () => {
+  await using server = space()
+  const { post, board, dispatcher, reviewer } = await fixture(server)
+  const { code } = await post('pair', {})
+  const { deviceId } = await connection(server).client('register', { code, name: '开发', workspace: '工程', harness: 'ACP' })
+  const bot = await post('bots', { name: '开发', deviceId, instructions: '按工单交付' })
+  const t = await post('tickets', { title: '开发', acceptance: '可用' })
+  const triage = route(t, 'triage')
+  const queue = async () => (await board()).triage.map(row => row.id)
+  await post(triage, { version: 1, decision: 'defer' })
+  await post(route(t, 'edit'), { version: 2, assigneeId: dispatcher.id })
+  await post(triage, { version: 3, decision: 'return' }, 409)
+  await post(route(t, 'edit'), { version: 3, assigneeId: null })
+  expect(await queue()).toEqual([t.id])
+  await post(triage, { version: 4, decision: 'defer' })
+  await post(route(t, 'dispatch'), { version: 5, botId: bot.id, botRevision: bot.revision })
+  expect(await queue()).toEqual([])
+  await post(triage, { version: 6, decision: 'return' }, 409)
+  await post(route(t, 'cancel'), { version: 6 })
+  expect(await queue()).toEqual([t.id])
+  await post(triage, { version: 7, decision: 'defer' })
+  await post(route(t, 'submit'), { version: 8, summary: '初稿' })
+  expect(await queue()).toEqual([])
+  await post(triage, { version: 9, decision: 'return' }, 409)
+  await reviewer.post(route(t, 'review'), { version: 9, decision: 'rework', note: '补充用例' })
+  expect(await queue()).toEqual([t.id])
+  await post(route(t, 'submit'), { version: 10, summary: '已补充' })
+  await reviewer.post(route(t, 'review'), { version: 11, decision: 'accept' })
+  await post(triage, { version: 12, decision: 'return' }, 409)
+  expect(await queue()).toEqual([])
 })

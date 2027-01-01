@@ -54,6 +54,7 @@ test('cancelled reservations stay cancelled and only a new generation becomes du
   const first = await dispatch(ticket, 'reserve', schedule)
   const booked = (await board()).tickets[0]
   expect(booked.status).toBe('scheduled')
+  await action(booked, 'triage', { operationId: 'scheduled-return', decision: 'return' }, 409)
   const cancel = () => action(booked, 'cancel', { operationId: 'cancel' })
   const returned = await cancel()
   expect(returned.status).toBe('backlog')
@@ -76,6 +77,7 @@ test('cancelled reservations stay cancelled and only a new generation becomes du
     const expired = await board()
     expect(expired.assignments.map(a => a.status)).toEqual(['cancelled', 'failed'])
     expect(expired.tickets[0].status).toBe('backlog')
+    expect(expired.triage.map(t => t.id)).toEqual([ticket.id])
   } finally {
     setSystemTime()
   }
@@ -96,6 +98,8 @@ test('one device holds the queue through an unknown run until its original sessi
   await client('start', { ...key, generation: key.generation + 1 }, 409)
   await client('start', key)
   const running = await board()
+  expect(running.triage).toEqual([])
+  await action(running.tickets[0], 'triage', { operationId: 'running-return', decision: 'return' }, 409)
   await server.restart()
   await client('start', key)
   await client('start', claim(first), 409)
@@ -109,6 +113,7 @@ test('one device holds the queue through an unknown run until its original sessi
   await client('report', lost)
   const held = await board()
   expect(held.tickets.map(t => t.status)).toEqual(['unknown', 'queued'])
+  await action(held.tickets[0], 'triage', { operationId: 'unknown-return', decision: 'return' }, 409)
   await server.restart()
   await client('report', lost)
   expect((await board()).tickets).toEqual(held.tickets)
@@ -149,6 +154,7 @@ test('rework sends only feedback and a stale approval cannot accept the replacem
   const redo = () => review(prior, 'return', 'rework', note)
   const reopened = await redo()
   expect(reopened.status).toBe('backlog')
+  expect((await board()).triage.map(t => t.id)).toEqual([reopened.id])
   const failed = await dispatch(reopened, 'second')
   await client('report', { ...claim(failed), status: 'not_started', notice: '执行端尚未登录' })
   const retry = await dispatch((await board()).tickets[0], 'retry')

@@ -5,6 +5,7 @@ import { activity, directory, inbox, overview, properties } from "./projects.js"
 import { projectForm } from "./onboarding.js"
 import { navigation, workspace, workList, renderShell, findWork } from "./shell.js"
 import { createTicket, renderWork, detail } from "./work.js"
+import { triageList, triageKey } from "./triage.js"
 import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from "./ticket.js"
 import { disconnect, subscribe, updateFeeds, agents } from "./live.js"
 import { isDragging, cancelDrag } from "./dnd.js"
@@ -229,6 +230,7 @@ $("#shade").onclick = () => menu(false)
 narrow.onchange = compact.onchange = () => menu(false)
 document.addEventListener("keydown", event => {
   if (!board?.user || modal.open || saving) return
+  if (tab === "triage" && !shell.classList.contains("opened")) triageKey(event, page)
   if (event.key === "Escape" && shell.classList.contains("opened")) {
     menu(false)
     $("#hamburger").focus()
@@ -321,6 +323,20 @@ window.addEventListener("popstate", async () => {
 
 const openReview = (row, event) => openTicket(row, "inbox", event)
 
+// The inbox spans projects. Load the target's current membership, permissions
+// and workflow bindings without attributing an action to the open project.
+async function triageProject(row) {
+  const actor = board.user.id
+  if (row.projectId !== board.projectId) await activate(row.projectId, "triage")
+  if (tab !== "triage" || actor !== board?.user?.id || board.projectId !== row.projectId) return
+  const ticket = board.tickets.find(t => t.id === row.id)
+  if (!ticket?.needsTriage || ticket.version !== row.version) {
+    toast("工单已更新，请核对后再分配。")
+    return
+  }
+  return { ctx: context(), ticket }
+}
+
 function navigate(name) {
   if (saving || guardEditor()) return
   cancelDrag()
@@ -350,16 +366,16 @@ async function scopedSave(command) {
   saving = true
   try {
     const data = await api("/projects/" + encodeURIComponent(projectId) + "/" + command.path, command.data)
+    saving = false
     if (command.success) toast(command.success)
     command.after?.(data)
   } catch (cause) {
     saving = false
-    if (cause.status === 401 || cause.status === 403 || cause.status === 404) await refresh()
+    if ([401, 403, 404, 409].includes(cause.status)) await refresh()
     else timer = setTimeout(refresh, 2200)
     toast(cause.status ? cause.message : "没有收到服务回执，请核对结果。")
     return false
   }
-  saving = false
   await refresh(true)
   return previous === projectId && !!board?.user
 }
@@ -497,6 +513,7 @@ function display() {
   }
   const content = ticket ? [ticketPage(ctx, ticket)] : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
+    : tab === "triage" ? triageList(ctx, triageProject)
     : ["issues", "mine", "checks", "running", "scheduled"].includes(tab) ? workList(ctx)
     : ["board", "goals"].includes(tab) ? renderWork(ctx) : renderSettings(ctx)
   page.dataset.view = tab

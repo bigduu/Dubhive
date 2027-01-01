@@ -1,4 +1,4 @@
-import { requirements } from './tickets.js'
+import { assignedTicket, requirements } from './tickets.js'
 import { checkoutPlan, compatible } from './git.js'
 import { harnessChanged, selectHarness } from './harnesses.js'
 import { hasNativeSession, returnStep, threadFor } from './threads.js'
@@ -84,8 +84,7 @@ export function createDispatch(db, store, access, workflows) {
       ...(git && { git }), status, prompt, skills: bot.skills, mcp: bot.mcp, createdAt: timestamp, updatedAt: timestamp,
       runAt, expiresAt: new Date(Date.parse(runAt ?? timestamp) + 3600000).toISOString(),
     })
-    store.put(p, 'ticket', { ...ticket, assignmentId: a.id, version: ticket.version + 1,
-      status, runAt, updatedAt: timestamp })
+    store.put(p, 'ticket', assignedTicket(ticket, a))
     return a
   }
 

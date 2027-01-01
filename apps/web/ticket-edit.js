@@ -4,6 +4,12 @@ import { priorities, priority } from "./project-profile.js"
 
 export const code = ticket => "D-" + String(ticket.number).padStart(3, "0")
 
+export function triageDecision(ticket, decision) {
+  return { path: "tickets/" + encodeURIComponent(ticket.id) + "/triage",
+    data: { version: ticket.version, operationId: crypto.randomUUID(), decision },
+    success: decision === "return" ? "已送回待分配" : "已移出待分配，保留在原看板列" }
+}
+
 // Retries in the same editor reuse an operation ID only for an unchanged command.
 export function receipt() {
   let payload, operationId
@@ -24,9 +30,10 @@ export function due(ticket) {
 export function attributes(ticket) {
   const important = ticket.priority && ticket.priority !== "none"
   const blocked = ticket.blockedBy?.length
-  if (!important && !ticket.assigneeName && !ticket.dueDate && !blocked) return null
+  if (!important && !ticket.assigneeName && !ticket.dueDate && !blocked && !ticket.needsTriage) return null
   return h("div", "ticket-attributes",
     important && priority(ticket.priority), due(ticket),
+    ticket.needsTriage && h("span", "triage-mark", icon("triage"), "待分配"),
     !!blocked && h("span", { className: "ticket-blocked", title: "等待 " + blocked + " 张前置工单通过验收" }, icon("lock"), String(blocked)),
     ticket.assigneeName && h("span", { className: "ticket-owner", title: "负责人 · " + ticket.assigneeName },
       icon("person"), h("span", "truncate", ticket.assigneeName)))
@@ -69,7 +76,8 @@ export function editTicket(ctx, ticket, options = {}) {
       field("任务描述", "description", { value: ticket?.description, rows: 3, maxLength: 4000, optional: true, placeholder: "补充背景和工作范围" }),
       field("验收标准", "acceptance", { value: ticket?.acceptance, rows: 2, maxLength: 2000, optional: true, placeholder: "派工或提交交付前必填，说明如何验收" }),
       h("div", "ticket-edit-grid",
-        select("负责人", "assigneeId", [["", "未指派"], ...owners], ticket?.assigneeId ?? "", false),
+        select("负责人", "assigneeId", [["", ticket && !ticket.needsTriage && !ticket.assigneeId
+          ? "未指派" : "未指派 · 进入待分配"], ...owners], ticket?.assigneeId ?? "", false),
         select("优先级", "priority", Object.entries(priorities), ticket?.priority || "none"),
         field("截止日期", "dueDate", { type: "date", value: ticket?.dueDate, optional: true }),
         select("所属目标", "goalId", [["", "未归类"], ...board.goals.map(g => [g.id, g.title])], goalId ?? "", false),
@@ -97,7 +105,7 @@ export function editTicket(ctx, ticket, options = {}) {
         return { ...command("tickets/" + encodeURIComponent(ticket.id) + "/edit", { version: ticket.version, ...changes }),
           success: "已更新工单" }
       }
-      return { ...command("tickets", values), success: "工单已创建", after: item => {
+      return { ...command("tickets", values), success: values.assigneeId ? "工单已创建" : "已创建工单，进入待分配收件箱", after: item => {
         if (filters.goalId !== item.goalId) filters.goalId = ""
         filters.status = filters.query = ""
       } }

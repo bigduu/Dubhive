@@ -5,6 +5,15 @@ const labels = { title: '标题', description: '说明', acceptance: '验收标�
   assigneeId: '负责人', priority: '优先级', dueDate: '截止日期', dependencyIds: '前置工单' }
 const defaults = { assigneeId: null, assigneeName: null, dueDate: null, dependencyIds: [], priority: 'none' }
 
+// Existing unassigned tickets join automatically. Deferral ends at the next
+// assignment so cancellation or rework can bring the ticket back.
+export const needsTriage = t => t.status === 'backlog' && !t.assigneeId && !t.triageDeferred
+
+export function assignedTicket({ triageDeferred, ...ticket }, assignment) {
+  return { ...ticket, version: ticket.version + 1, assignmentId: assignment.id, status: assignment.status,
+    updatedAt: assignment.updatedAt, runAt: assignment.runAt ?? null }
+}
+
 // Store what the person or agent actually agreed to, independent of later
 // planning edits, board moves and workflow transitions.
 export function requirements(ticket) {
@@ -27,6 +36,7 @@ export function createTickets(db, store) {
     const ticketActions = Object.fromEntries(tickets.map(t => {
       const canEdit = dispatch && t.status === 'backlog'
       return [t.id, { canEdit, canComment, canSubmit: canEdit && (!t.assigneeId || t.assigneeId === user.id),
+        needsTriage: dispatch && needsTriage(t),
         blockedBy: (t.dependencyIds ?? []).filter(key => !done.has(key)) }]
     }))
     return { ticketActions, members: dispatch ? members(p) : [], activity: store.all(p, 'activity') }
@@ -35,6 +45,18 @@ export function createTickets(db, store) {
   function activity(p, ticket, user, kind, body) {
     return store.put(p, 'activity', { id: id(), ticketId: ticket.id, version: ticket.version,
       actorId: user.id, actorName: user.name, kind, body, createdAt: now() })
+  }
+
+  function triage(p, ticket, user, { decision }) {
+    check(ticket.status === 'backlog' && !ticket.assigneeId, '只有未指派的待办工单可以调整分配队列。', 409)
+    check(decision === 'defer' || decision === 'return', '请选择保留在待办或送回待分配。')
+    const defer = decision === 'defer'
+    if (defer === !!ticket.triageDeferred) return ticket
+    const updated = { ...ticket, version: ticket.version + 1, updatedAt: now() }
+    if (defer) updated.triageDeferred = true
+    else delete updated.triageDeferred
+    activity(p, updated, user, 'edited', defer ? '保留在待办，暂不分配' : '送回待分配')
+    return store.put(p, 'ticket', updated)
   }
 
   function dependencies(p, ticketId, input) {
@@ -83,6 +105,7 @@ export function createTickets(db, store) {
       const changes = Object.keys(labels).filter(k => JSON.stringify(values[k]) !== JSON.stringify(base[k]))
       if (!changes.length) return previous
       ticket = { ...previous, ...values, version: previous.version + 1, updatedAt: at }
+      if (assignee) delete ticket.triageDeferred
       const detail = changes.map(k => k !== 'assigneeId' ? labels[k] : assignee ? '负责人为 ' + assignee.name : '负责人为空')
       activity(p, ticket, user, 'edited', '更新了' + detail.join('、'))
     }
@@ -102,8 +125,7 @@ export function createTickets(db, store) {
       source: field(input.source, '成果来源', 2000, true), status: 'review', knowledge: [], skills: [], mcp: [],
       createdAt: time, updatedAt: time, completedAt: time,
     })
-    store.put(p, 'ticket', { ...ticket, version: ticket.version + 1, status: 'review',
-      assignmentId: assignment.id, updatedAt: time, runAt: null })
+    store.put(p, 'ticket', assignedTicket(ticket, assignment))
     return assignment
   }
 
@@ -122,6 +144,6 @@ export function createTickets(db, store) {
     }
   }
 
-  return { snapshot, clearDeparted, ready, save, submit,
+  return { snapshot, clearDeparted, ready, save, submit, triage,
     comment: (p, ticket, user, input) => activity(p, ticket, user, 'comment', field(input.body, '评论', 4000)) }
 }

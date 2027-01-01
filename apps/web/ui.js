@@ -12,6 +12,7 @@ export function h(tag, props = {}, ...children) {
 }
 
 const paths = {
+  triage: "M3 6h8m-8 6h6m-6 6h8M14 9l3-3 3 3M17 6v12m-3-3 3 3 3-3",
   pause: "M7 5h3v14H7zM14 5h3v14h-3z",
   play: "M6 4l13 8-13 8z",
   stop: "M6 6h12v12H6z",
