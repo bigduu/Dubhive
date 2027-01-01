@@ -86,8 +86,9 @@ export function welcome(ctx) {
       Array.from({ length: 9 }, () => h("div", "", headers.map(() => h("i"))))),
     h("div", "pi-body",
       h("div", "pi-copy", h("span", "", icon("folder"), "项目"),
-        h("h1", "", "从一个项目开始协作"),
-        h("p", "", "把目标拆成工单，交给团队和智能体执行。在项目里跟进进度，逐项验收交付。"),
-        button("新建项目", "plus", () => projectForm(ctx, true), "primary", "first-project")),
+        h("h1", "", "把相关工单放在一起"),
+        h("p", "", "在项目中跟进目标、管理成员和仓库。临时任务可以直接建单，工作空间成员都能看到。"),
+        h("div", "row pi-actions", button("新建项目", "plus", () => projectForm(ctx, true), "primary", "first-project"),
+          button("新建无项目工单", "new", ctx.newTicket, "quiet", "first-unfiled"))),
       examples()))
 }

@@ -66,7 +66,8 @@
 #page[data-view=inbox] > .empty { margin-top: 22px; }
 /* Project reading column and in-place editors. */
 .overview, .project-activity { max-width: 720px; margin: 30px auto 0; container: article / inline-size; }
-.overview > .project-name { gap: 13px; }
+.overview > .project-name { gap: 13px; margin-bottom: 18px; }
+.overview .project-first { margin-top: 18px; }
 .overview .project-mark {
   width: 46px; height: 46px; border-radius: 11px; border: 1px solid var(--line); background: var(--layer);
 }

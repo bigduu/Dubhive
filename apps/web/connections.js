@@ -83,6 +83,13 @@ export function usagePage(ctx){
     }
     const list=[...counts.values()].sort((a,b)=>b.total-a.total)
     const line=(...cells)=>h("div","usage-line",cells.map(text=>h("span","truncate",text)))
+    if (!list.length) {
+      const any = b.assignments.some(a => a.botId)
+      body.replaceChildren(empty("pulse", any ? "这段时间内没有派工" : "还没有智能体派工",
+        any ? "可以调整统计范围，或在项目动态中查看历史记录。" : "工单交给智能体后，这里会显示执行次数、耗时和用量。个人对话不计入统计。",
+        button(any ? "查看项目动态" : "查看项目工单", any ? "history" : "board", () => ctx.navigate(any ? "activity" : "board"), "light")))
+      return
+    }
     body.replaceChildren(line(by.lastChild.selectedOptions[0].text,"派工","失败或待核对","平均耗时","Token","费用"),
       ...list.map(c=>{
         const row=line(c.label,c.total,c.failed.length,c.durations.length?
@@ -94,10 +101,10 @@ export function usagePage(ctx){
           const ticket=b.tickets.find(t=>t.id===a.ticketId)
           return button(ticket.title+" · "+(a.notice||a.outcome||a.status),"right",()=>ctx.openTicket({...ticket,projectId:b.projectId}),"quiet")
         }))
-      }),...(!list.length?[empty("pulse","暂无派工","所选时间范围内没有智能体派工。")]:[]))
+      }),hint("括号内为 Token 上报轮数与总轮数。费用仅汇总执行端提供的金额，私聊不计入。"))
   }
   days.lastChild.onchange=by.lastChild.onchange=render
   render()
-  return h("section","project-tools",h("h2","","运行统计"),hint("按工单派工轮次统计。平均耗时只含已完成的执行。展开异常行可定位工单。"),
-    h("div","row",days,by),body,hint("括号内为 Token 上报轮数与总轮数。费用仅汇总执行端提供的金额，私聊不计入。"))
+  return h("section","project-tools",h("h2","","项目运行统计"),
+    h("div","row",days,by),body)
 }

@@ -79,13 +79,13 @@ function resources(ctx, compact = false) {
       ? items.slice(0, 2).map(x => x.name ?? x.title).join("、") : manage && empty || "暂无"),
     h("span", "resource-total", count ?? items.length), icon("right")],
   null, () => navigate(tab), "resource")
-  return section(ctx, compact ? "panelResources" : "resources", "已授权资源",
+  return section(ctx, compact ? "panelResources" : "resources", "项目资源",
     h("div", "section-list",
-      step("bots", "bot", "智能体", b.bots, "配置智能体"),
-      step("skills", "skill", "Skill", [...(b.projectSkills ?? []),...b.devices.filter(d=>!d.revoked && !d.botOnly).flatMap(d=>d.skills)], "添加工作指引"),
-      step("devices", "device", "执行设备", devices, "连接工作区", online.length + " / " + devices.length + " 在线"),
+      step("bots", "bot", "智能体", b.bots, "授权智能体"),
+      step("skills", "skill", "Skill", [...(b.projectSkills ?? []),...b.devices.filter(d=>!d.revoked && !d.botOnly).flatMap(d=>d.skills)], "授权 Skill"),
+      step("devices", "device", "执行设备", devices, "授权运行时", online.length + " / " + devices.length + " 在线"),
       step("knowledge", "book", "知识库", b.knowledge, "添加知识")),
-    manage && button("管理授权","right",()=>navigate("agents"),"section-action"))
+    manage && button("工作空间智能体","right",()=>navigate("agents"),"section-action"))
 }
 
 function goals(ctx) {
@@ -133,22 +133,20 @@ function nextWork(ctx) {
         },"section-action"),items.length)
   }
   if (b.tickets.length || !ctx.can("dispatch")) return null
-  return h("section","project-first",h("h3","","从第一张工单开始"),
-    hint("写下一段需求就能创建。可以先不指派，之后再让成员或分配助手接手。"),
+  return h("section","project-first",h("h3","","创建第一张工单"),
+    hint("写下需求，项目成员就能看到。可以先不指派，稍后再分配。"),
     h("div","row",button("新建工单","plus",ctx.newTicket,"light","first-issue"),
-      ctx.can("manage") && !b.bots.length && button("新建智能体","bot",()=>ctx.newAgent(),"quiet"),
-      ctx.can("manage") && !b.devices.some(d=>!d.revoked) && button("连接 CLI","terminal",()=>ctx.navigate("cli"),"quiet")))
+      ctx.can("manage") && !b.bots.length && button("授权智能体","bot",()=>ctx.navigate("bots"),"quiet")))
 }
 
 function collaboration(ctx) {
-  if (!ctx.can("dispatch")) return null
   const {board:b,navigate}=ctx
   const lead=b.bots.find(bot=>bot.id===b.leadBotId && bot.canInvoke && !bot.revoked)
   return h("div","project-collaboration",
     button([icon("board"),h("div","grow",h("strong","","工单看板"),hint("项目成员共享 · "+b.tickets.length+" 张工单")),icon("right")],
       null,()=>navigate("board"),"resource"),
-    button([icon("chat"),h("div","grow",h("strong","truncate",lead?"和 "+lead.name+" 对话":"项目对话"),
-      hint(lead?"仅自己可见 · 首选智能体":"仅自己可见 · 选择首选智能体")),icon("right")],
+    ctx.can("dispatch") && button([icon("chat"),h("div","grow",h("strong","truncate",lead?"和 "+lead.name+" 对话":"项目对话"),
+      hint("仅自己可见 · " + (lead ? "首选智能体" : b.bots.some(bot=>bot.canInvoke && !bot.revoked) ? "选择首选智能体" : "暂无可用智能体"))),icon("right")],
       null,()=>navigate("chat"),"resource"))
 }
 
@@ -158,8 +156,8 @@ export function overview(ctx) {
     section(ctx, "description", "项目概述", projectText(ctx, "overview"),
       h("span", "context-hint", icon("bot"), "派工时可附加")),
     nextWork(ctx), goals(ctx), !b.user.guest && resources(ctx),
-    section(ctx, "activity", "最近动态", events(ctx, 3),
-      b.assignments.length + b.activity.length > 3 && button(["全部动态", icon("right")], null, () => ctx.navigate("activity"), "section-action")))]
+    (b.assignments.length || b.activity.length) ? section(ctx, "activity", "最近动态", events(ctx, 3),
+      b.assignments.length + b.activity.length > 3 && button(["全部动态", icon("right")], null, () => ctx.navigate("activity"), "section-action")) : null)]
 }
 
 function events(ctx, limit) {
@@ -184,7 +182,8 @@ function events(ctx, limit) {
         h("small", "", by + " · " + detail)),
       h("time", { dateTime: a.updatedAt, className: "hint" }, stamp(a.updatedAt))],
     null, event => ctx.openTicket({ projectId: b.projectId, id: t.id }, "activity", event), "activity")
-  })) : hint("创建工单后，协作和验收记录会显示在这里。")
+  })) : empty("history","还没有项目动态","工单的变更、评论和验收记录会按时间显示在这里。",
+    ctx.can("dispatch") && button("新建工单","plus",ctx.newTicket,"light"))
 }
 
 export function activity(ctx) {
@@ -194,7 +193,8 @@ export function activity(ctx) {
 function metrics(ctx) {
   const { stats, projectId, boardColumns, ticketOrder } = ctx.board
   const counts = stats[projectId]
-  const percent = counts.total ? Math.round(100 * counts.accepted / counts.total) + "%" : "—"
+  if (!counts.total) return null
+  const percent = Math.round(100 * counts.accepted / counts.total) + "%"
   return section(ctx, "progress", "工单进度", [
     progress(counts), boardColumns.map(({ id, name, stage, hidden }) => {
       const n = ticketOrder[id].ids.length

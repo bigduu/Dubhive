@@ -286,6 +286,7 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   await page.keyboard.press('Escape');
   await page.locator('#hamburger').click();
   await page.locator('.nav-link[data-view=projects]').click();
+  await page.locator('#page[data-view=projects] .project-table').waitFor();
   assert.equal(await page.locator('.project-table .project-row').count(), 2);
   assert.equal(await page.locator('#page').evaluate(p => p.scrollWidth <= p.clientWidth), true);
   const bookmarked = url + '/?project=' + board.projectId + '&view=activity';

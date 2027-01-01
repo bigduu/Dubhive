@@ -58,7 +58,7 @@ export function findWork(ctx, initial = "") {
     const term=input.value.trim(), revision=++generation
     const current=()=>revision===generation && input.isConnected
     results.replaceChildren()
-    let data={projects:[],tickets:b.workIndex.slice(0,12),agents:[],documents:[]}
+    let data={projects:b.projects.slice(0,5),tickets:b.workIndex.slice(0,8),agents:[],documents:[]}
     if (term) {
       results.append(hint("正在搜索…"))
       await new Promise(done=>setTimeout(done,140))
@@ -84,7 +84,11 @@ export function findWork(ctx, initial = "") {
     group("文档",documents,d=>button([h("span","truncate grow",d.title),
       h("span","truncate result-context",d.private?"仅自己":d.projectId?names.get(d.projectId):"工作空间")],"doc",
       open(()=>ctx.openDocument(d)),"result"))
-    if (!results.childElementCount) results.append(hint(term ? "没有匹配的结果" : "暂无最近工单"))
+    if (!results.childElementCount) results.append(hint(term ? "没有匹配的结果，试试工单编号或标题中的关键词。" :
+      b.user.guest ? "暂无可搜索的项目或工单。" : "输入关键词搜索智能体或文档，也可以先创建一张工单。"))
+    if (!term && !b.user.guest && !tickets.length) {
+      results.append(button("新建工单","plus",open(ctx.newTicket),"result"))
+    }
     results.scrollTop=0
   }
   let pending = draw()
@@ -168,11 +172,12 @@ function dock(ctx) {
     h("span", "grow"), theme, profile]
   return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间  ⌘ K", "search", () => findWork(ctx), "search-all"),
     h("div", "dock-gap"),
-    shortcut("工作", "tasks", "work", () => team || ["personal","documents"].includes(tab) ? navigate("projects") : ctx.menu(true), !team && !["bots","chat","personal","devices","knowledge","documents","scheduled","skills","cli"].includes(tab)),
+    shortcut("工作", "tasks", "work", () => navigate("issues"), !team && !["personal","documents","rules","scheduled"].includes(tab)),
     shortcut("团队 · 智能体", "bot", "bots", () => navigate("agents"), team && tab!=="teams"),
-    shortcut("个人对话", "chat", "chat", () => navigate("personal"), tab === "personal" || tab === "chat"),
-    shortcut("知识库", "doc", "knowledge", () => navigate("documents"), tab === "documents" || tab === "knowledge"),
-    shortcut("已预约", "clock", "scheduled", () => navigate("scheduled")),
+    shortcut("个人对话", "chat", "chat", () => navigate("personal"), tab === "personal"),
+    shortcut("知识库", "doc", "knowledge", () => navigate("documents"), tab === "documents"),
+    shortcut("自动化", "clock", "rules", () => navigate("rules")),
+    shortcut("已预约", "calendar", "scheduled", () => navigate("scheduled")),
     h("span", "grow"),
     theme,
     b.user.admin && shortcut("成员与团队", "group", "teams", () => navigate("teams")), profile]
@@ -186,7 +191,7 @@ export function renderShell(ctx, project) {
       if (ctx.view?.saved) {
         const url = new URL(location.href)
         url.searchParams.delete("saved")
-        history.replaceState(history.state,"",url)
+        if (key === tab) ctx.visit(url)
       }
       if (key === "triage") ctx.filters.triageScope = {}
       navigate(key)
@@ -241,7 +246,7 @@ export function renderShell(ctx, project) {
   }
   const active = activeClients(b.devices).filter(d => d.online).length
   document.querySelector("#statusline").replaceChildren(...[
-    project && button(active + " 台设备在线", "device", () => navigate("devices"), "status-action"),
+    project && button(b.devices.length ? active + " 台设备在线" : "项目运行时", "device", () => navigate("devices"), "status-action"),
     button("搜索工作空间", "search", () => findWork(ctx), "status-action"),
     tool("最近更新的工单", "history", () => navigate("issues")),
   ].filter(Boolean))

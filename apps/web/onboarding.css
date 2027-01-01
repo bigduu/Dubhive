@@ -74,7 +74,9 @@
   font-weight: 600;
   border-radius: 5px;
 }
-.project-intro #first-project { padding: 6px 13px; margin-top: 24px; min-height: 30px; font-size: 14px; }
+.pi-actions { margin-top: 22px; flex-wrap: wrap; }
+.pi-actions .quiet { font-size: 13px; }
+.project-intro #first-project { padding: 6px 13px; min-height: 30px; font-size: 14px; }
 .project-intro #first-project:hover, #modal.project-editor .primary:enabled:hover { opacity: .85; }
 .pi-slides, .pi-preview { position: relative; min-width: 0; }
 .pi-frame, .pi-peek {

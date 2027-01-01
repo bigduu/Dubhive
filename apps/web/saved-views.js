@@ -95,8 +95,8 @@ export function openSaved(ctx,row) {
   ctx.menu(false)
   if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
   ctx.filters.openSaved = true
-  history.replaceState(history.state,"",link(row))
-  ctx.activate(row.projectId || ctx.board.projectId,row.scope)
+  ctx.visit(link(row))
+  ctx.activate(row.projectId ?? null,row.scope,false)
 }
 function replaceActive(ctx,id) {
   const url = new URL(location.href)
