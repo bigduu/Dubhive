@@ -93,7 +93,7 @@ export function chooseRuntime(ctx, options) {
   const empty = h("div", "runtime-empty", icon(devices.length ? "search" : "device"),
     h("strong", "", devices.length ? "没有匹配的运行环境" : ctx.workspace ? "还没有可用的运行时" : "当前项目还没有可用的运行时"),
     hint(devices.length ? "试试设备名或执行端名称。" : ctx.workspace ?
-      "在执行机器上运行 Client 连接命令，即可选择本机的执行端。也可以先保存草稿。" :
+      "在执行机器上运行 Client 连接命令，即可选择本机的执行端。也可以先填写配置。" :
       "可以授权工作空间已有的运行时，或连接一台新设备。"),
     devices.length ? clearSearch : h("div","row", !ctx.workspace && button("工作空间运行时","device",()=>ctx.navigate("runtimes"),"light"),connectButton))
   search.oninput = () => {
@@ -174,7 +174,7 @@ function grantList(title, rows, detail) {
 
 export function runtimeSettings(board, { bot, source, state, grants, onChange }) {
   const devices = active(board)
-  const location = select("执行设备", "deviceId", [["", board.workspace ? "暂不绑定 · 草稿" : "暂不绑定 · 项目草稿"], ...devices.map(d =>
+  const location = select("执行设备", "deviceId", [["", "暂不绑定"], ...devices.map(d =>
     [d.id, [d.name, environment(d)].join(" · ")])], state.deviceId ?? "", false)
   const target = h("div", "agent-target", location)
   const resources = h("section", { className: "agent-capabilities", "aria-live": "polite" })
@@ -194,9 +194,9 @@ export function runtimeSettings(board, { bot, source, state, grants, onChange })
     onChange(device)
     if (!device) {
       resources.replaceChildren(origin?.deviceId && !devices.some(d => d.id === origin.deviceId)
-        ? warning("原设备已撤销。请重新选择，或保存为未绑定的草稿。")
-        : bot?.deviceId ? warning("保存为草稿将解除原设备绑定，清空设备本地 Skill 和 MCP。其他 Skill 保留。")
-        : hint(board.workspace ? "草稿仅自己可见。绑定运行时后可以授权给项目。" : "草稿对项目成员可见，绑定设备后才能派工。"))
+        ? warning("原设备已撤销。请重新选择，或稍后绑定运行时。")
+        : bot?.deviceId ? warning("确认保存将解除原设备绑定，清空设备本地 Skill 和 MCP。其他 Skill 保留。")
+        : hint(board.workspace ? "保存至工作空间后，仍需绑定运行时才能派工。" : "确认保存后，项目成员可见。绑定运行时后才能派工。"))
       return
     }
     const same = origin?.deviceId === device.id

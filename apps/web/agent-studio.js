@@ -121,7 +121,7 @@ function completed(ctx, id, connect, open) {
     title: "新建智能体", className: "agent-studio", expand: studioSteps(2),
     fields: [h("section", { id: "agent-complete" },
       h("div", "studio-success", avatar(saved), icon("check")),
-      h("h2", "", saved.name + (saved.deviceId ? " 已创建" : " 已保存为草稿")),
+      h("h2", "", saved.name + (saved.deviceId ? " 已创建" : " 已保存，待绑定运行时")),
       hint(binding ? [binding.harness.name, device.name, device.online ? "设备在线" : "离线排队"].join(" · ")
         : saved.deviceId ? "执行端暂不可用，请检查绑定。" : ctx.workspace ? "绑定运行时后，可将智能体授权给项目。" : "绑定一个执行端后，即可在项目中派工。"),
       ctx.workspace && binding && hint(!device.sharedProjects ? "无项目派工与个人对话需要支持隔离的 Client。" :
@@ -245,7 +245,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         return {
           path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...profile, starters:profile.starters ?? [], sharingRevision:bot?.sharingRevision ?? 0, modelId, ...target,
             projectSkills: shared.payload(), access: policy, ...(current.workspace && {workspaceShared:!borrowed() && access.workspaceShared,allowChat:!borrowed() && access.allowChat}) },
-          success: target.deviceId ? "智能体已保存" : current.workspace ? "草稿已保存至工作空间" : "已保存项目草稿，绑定执行设备后即可派工",
+          success: target.deviceId ? "智能体已保存" : current.workspace ? "已保存至工作空间" : "已授权给当前项目，绑定运行时后即可派工",
           clearDraft: draft.clear,
           after: result => { savedId = result.id },
           reopen: fresh => {

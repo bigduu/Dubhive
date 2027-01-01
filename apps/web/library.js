@@ -261,7 +261,7 @@ function detail(ctx,item) {
 function state(item) {
   const draft=item.kind==="bot" && !item.deviceId && !item.canInvoke && !item.allowChat
   return h("span",{className:"lib-state","data-online":!draft && !!item.online},
-    draft ? "草稿" : item.online ? "在线" : "离线")
+    draft ? "待绑定" : item.online ? "在线" : "离线")
 }
 
 function columns(board,kind) {
