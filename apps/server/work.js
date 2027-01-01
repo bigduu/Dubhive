@@ -38,7 +38,7 @@ function initialDispatch(input) {
   return target
 }
 
-export function createWork(db, store, access, workflows) {
+export function createWork(db, store, access, workflows, rules) {
   const dispatch = createDispatch(db, store, access, workflows)
   const columns = createColumns(store)
   const planning = createTickets(db, store)
@@ -167,7 +167,7 @@ export function createWork(db, store, access, workflows) {
     json_extract(c.body,'$.actorId') creatorId, json_extract(c.body,'$.actorName') creatorName,
     json_extract(a.body,'$.botId') botId, json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
     json_extract(a.body,'$.workflow.id') workflowId, json_extract(a.body,'$.workflow.name') workflowName,
-    json_extract(a.body,'$.pendingReview') pendingReview,
+    json_extract(a.body,'$.pendingReview') pendingReview, json_extract(a.body,'$.workflow.runId') workflowRun,
     json_extract(t.body,'$.assigneeId') assigneeId, json_extract(t.body,'$.assigneeName') assigneeName,
     json_extract(t.body,'$.version') version, json_extract(t.body,'$.priority') priority,
     json_extract(t.body,'$.triageDeferred') triageDeferred, length(json_extract(t.body,'$.acceptance')) > 0 hasAcceptance,
@@ -200,7 +200,7 @@ export function createWork(db, store, access, workflows) {
   }
 
   function portfolio({ user, projects, projectId }, ticketActions) {
-    const stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
+    const ciBlocked = {}, stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
     let selectedRouting = {}
     for (const { id } of projects) {
       projectActions[id] = {
@@ -220,6 +220,7 @@ export function createWork(db, store, access, workflows) {
         const { generation, completedAt, kind, assigneeId, assigneeName, dueDate, stopRequestedAt, deviceId } = row
         const item = { projectId: id, id: row.id, number: row.number, title: row.title, status: row.status,
           updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
+        if (row.workflowRun && rules.gated(id,row.id,row.workflowRun)) ciBlocked[row.id] = true
         const triageNeeded = projectActions[id].dispatch && needsTriage(row)
         if (triageNeeded) {
           triage.push({ projectId: id, id: row.id, number: row.number, title: row.title, version: row.version,
@@ -241,7 +242,7 @@ export function createWork(db, store, access, workflows) {
           ...(stopRequestedAt && item.status === 'running' && { stopRequestedAt }), ...personal })
         if (item.status === 'accepted') counts.accepted++
         if (item.status === 'running') counts.running++
-        if (item.status === 'review') {
+        if (item.status === 'review' && (row.pendingReview || !ciBlocked[row.id])) {
           counts.review++
           if (canReview && completedAt) reviews.push({ projectId: id, id: item.id, title: item.title,
             number: item.number, ...human, botName: item.botName, generation, completedAt })
@@ -252,7 +253,7 @@ export function createWork(db, store, access, workflows) {
     workIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     triage.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     reviews.sort((a, b) => a.completedAt.localeCompare(b.completedAt))
-    return { stats, reviews, workIndex, triage, projectActions, routing: selectedRouting }
+    return { ciBlocked, stats, reviews, workIndex, triage, projectActions, routing: selectedRouting }
   }
 
   function createTicket({ projectId: p, user, boardColumns }, input) {
@@ -304,7 +305,7 @@ export function createWork(db, store, access, workflows) {
       const a = store.get(p, 'assignment', t.assignmentId)
       if (action === 'interrupt') return controls.requestStop(p, a, user, input)
       if (action === 'resolve') return controls.resolve(p, a, user, input)
-      if (action === 'continue') return publicAssignment(dispatch.followUp(p, t, a, input, user.id))
+      if (action === 'continue') return publicAssignment(dispatch.followUp(p, t, a, input, user.id, board.automaticReturn))
       if (action === 'stop') {
         check(a.workflow && active.includes(a.status) && !a.handoffStopped &&
           hasRoute(a.workflow), '当前没有可停止的后续交接。', 409)
@@ -323,6 +324,7 @@ export function createWork(db, store, access, workflows) {
         delete a.pendingReview
       }
       const accept = input.decision === 'accept'
+      if (accept && a.workflow) check(!rules.gated(p,t.id,a.workflow.runId),'请先等待 CI 通过或取消自动修复。',409)
       if (accept && a.workflow?.steps.some(step => step.reviewRequired)) {
         check(a.outcome === 'pass' && a.workflow.index + 1 === a.workflow.steps.length,
           '必须完成审查和后续步骤才能验收。', 409)

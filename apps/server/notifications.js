@@ -8,7 +8,7 @@ const decisions = { approve: 'approved', return: 'returned' }
 
 // Notification sequence and ticket version are independent. A comment must not
 // invalidate an open edit, and a delayed receipt must not clear a newer reply.
-export function createNotifications(db, store, access) {
+export function createNotifications(db, store, access, rules) {
   db.exec(`CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY AUTOINCREMENT, recipient TEXT NOT NULL, project TEXT NOT NULL, ticket TEXT NOT NULL,
     source TEXT NOT NULL, kind TEXT NOT NULL, actorName TEXT, detail TEXT, target TEXT, targetId TEXT,
@@ -57,6 +57,7 @@ export function createNotifications(db, store, access) {
         detail = item.body
         interested()
         notify(item.requester)
+        if (item.ciReview) for (const r of reviewers.all(project)) notify(r.userId)
       } else if (item.kind === 'edited' || item.assignedTo) {
         kind = 'edited'
         detail = item.body
@@ -74,7 +75,7 @@ export function createNotifications(db, store, access) {
       interested()
     } else if (entity === 'assignment') {
       kind = item.pendingReview ? 'gate' : decisions[item.decision] ?? statuses[item.status]
-      if (!kind) return
+      if (!kind || (kind === 'review' && rules.gated(project,ticketId,item.workflow?.runId))) return
       source = 'run/' + id + '/' + kind
       target = 'assignment'
       actor = item.reviewerId || item.submitterId

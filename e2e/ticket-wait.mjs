@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
 
-test("ticket waits preview pinned targets, cancel child gates and dispatch only on a specific new reply", { timeout: 90000 }, async t => {
+test("ticket waits preview pinned targets, gate replies, and distinguish CI repair from success continuation", { timeout: 90000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-wait-ui-"))
   const server = spawn("bun", ["apps/server/index.js"], {
     env: { HOME: home, PATH: process.env.PATH, DUBHIVE_HOME: home, DUBHIVE_PORT: "0" },
@@ -83,17 +83,53 @@ test("ticket waits preview pinned targets, cancel child gates and dispatch only 
   const release = await command("tickets", { title: "补充发行说明", acceptance: "提交文档",
     dispatch: { workflowId: flow.id, workflowRevision: flow.revision } })
   const native = { sessions: true, nativeSessions: true }
-  const { job } = await post("client/poll", native, git.token)
-  const claim = { id: job.id, generation: job.generation, claimId: crypto.randomUUID() }
-  await post("client/start", { ...claim, ...native }, git.token)
-  const binding = { ...claim, sessionId: "native" }
-  await post("client/report", { ...binding, status: "running", sessionMode: "new", resumable: true }, git.token)
-  const sha = "b".repeat(40)
-  await post("client/report", { ...binding, status: "completed", summary: "已提交",
-    git: { head: sha, ref: "refs/heads/dubhive/" + job.git.runId + "/" + job.id } }, git.token)
+  const poll = async () => (await post("client/poll", native, git.token)).job
+  async function deliver(job, head, sessionMode) {
+    const claim = { id: job.id, generation: job.generation, claimId: crypto.randomUUID() }
+    await post("client/start", { ...claim, ...native }, git.token)
+    const binding = { ...claim, sessionId: "native" }
+    await post("client/report", { ...binding, status: "running", sessionMode, resumable: true }, git.token)
+    await post("client/report", { ...binding, status: "completed", summary: "已提交",
+      git: { head, ref: "refs/heads/dubhive/" + job.git.runId + "/" + job.id } }, git.token)
+  }
+  const job = await poll()
+  const first = "b".repeat(40)
+  await deliver(job, first, "new")
   await page.goto(url + "/?project=" + project.id + "&view=ticket&ticket=" + release.id)
   await wait.getByRole("button", { name: "设置等待条件" }).click()
   assert.equal(await modal.locator("[name=kind]").inputValue(), "ci")
+  const mode = modal.locator("[name=ciMode]")
+  assert.equal(await mode.inputValue(), "continue")
+  await mode.selectOption("repair")
+  await modal.getByLabel("打回时的修复要求").fill("修复文档构建并重新提交")
+  await modal.getByRole("button", { name: "开启 CI 自动打回" }).click()
+  const repairEndpoint = await modal.getByLabel("POST 地址", { exact: true }).inputValue()
+  const secret = await modal.getByLabel("Bearer 密钥", { exact: true }).inputValue()
+  await modal.getByRole("button", { name: "完成", exact: true }).click()
+  const accept = page.locator("#ticket-detail button[value=accept]")
+  await wait.getByText(/等待 CI 结果 · bbbbbbbb/).waitFor()
+  assert.equal(await accept.count(), 0)
+  const run = "https://github.com/example/docs/actions/runs/"
+  const send = async (sha, status, number) => {
+    const response = await page.request.post(repairEndpoint, { headers: { authorization: "Bearer " + secret },
+      data: { eventId: "actions-" + number, sha, status, runUrl: run + number } })
+    assert.equal(response.status(), 200, await response.text())
+  }
+  await send(first, "failure", 101)
+  await wait.getByText(/原会话修复中/).waitFor()
+  const repair = await poll()
+  assert.equal(repair.thread.previousId, job.id)
+  const sha = "c".repeat(40)
+  await deliver(repair, sha, "resumed")
+  await wait.getByText(/等待 CI 结果 · cccccccc/).waitFor()
+  assert.equal(await accept.count(), 0)
+  await send(sha, "success", 102)
+  await accept.waitFor()
+  assert.equal(await poll(), null)
+  assert.equal(await wait.getByRole("link", { name: /通过 · GitHub Actions #102/ }).getAttribute("href"), run + 102)
+  assert.equal(await wait.getByRole("link", { name: /失败 · GitHub Actions #101/ }).getAttribute("href"), run + 101)
+
+  await wait.getByRole("button", { name: "设置等待条件" }).click()
   await modal.locator("[name=instruction]").fill("测试通过，补充交付摘要")
   await modal.getByRole("button", { name: "确认等待并自动续接" }).click()
   const endpoint = await modal.getByLabel("POST 地址", { exact: true }).inputValue()
@@ -105,6 +141,10 @@ test("ticket waits preview pinned targets, cancel child gates and dispatch only 
     data: { eventId: "ci-1", sha, status: "success" } })
   assert.equal(hook.status(), 200)
   await wait.getByText(/已触发/).waitFor()
-  assert.equal((await post("client/poll", native, git.token)).job.thread.previousId, job.id)
+  assert.equal((await poll()).thread.previousId, repair.id)
+  await page.goto(url + "/?project=" + project.id + "&view=automations")
+  await page.locator("#automations").getByRole("button", { name: "运行记录" }).click()
+  await page.locator(".auto-run").getByRole("link", { name: /#102/ }).waitFor()
+  await page.locator(".auto-run").getByRole("link", { name: /#101/ }).waitFor()
   assert.deepEqual(errors, [])
 })

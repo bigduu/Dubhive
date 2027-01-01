@@ -119,7 +119,7 @@ export const decisionLabel = decision =>
   ({ accept: "验收通过", approve: "人工审查通过", return: "人工打回修复", rework: "退回返工" })[decision]
 
 // The immutable plan attached to this run may differ from today's project default.
-export function runTimeline(last, earlier, evidence, phases) {
+export function runTimeline(last, earlier, evidence, phases, ciBlocked) {
   const flow = last.workflow
   const finished = ["review", "accepted", "rework"].includes(last.status)
   const stopped = last.handoffStopped || ["failed", "cancelled"].includes(last.status)
@@ -155,12 +155,12 @@ export function runTimeline(last, earlier, evidence, phases) {
             item?.pendingReview ? "等待审查" : "等待上一步")))]
   })
   const human = last.pendingReview ? "等待交付" : last.status === "accepted" ? "已通过" : last.status === "rework" ? "已退回" :
-    last.status === "review" ? (stopped ? "流程中止，待核对" : "等待验收") : "等待交付"
+    last.status === "review" ? (stopped ? "流程中止，待核对" : ciBlocked ? "等待 CI 通过" : "等待验收") : "等待交付"
   return h("section", { className: "run-overview", "data-run": flow.runId },
     h("div", "row", icon("workflow"), h("strong", "grow", flow.name),
       flow.reworks > 0 && badge("已返工 " + flow.reworks + "/" + flow.maxReworks, "amber"), h("small", "hint", "v" + flow.revision)),
     h("ol", "run-stages", stages, h("li", { className: "run-stage" + (last.status === "accepted" ? " done" : ""),
-      "aria-current": last.status === "review" && !last.pendingReview ? "step" : null },
+      "aria-current": last.status === "review" && !last.pendingReview && !ciBlocked ? "step" : null },
       marker(flow.steps.length, last.status === "accepted"), h("div", "run-line grow",
         h("strong", "grow", "人工验收"), h("small", "hint", stopped && !finished ? "流程中止" : human)))))
 }

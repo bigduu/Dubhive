@@ -8,12 +8,17 @@ export function automationStore(db) {
       id TEXT PRIMARY KEY, project TEXT NOT NULL, fingerprint TEXT, body TEXT NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS automation_project ON automation_rules(project,json_extract(body,'$.status'));
+    CREATE INDEX IF NOT EXISTS ci_gate ON automation_rules(project,json_extract(body,'$.ticketId'),json_extract(body,'$.workflowRun'))
+      WHERE json_extract(body,'$.ciMode')='repair';
     CREATE UNIQUE INDEX IF NOT EXISTS automation_wait ON automation_rules(project,json_extract(body,'$.ticketId'))
       WHERE json_extract(body,'$.status')='waiting';
     CREATE TABLE IF NOT EXISTS automation_events (
       rule TEXT NOT NULL REFERENCES automation_rules(id), event TEXT NOT NULL,
       fingerprint TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(rule,event)
     ) STRICT`)
+  const gate = db.query(`SELECT json_extract(body,'$.status') status FROM automation_rules
+    WHERE project=? AND json_extract(body,'$.ticketId')=? AND json_extract(body,'$.workflowRun')=?
+    AND json_extract(body,'$.ciMode')='repair' ORDER BY rowid DESC LIMIT 1`)
   const select = db.query('SELECT body FROM automation_rules WHERE project=? AND id=?')
   const list = db.query('SELECT body FROM automation_rules WHERE project=? ORDER BY rowid DESC')
   const waiting = db.query("SELECT body FROM automation_rules WHERE project=? AND json_extract(body,'$.status')='waiting' ORDER BY rowid")
@@ -28,6 +33,7 @@ export function automationStore(db) {
   const record = db.query('INSERT INTO automation_events VALUES(?,?,?,?)')
   const parse = row => JSON.parse(row.body)
   return {
+    gated: (p,ticket,run) => !!run && ['waiting','attention'].includes(gate.get(p,ticket,run)?.status),
     get(p, key) {
       const row = select.get(p,key)
       check(row, '当前项目没有这条自动化。',404)
@@ -57,7 +63,7 @@ export function automationStore(db) {
     once(rule, input, handle) {
       const { eventId, sha, status } = input
       check(typeof eventId === 'string' && /^[a-zA-Z0-9._:/-]{1,160}$/.test(eventId), '请提供唯一事件编号。')
-      const hash = digest(JSON.stringify([sha,status]))
+      const hash = digest(JSON.stringify(input.runUrl ? [sha,status,input.runUrl] : [sha,status]))
       const previous = receipt.get(rule.id,eventId)
       if (previous) {
         check(previous.fingerprint === hash, '此前的事件编号已关联其他结果。',409)
@@ -70,8 +76,8 @@ export function automationStore(db) {
   }
 }
 
-export function appendRun(rule, status, reason, ticketId, eventId) {
-  const run = { id:id(), at:now(), status, reason, ticketId, eventId }
+export function appendRun(rule, status, reason, ticketId, eventId, runUrl) {
+  const run = { id:id(), at:now(), status, reason, ticketId, eventId, ...(runUrl && {runUrl, ciStatus:rule.ciStatus}), ...(rule.sha && {sha:rule.sha}) }
   rule.runs = [run, ...rule.runs.slice(0,19)]
   rule.lastRunAt = run.at
   rule.reason = reason

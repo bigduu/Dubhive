@@ -26,6 +26,7 @@ const status = a => badge(a.pendingReview ? "待人工审查" :
   a.decision === "return" ? "人工打回" : phases[a.status], a.status)
 export function ticketState(board, ticket) {
   if (ticket.pendingReview || (ticket.status === "review" && ticket.assignmentId && latest(board, ticket)?.pendingReview)) return "待人工审查"
+  if (ticket.status === "review" && board.ciBlocked?.[ticket.id]) return "等待 CI 通过"
   if (ticket.status !== "backlog") return phases[ticket.status]
   return find(board.boardColumns, ticket.columnId ?? "backlog")?.name ?? phases.backlog
 }
@@ -272,6 +273,7 @@ export function ticketActions(ctx, id, move) {
   const sameRun = a => last.workflow && a.workflow?.runId === last.workflow.runId
   const prior = older.filter(a => !sameRun(a))
   const current = ticket.status
+  const ciBlocked = b.ciBlocked?.[id]
   const waiting = ["scheduled", "queued"].includes(current)
   const device = last && find(b.devices, last.deviceId)
   const preconditions = (ticket.dependencyIds ?? []).map(id => find(b.tickets, id)).filter(Boolean)
@@ -297,7 +299,7 @@ export function ticketActions(ctx, id, move) {
   if (waiting) fields.push(hint((last.runAt ? "预约 " + stamp(last.runAt) : "等待设备接单") +
     (device?.online ? "" : " · 设备离线") + (last.expiresAt ? " · 最晚开始 " + stamp(last.expiresAt) : "")))
   if (current === "unknown") fields.push(warning("请在原执行端核对任务状态。确认前不会重复派工。"))
-  if (last?.workflow) fields.push(runTimeline(last, older.filter(sameRun), evidence, phases))
+  if (last?.workflow) fields.push(runTimeline(last, older.filter(sameRun), evidence, phases, ciBlocked))
   if (last) fields.push(evidence(last))
   if (move?.columnId) fields.push(hint("确认后移至「" + move.label + "」。"))
   if (move?.action === "dispatch" && ready) fields.push(hint("确认派工后进入待执行，设备接单后自动转为进行中。"))
@@ -347,11 +349,12 @@ export function ticketActions(ctx, id, move) {
   } else if (current === "review" && can("review")) {
     const blocked = requiresRework(last)
     if (blocked) fields.push(warning((last.git ? "Git " : "") + "工作流尚未通过。请核对记录，填写意见并退回返工。"))
+    else if (ciBlocked) fields.push(hint("CI 通过后才能验收。若需人工接管，请在工单详情中取消 CI 等待。"))
     else if (last.handoffStopped) fields.push(warning("流程提前停止。若要人工验收通过，请在意见中说明原因。"))
     fields.push(field(move?.action === "rework" ? "返工意见" : move ? "验收意见" : last.handoffStopped ? "处理意见（必填）" : "验收意见（退回时必填）",
       "note", { rows: 3, required: move?.action === "rework" || !!last.handoffStopped, maxLength: 2000, placeholder: "说明仍需改进的内容或验收结论" }))
     if (move?.action !== "accept") actions.push(submit(move ? "确认退回返工" : "退回返工", "back", "rework", move ? "primary" : "light"))
-    if (!blocked && move?.action !== "rework") actions.push(submit(move ? "确认验收通过" : "验收通过", "check", "accept"))
+    if (!blocked && !ciBlocked && move?.action !== "rework") actions.push(submit(move ? "确认验收通过" : "验收通过", "check", "accept"))
   }
   if (prior.length) fields.push(h("details", "history", h("summary", "", "更早的交付记录 · " + prior.length),
     prior.map(evidence)))
@@ -364,13 +367,13 @@ export function ticketActions(ctx, id, move) {
     threads: agentHistory.length ? (form, previous) => ticketThreads(ctx, ticket, form, previous, agentHistory.toReversed(), phases, delivery) : null,
     // A read receipt or a follow toggle must not invalidate an in-progress review.
     watch: next => [{ ...find(next.tickets, id), unread: undefined, subscribed: undefined }, latest(next, ticket),
-      preconditions.map(row => find(next.tickets, row.id)?.version),
+      next.ciBlocked?.[id], preconditions.map(row => find(next.tickets, row.id)?.version),
       next.assignments.find(a => a.ticketId === id && a.canContinue)?.id,
       prepareWork && [next.profiles[next.projectId].revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
         next.devices.map(item => [item.id, item.revoked, item.defaultHarnessId, item.harnesses])],
       (waiting || current === "running") && find(next.devices, last.deviceId)?.online,
       (waiting || current === "backlog") && next.intake?.revision, (move?.columnId || current === "backlog") && next.boardColumns],
-    live: !move && (waiting || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
+    live: !move && (waiting || ciBlocked || ["running", "unknown"].includes(current)) ? next => detail(next, id) : null,
     onSubmit: (data, action) => {
       if (!action || (move && action !== move.action)) return
       const values = { version: ticket.version }

@@ -1,6 +1,6 @@
 import { button, empty, field, h, hint, icon, select, stamp, submit, warning } from "./ui.js"
 import { receipt, code } from "./ticket-edit.js"
-import { automationTarget, canWait, createWait, showHook, waitLabel } from "./ticket-wait.js"
+import { actionLink, automationTarget, canWait, createWait, showHook, waitLabel } from "./ticket-wait.js"
 
 const intervals = { hourly: "每小时", daily: "每天", weekly: "每周" }
 const kinds = { schedule: "定时", webhook: "Webhook", children: "子工单", reply: "指定回复", ci: "CI" }
@@ -109,6 +109,7 @@ function execute(ctx, rule, action) {
   let result
   ctx.dialog({ title, eyebrow: rule.name,
     fields: [warning(rotate ? "原密钥将立即失效。请同步更新发送端的密钥。" :
+      rule.ciMode === "repair" ? "将解除 CI 验收限制并停止自动打回。已派发的修复任务会继续执行。" :
       "此操作不可撤销。已创建的工单与已开始的执行都会保留。")],
     actions: [submit("确认" + title, null, "", rotate ? "primary" : "danger")],
     watch: b => b.automations.find(r => r.id === rule.id)?.revision,
@@ -122,6 +123,7 @@ function runRow(ctx, rule, run, compact = false) {
     h("div", "row", icon(run.status === "fired" ? "check" : run.status === "attention" ? "warning" : "history"),
       !compact && button(rule.name, null, () => detail(ctx, rule.id), "quiet truncate"),
       h("span", "grow", statuses[run.status]), timestamp(run.at)),
+    actionLink(run, rule),
     run.eventId && h("code", "hint", "事件 " + run.eventId), run.reason && hint(run.reason),
     ticketLink(ctx, run.ticketId))
 }
@@ -142,8 +144,10 @@ function detail(ctx, id) {
         line("执行目标", rule.targetName && rule.targetName + (revision ? " · v" + revision : "")),
         line("下次触发", rule.nextAt && fullDate(rule.nextAt)), line("等待截止", rule.deadline && fullDate(rule.deadline)),
         line("最近触发", rule.lastRunAt && fullDate(rule.lastRunAt)),
-        line("绑定提交", rule.sha && h("code", "", rule.sha)), line("工单", ticketLink(ctx, rule.ticketId))),
-      rule.instruction && h("div", "", h("h3", "", "续接要求"), h("p", "prose", rule.instruction)),
+        line("绑定提交", rule.sha && h("code", "", rule.sha)),
+        line("自动打回", rule.ciMode === "repair" && (rule.repairs || 0) + " / " + rule.maxRepairs + " 次"),
+        line("工单", ticketLink(ctx, rule.ticketId))),
+      rule.instruction && h("div", "", h("h3", "", rule.ciMode === "repair" ? "打回时的修复要求" : "续接要求"), h("p", "prose", rule.instruction)),
       template && h("div", "auto-template", h("h3", "", "工单模板"), h("strong", "", template.title),
         template.description && h("p", "prose", template.description), hint("验收标准"), h("p", "prose", template.acceptance)),
       h("section", "auto-history", h("h3", "", "运行记录"), rule.runs.length ?
@@ -172,7 +176,7 @@ function row(ctx, rule, ticket) {
   const at = enabled ? rule.nextAt ?? rule.deadline ?? rule.lastRunAt : rule.updatedAt
   const dateLabel = !enabled ? "更新" : rule.nextAt ? "下次" : rule.deadline ? "截止" : "上次"
   const summary = [trigger(ctx.board, rule), rule.targetName,
-    rule.status === "attention" && rule.reason].filter(Boolean).join(" · ")
+    (rule.status === "attention" || rule.ciMode === "repair") && rule.reason].filter(Boolean).join(" · ")
   return h("article", { className: "auto-row", "data-status": rule.status, "data-automation": rule.id },
     button([icon(icons[rule.kind]),
       h("span", "auto-copy",

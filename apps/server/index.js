@@ -17,6 +17,7 @@ import { tableEdit } from './table.js'
 import { createArtifacts } from './artifacts.js'
 import { createNotifications } from './notifications.js'
 import { createChats } from './chats.js'
+import { automationStore } from './automation-store.js'
 import { createAutomations } from './automations.js'
 
 const root = resolve(import.meta.dir, '../..')
@@ -67,15 +68,16 @@ export function createServer({
   const store = records(db)
   const catalog = createCatalog(db, store, access)
   const workflows = createWorkflows(store)
-  const work = createWork(db, store, access, workflows)
-  const notifications = createNotifications(db, store, access)
+  const rules = automationStore(db)
+  const work = createWork(db, store, access, workflows, rules)
+  const notifications = createNotifications(db, store, access, rules)
   const artifacts = createArtifacts(db, store, access)
 
   const layout = createColumns(store, access)
   const chats = createChats(db, store, access, work, layout)
   const order = createOrder(store, work)
   const events = projectEvents(access, work)
-  const automations = createAutomations(db, store, access, work, layout)
+  const automations = createAutomations(db, store, access, work, layout, rules)
 
   const board = db.transaction((req, selected) => {
     const state = access.snapshot(req, selected)

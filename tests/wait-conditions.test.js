@@ -176,3 +176,130 @@ test('CI binds the reviewed head and resumes the original writer after QA, never
   expect(next.git.input).toBe(sha)
   expect((await f.board()).assignments).toHaveLength(3)
 })
+
+async function repairFixture(withReview = false) {
+  const f = await fixture(true)
+  const steps = [{...f.dispatch,mode:'write',name:'开发',reviewRequired:withReview}]
+  if (withReview) steps.push({...f.dispatch,mode:'test',name:'QA',onFailure:0})
+  const plan = await f.post('workflows',{ name:'修复',steps })
+  const ticket = await f.ticket('修正边界')
+  await f.post(route(ticket,'dispatch'),{version:ticket.version,workflowId:plan.id,workflowRevision:plan.revision})
+  const sessionId = crypto.randomUUID()
+  async function deliver(job,head) {
+    const key = { id:job.id, generation:job.generation, claimId:crypto.randomUUID() }
+    await f.client('start',{ ...key,...f.native })
+    const session = { ...key,sessionId:job.git.mode === "write" ? sessionId : crypto.randomUUID() }
+    await f.client('report',{ ...session,status:'running',sessionMode:job.thread.previousId?'loaded':'new',resumable:true })
+    const git = job.git.mode === 'write' ? {head,ref:'refs/heads/dubhive/'+job.git.runId+'/'+job.id} :
+      {head,ref:null,check:{name:'bun test',exitCode:0,durationMs:10,output:'pass'}}
+    await f.client('report',{ ...session,status:'completed',git,summary:'交付' })
+  }
+  const first = await f.poll()
+  const sha = 'b'.repeat(40)
+  async function approve(job) {
+    const [pending] = (await f.board()).tickets
+    return f.post(route(ticket,'review'),{ version:pending.version,assignmentId:job.id,decision:'approve' })
+  }
+  await deliver(first,sha)
+  if (withReview) {
+    await approve(first)
+    await deliver(await f.poll(),sha)
+  }
+  const [review] = (await f.board()).tickets
+  const {id,token} = await f.wait(review,{ kind:'ci',ciMode:'repair',sha })
+  const hook = connection(f.server,token)
+  const send = (input,status) => hook.request('hooks/'+id,input,status)
+  const failure = {eventId:'github:1:1',sha,status:'failure',runUrl:'https://github.com/demo/repo/actions/runs/1'}
+  async function accept(status) {
+    const [latest] = (await f.board()).tickets
+    return f.post(route(ticket,'review'),{version:latest.version,assignmentId:latest.assignmentId,decision:'accept'},status)
+  }
+  return Object.assign(f,{first,ticket,deliver,id,send,failure,accept,approve})
+}
+
+test('CI failure resumes the author once and only a green repaired SHA releases manual acceptance',async()=>{
+  await using f = await repairFixture()
+  const {send,failure,id,ticket} = f
+  await f.accept(409)
+  await send({...failure,runUrl:'https://example.org'},400)
+  await send({...failure,instruction:'覆盖'},400)
+  await send(failure)
+  expect((await f.rule(id)).runs[0]).toMatchObject({runUrl:failure.runUrl,sha:failure.sha})
+  await f.restart()
+  expect((await send(failure)).duplicate).toBe(true)
+  await send({...failure,eventId:'overlap',status:'success'},409)
+  const next = await f.poll()
+  expect(next.thread.previousId).toBe(f.first.id)
+  expect(next.git.input).toBe(failure.sha)
+  const sha = 'c'.repeat(40)
+  await f.deliver(next,sha)
+  expect(await f.rule(id)).toMatchObject({phase:'checking',sha,repairs:1,status:'waiting'})
+  const blocked = await f.board()
+  expect(blocked.ciBlocked[ticket.id]).toBe(true)
+  expect(blocked.reviews).toHaveLength(0)
+  expect(blocked.assignments.at(-1).workflow.reworks).toBe(1)
+  const notifications = (await f.owner.request('notifications',{action:'list'})).rows
+  expect(notifications.some(n=>n.kind==='review'&&n.targetId===next.id)).toBe(false)
+  await f.accept(409)
+  expect((await send(failure)).duplicate).toBe(true)
+  await send({...failure,eventId:'stale',status:'success'},409)
+  const green = {sha,status:'success',eventId:'github:2:1'}
+  await send(green)
+  expect((await send(green)).duplicate).toBe(true)
+  const board = await f.board()
+  expect(board.assignments).toHaveLength(2)
+  expect(board.tickets[0].status).toBe('review')
+  expect(board.ciBlocked[ticket.id]).toBeUndefined()
+  expect(board.reviews).toHaveLength(1)
+  expect(await f.poll()).toBeNull()
+  await f.accept()
+})
+
+test('unchanged CI repair stops for human intervention and explicitly cancelling releases the gate',async()=>{
+  await using f = await repairFixture()
+  await f.send(f.failure)
+  await f.deliver(await f.poll(),f.failure.sha)
+  const rule = await f.rule(f.id)
+  expect(rule.status).toBe('attention')
+  await f.accept(409)
+  await f.post('automations/'+f.id+'/cancel',{revision:rule.revision})
+  await f.accept()
+})
+
+test('CI repair stops after two automatic returns across distinct commits',async()=>{
+  await using f = await repairFixture()
+  await f.send(f.failure)
+  for(const letter of ['c','d']){
+    const sha = letter.repeat(40)
+    await f.deliver(await f.poll(),sha)
+    await f.send({sha,status:'failure',eventId:letter})
+  }
+  expect((await f.rule(f.id)).status).toBe('attention')
+  expect(await f.poll()).toBeNull()
+  await f.accept(409)
+})
+
+test('early green for the replacement commit survives restart without skipping human Review or QA',async()=>{
+  await using f = await repairFixture(true)
+  await f.send(f.failure)
+  const writer = await f.poll()
+  const sha = 'c'.repeat(40)
+  await f.deliver(writer,sha)
+  const green = {eventId:'github:2:1',sha,status:'success'}
+  await f.send({...green,sha:'d'.repeat(40)},409)
+  expect((await f.send(green)).status).toBe('waiting')
+  await f.restart()
+  expect((await f.send(green)).duplicate).toBe(true)
+  expect((await f.board()).reviews[0].pendingReview).toBe(true)
+  await f.accept(409)
+  expect(await f.poll()).toBeNull()
+  await f.approve(writer)
+  const qa = await f.poll()
+  expect(qa.git.mode).toBe('test')
+  expect(qa.git.input).toBe(sha)
+  expect((await f.rule(f.id)).status).toBe('waiting')
+  await f.deliver(qa,sha)
+  expect(await f.rule(f.id)).toMatchObject({status:'fired',sha,ciStatus:'success'})
+  expect((await f.board()).tickets[0].status).toBe('review')
+  await f.accept()
+})

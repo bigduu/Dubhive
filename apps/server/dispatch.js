@@ -179,7 +179,7 @@ export function createDispatch(db, store, access, workflows) {
     }
   }
 
-  function followUp(p, ticket, latest, input, actor) {
+  function followUp(p, ticket, latest, input, actor, automaticReturn = false) {
     check(Object.keys(input).every(k => ['operationId', 'version', 'assignmentId', 'instruction'].includes(k)),
       '仅可向原会话发送补充要求。')
     const instruction = field(input.instruction, '补充要求', 4000)
@@ -201,7 +201,7 @@ export function createDispatch(db, store, access, workflows) {
     return enqueue(p, ticket, { actor, generation: latest.generation + 1,
       knowledge: latest.knowledge, overviewRevision: latest.overviewRevision }, target, {
       resume: source, instruction, previous: latest, prior,
-      workflow: flow && { ...flow, index, sequence: rows.length },
+      workflow: flow && { ...flow, index, sequence: rows.length, reworks: (flow.reworks ?? 0) + Number(automaticReturn) },
     })
   }
 

@@ -8,6 +8,9 @@
 #ticket-wait[data-status=attention] .wait-summary > .icon { color: var(--amber); }
 .wait-summary strong { font-size: 13px; font-weight: 550; }
 .wait-summary .hint { font-size: 12px; margin-top: 3px; }
+.ci-links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 7px; }
+.ci-run { justify-self: start; color: var(--copy); font-size: 12px; font-weight: 450; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border); }
+.ci-run:hover, .ci-run:focus-visible { color: var(--ink); text-decoration-color: currentColor; }
 .wait-editor .dialog-body, .wait-options { gap: 12px; }
 .wait-options { display: grid; grid-template-columns: minmax(0,1fr); }
 .wait-editor .dialog-head .eyebrow { max-width: min(350px, 67vw); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

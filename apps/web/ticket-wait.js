@@ -84,7 +84,9 @@ export function showHook(ctx, result, rule) {
         h("strong", "", "请求示例"),
         h("pre", "", "Authorization: Bearer <密钥>\nContent-Type: application/json\n\n" + JSON.stringify(body, null, 2))),
       hint("每个事件使用唯一 eventId，重试时沿用原值。" +
-        (rule?.sha ? "状态可填 pending、success 或 failure，仅接收此提交的结果。" : "")),
+        (rule?.sha ? "状态可填 pending、success 或 failure，仅接收当前绑定提交的结果。" : "")),
+      rule?.sha && hint("接入 GitHub Actions 时，请将 workflow_run 事件发给签名验证服务，由它向此地址发送结果。" +
+        (rule.ciMode === "repair" ? "修复后沿用同一地址和密钥，改用新提交的完整 SHA。" : "")),
     ],
     actions: [button("完成", "check", ctx.closeModal, "primary")],
   })
@@ -104,10 +106,23 @@ export function canWait(board, ticket) {
 }
 
 export function waitLabel(board, rule) {
-  if (rule.kind === "ci") return "CI 通过 · " + rule.sha.slice(0, 8)
+  if (rule.kind === "ci") {
+    const label = rule.ciMode === "repair" ? "CI 失败自动打回" : "CI 通过后续接"
+    return label + " · " + rule.sha.slice(0, 8)
+  }
   if (rule.kind === "reply") return (rule.memberName || "指定成员") + (rule.commentId ? "回复指定评论" : "发表评论")
   const children = board.tickets.filter(t => t.parentId === rule.ticketId)
   return "子工单全部验收 · " + children.filter(t => t.status === "accepted").length + " / " + children.length
+}
+
+export function actionLink(run, rule) {
+  const match = /^https:\/\/github\.com\/[\w-]{1,100}\/[\w.-]{1,100}\/actions\/runs\/([1-9]\d{0,19})$/.exec(run.runUrl)
+  if (!match) return null
+  const status = run.ciStatus ?? (rule?.failedHeads?.includes(run.sha) ? "failure" :
+    rule?.status === "fired" && run.sha === rule.sha ? "success" : null)
+  const result = { success: "通过", failure: "失败", pending: "运行中" }[status]
+  return h("a", { className: "ci-run", href: run.runUrl, target: "_blank", rel: "noopener noreferrer",
+    title: run.reason }, result && result + " · ", "GitHub Actions #" + match[1], run.sha && " · " + run.sha.slice(0, 8))
 }
 
 function localTime(ms) {
@@ -124,12 +139,17 @@ export function createWait(ctx, ticket) {
   const b = ctx.board
   if (!canWait(b, ticket)) return ctx.toast("请检查验收标准、工单状态和当前等待条件。")
   const resume = continuation(b, ticket)
-  const sha = resume && b.assignments.find(a => a.id === ticket.assignmentId)?.git?.head
+  const latest = resume && b.assignments.find(a => a.id === ticket.assignmentId)
+  const sha = latest?.git?.head
+  const flow = latest?.workflow
+  const budget = Math.min(2, (flow?.maxReworks ?? 2) - (flow?.reworks ?? 0))
+  const repairable = sha && flow && resume.git?.mode === "write" && resume.git.head === sha && !latest.handoffStopped &&
+    latest.outcome === "pass" && flow.index + 1 === flow.steps.length && budget > 0
   const children = b.tickets.filter(t => t.parentId === ticket.id)
   const choices = [
     ["children", "全部子工单通过验收"],
     ["reply", "指定成员回复"],
-    ...(sha ? [["ci", "当前提交的 CI 通过"]] : []),
+    ...(sha ? [["ci", "当前提交的 CI 结果"]] : []),
   ]
   const trigger = select("等待条件", "kind", choices, children.length ? "children" : sha ? "ci" : "reply")
   trigger.lastChild.options[0].disabled = !children.length
@@ -139,6 +159,15 @@ export function createWait(ctx, ticket) {
     .map(a => [a.id, a.actorName + " · " + a.body.replace(/\s+/g," ").slice(0, 52)])
   const reply = select("回复范围", "commentId", [["", "此工单下任意新评论"], ...comments], "", false)
   const condition = h("div", "wait-options")
+  const mode = select("收到 CI 结果后", "ciMode", [
+    ["continue", "通过后续接，失败时人工处理"],
+    ["repair", "失败时自动打回，通过后人工验收"],
+  ], "continue")
+  mode.lastChild.options[1].disabled = !repairable
+  const instruction = field("续接指令", "instruction", { rows: 3, maxLength: 4000, placeholder: "满足条件后，请智能体做什么？" })
+  const repair = field("打回时的修复要求", "instruction", { rows: 3, maxLength: 4000, placeholder: "请复现失败的测试，修复后重新提交并说明原因。" })
+  const message = h("div")
+  const policy = hint("")
   const command = receipt()
   const target = !resume && automationTarget(ctx)
   const day = 86400000
@@ -146,24 +175,33 @@ export function createWait(ctx, ticket) {
   const date = field("等待截止时间（本机时区）", "deadline", {
     type: "datetime-local", min: localTime(now), value: localTime(now + day), max: localTime(now + 365 * day),
   })
-  const confirm = submit(resume ? "确认等待并自动续接" : "确认等待并自动派工", "clock")
+  const confirm = submit("", "clock")
   confirm.disabled = !!target && !target.available
+  function refreshPolicy() {
+    const autoRepair = trigger.lastChild.value === "ci" && mode.lastChild.value === "repair"
+    confirm.replaceChildren(icon("clock"), autoRepair ? "开启 CI 自动打回" : resume ? "确认等待并自动续接" : "确认等待并自动派工")
+    message.replaceChildren(autoRepair ? repair : instruction)
+    policy.textContent = autoRepair ? "修复后检查新提交。最多打回 " + budget + " 次，超限或超时转人工核对。" :
+      "满足条件后仅触发一次。超时或工单版本变化时转人工核对。"
+  }
   function refresh() {
     const kind = trigger.lastChild.value
+    refreshPolicy()
     condition.replaceChildren(...(kind === "reply" ? [person, reply,
       hint("仅统计创建等待之后的评论。指定一条评论后，只认直接回复。")] :
-      kind === "ci" ? [h("code", "wait-sha", sha), hint("保存后显示 CI 回调地址与密钥。失败时交由人工处理。")] :
+      kind === "ci" ? [mode, h("code", "wait-sha", sha), hint(repairable ? "保存后显示 CI 回调地址与密钥。" :
+        budget <= 0 ? "已达工作流返工上限，无法自动打回。" : "自动打回需要完成 Git 工作流，并能续接当前提交的开发会话。")] :
       [hint("当前 " + children.filter(t => t.status === "accepted").length + " / " + children.length +
         " 张已验收。包含后续新增的直属子工单。移出子工单后需人工核对。")]))
   }
+  mode.lastChild.onchange = refreshPolicy
   trigger.lastChild.onchange = refresh
   refresh()
   ctx.dialog({
     title: "设置等待条件", eyebrow: code(ticket) + " · " + ticket.title, className: "wait-editor",
-    fields: [trigger, condition, date, hint("满足条件后仅触发一次。超时或工单版本变化时转人工核对。"),
+    fields: [trigger, condition, date, policy,
       h("div", "rule"),
-      resume ? [h("div", "row", icon("chat"), h("strong", "", "续接 " + resume.botName + " 的原会话")),
-        field("续接指令", "instruction", { rows: 3, maxLength: 4000, placeholder: "满足条件后，请智能体做什么？" })] :
+      resume ? [h("div", "row", icon("chat"), h("strong", "", "续接 " + resume.botName + " 的原会话")), message] :
         [target.field, target.preview]],
     actions: [confirm],
     watch: next => [next.tickets.find(t => t.id === ticket.id)?.version, rules(next, ticket).filter(active),
@@ -180,7 +218,10 @@ export function createWait(ctx, ticket) {
         data.memberId = values.get("memberId")
         if (values.get("commentId")) data.commentId = values.get("commentId")
       }
-      if (kind === "ci") data.sha = sha
+      if (kind === "ci") {
+        data.sha = sha
+        if (values.get("ciMode") === "repair") data.ciMode = "repair"
+      }
       return { ...command("automations", data), success: "已设置等待条件",
         ...(kind === "ci" && receiveHook(data)) }
     },
@@ -189,10 +230,12 @@ export function createWait(ctx, ticket) {
 
 function changeRule(ctx, rule, rotate) {
   const command = receipt()
+  const cancel = rule.ciMode === "repair" ? "将解除 CI 验收限制并停止自动打回。已派发的修复任务会继续执行。" :
+    "将停止监听这条条件，保留工单与原执行记录。"
   ctx.dialog({
     title: rotate ? "重新生成 CI 密钥？" : "取消等待？",
     fields: [h("strong", "", waitLabel(ctx.board, rule)), hint(rotate ?
-      "原密钥将立即失效。请同步更新 CI 配置。" : "将停止监听这条条件，保留工单与原执行记录。")],
+      "原密钥将立即失效。请同步更新 CI 配置。" : cancel)],
     actions: [submit(rotate ? "重新生成" : "确认取消等待")],
     watch: next => next.automations.find(r => r.id === rule.id)?.revision,
     onSubmit: () => ({ ...command("automations/" + rule.id + (rotate ? "/rotate" : "/cancel"),
@@ -203,9 +246,10 @@ function changeRule(ctx, rule, rotate) {
 export function ticketWait(ctx, ticket) {
   const { board } = ctx
   const entries = rules(board, ticket)
-  const last = entries.find(active) ?? entries.sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]
+  const gate = board.ciBlocked?.[ticket.id] && entries.find(r => r.ciMode === "repair" && (active(r) || r.status === "attention"))
+  const last = gate || entries.find(active) || entries.sort((a,b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]
   const live = last && active(last)
-  const manage = live && (last.actor === board.user.id || ctx.can("manage"))
+  const manage = (live || gate) && (last.actor === board.user.id || ctx.can("manage"))
   const setup = canWait(board, ticket) && button("设置等待条件", "clock", () => createWait(ctx, ticket), "quiet", "wait-setup")
   const host = h("section", { id: "ticket-wait", "aria-label": "等待条件" })
   if (!last || last.status === "cancelled") {
@@ -214,12 +258,20 @@ export function ticketWait(ctx, ticket) {
     return host
   }
   const state = { waiting:"等待中", paused:"已暂停", attention:"待人工核对", fired:"已触发" }[last.status]
+  const repair = last.ciMode === "repair"
+  const historical = repair && last.status === "fired" && last.latestId !== ticket.assignmentId
+  const phase = historical ? "上次交付的 CI 已通过" : live && last.phase === "repairing" ? "原会话修复中" : live ? "等待 CI 结果" : last.status === "fired" ? "CI 已通过" : state
+  const links = last.runs.map(run => actionLink(run, last)).filter(Boolean)
+  const title = repair ? [phase, last.sha.slice(0, 8), last.repairs > 0 && "已打回 " + last.repairs + " 次"].filter(Boolean).join(" · ") :
+    state + " · " + waitLabel(board, last)
   host.dataset.status = last.status
   host.append(h("div", "row wait-summary",
     icon(last.status === "attention" ? "warning" : last.status === "fired" ? "check" : "clock"),
-    h("div", "grow", h("strong", "", state + " · " + waitLabel(board, last)),
-      hint([last.targetName, live && "截止 " + stamp(last.deadline), last.reason].filter(Boolean).join(" · "))),
-    setup, manage && last.kind === "ci" && tool("重新生成 CI 密钥", "refresh", () => changeRule(ctx, last, true)),
+    h("div", "grow", h("strong", "", title),
+      hint([last.targetName, live && "截止 " + stamp(last.deadline),
+        repair && last.status === "fired" ? stamp(last.lastRunAt) : last.reason].filter(Boolean).join(" · ")),
+      links.length > 0 && h("div", "ci-links", links)),
+    setup, manage && live && last.kind === "ci" && tool("重新生成 CI 密钥", "refresh", () => changeRule(ctx, last, true)),
     manage && button("取消等待", null, () => changeRule(ctx, last, false), "quiet", "wait-cancel")))
   return host
 }

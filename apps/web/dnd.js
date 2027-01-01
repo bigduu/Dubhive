@@ -37,6 +37,7 @@ function destination(ctx, source, target) {
   if (action === "accept") {
     const id = source.cards[source.index].assignmentId
     if (ctx.board.assignments.find(a => a.id === id)?.pendingReview) return { error: "请先打开工单完成审查，再交接下一步。" }
+    if (ctx.board.ciBlocked?.[source.cards[source.index].id]) return { error: "CI 通过后才能验收。请打开工单查看运行记录。" }
     if (requiresRework(ctx.board.assignments.find(a => a.id === id))) return { error: "Git 工作流尚未通过，请退回返工。" }
   }
   const [permission, prompt] = actions[action]

@@ -109,5 +109,5 @@ export function createWaitConditions(db, store, access) {
     return { ready, reason:(ready ? '已收到 ' : '等待 ') + name + ' 的回复' }
   }
 
-  return { configure, evaluate }
+  return { configure, evaluate, source }
 }
