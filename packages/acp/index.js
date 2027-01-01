@@ -62,46 +62,66 @@ async function release(child, closed) {
   }
 }
 
-// Only the local client supplies the trusted executable and fixed argv. A workspace
-// is a working directory, not a sandbox for the agent's own local permissions.
-async function exchange({ command, args = [], id: kind }, workspace, prompt, env, { onSession, onProgress, beforePrompt, signal, timeoutMs, mcpServers = [], verifySession = false } = {}) {
-  const probe = prompt === undefined;
-  if (typeof workspace !== 'string' || !isAbsolute(workspace) || workspace.includes('\0') ||
-      !command || typeof command !== 'string' || command.includes('\0') ||
-      !Array.isArray(args) || args.some(arg => typeof arg !== 'string' || arg.includes('\0')) ||
-      (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647))) {
-    throw failure('CONFIG', '请检查本机 ACP 的启动命令、参数和工作区。');
+const probe = Symbol('initialize only');
+
+function validatePrompt(text) {
+  if (typeof text !== 'string' || !text.trim() || !text.isWellFormed() || text.includes('\0')) {
+    throw failure('CONFIG', '请提供有效的 ACP 任务内容。');
   }
-  if (signal?.aborted) throw cancelled();
-  let child;
-  try {
-    child = spawn(command, args, {
-      cwd: workspace, env, shell: false, windowsHide: true, detached: grouped, stdio: ['pipe', 'pipe', 'ignore'],
-    });
-  } catch {
-    throw failure('START', '无法启动 ACP 客户端，请检查本机安装和工作区。');
-  }
-  const closed = new Promise(resolve => child.once('close', () => resolve(true)));
-  const broken = Promise.withResolvers();
-  let stopped = false, pending, sessionId, sequence = 0, total = 0, text = '';
-  const tool = toolActivity();
-  function publish(event) {
-    if (!event || !onProgress) return;
-    // A progress listener must never fail the ACP turn.
-    try { onProgress(event)?.catch?.(() => {}); } catch {}
-  }
-  const stop = error => {
-    stopped = true;
-    broken.reject(error);
+  if (Buffer.byteLength(text) > maxFrame) throw tooLarge();
+}
+
+// Account for bytes before decoding. Keep the request that owned the first
+// byte so a partial idle update cannot become the next prompt's output.
+function frameReader(receive) {
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let remainder = '', size = 0, owner;
+  return (chunk, current) => {
+    for (let start = 0; start < chunk.length;) {
+      if (!size) owner = current();
+      const end = chunk.indexOf(10, start);
+      const part = chunk.subarray(start, end === -1 ? chunk.length : end);
+      size += part.length;
+      if (size > maxFrame) throw tooLarge();
+      remainder += decoder.decode(part, { stream: end === -1 });
+      if (end === -1) return;
+      if (remainder.trim()) receive(JSON.parse(remainder), owner);
+      remainder = '';
+      size = 0;
+      start = end + 1;
+    }
   };
-  const abort = () => stop(cancelled());
-  const timeout = setTimeout(() => stop(timedOut()), timeoutMs ?? 1800000);
-  const setup = setTimeout(() => stop(timedOut()), 90000);
-  signal?.addEventListener('abort', abort, { once: true });
-  child.once('error', () => stop(failure('START', '无法启动 ACP 客户端，请检查本机安装和工作区。')));
-  child.stdin.on('error', () => stop(disconnected()));
-  child.stdout.on('error', () => stop(disconnected()));
-  child.stdout.once('end', () => stop(disconnected()));
+}
+
+function progress(turn, update) {
+  if (!visible(update)) return;
+  let event;
+  if (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update') {
+    event = turn.tool(update);
+  } else {
+    const content = update?.content;
+    if (update?.sessionUpdate !== 'agent_message_chunk' || content?.type !== 'text' || !visible(content)) return;
+    if (typeof content.text !== 'string') throw invalid();
+    if (!content.text) return;
+    turn.text += content.text;
+    if (turn.text.length > maxText * 2) throw tooLarge();
+    event = { type: 'message', text: content.text };
+  }
+  // A best-effort progress sink cannot fail the execution.
+  if (event) try { turn.onProgress?.(event)?.catch?.(() => {}); } catch {}
+}
+
+// Only the local client supplies the trusted executable and fixed argv. A
+// conversation owns one process, one private home and one ACP session, even
+// when its peer disconnects between prompts. It never reconnects implicitly.
+export function acpConversation(client, workspace, { mcpServers = [], searchPath } = {}) {
+  const { command, args = [], id: kind } = client;
+  let home, child, closed, closing, pending, sessionId, turn;
+  let sequence = 0, total = 0;
+
+  function checkAlive() {
+    if (closing) throw disconnected();
+  }
 
   function send(message) {
     const frame = JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n';
@@ -110,13 +130,51 @@ async function exchange({ command, args = [], id: kind }, workspace, prompt, env
   }
 
   function request(method, params) {
-    if (stopped) throw disconnected();
-    pending = { ...Promise.withResolvers(), id: ++sequence, method };
-    send({ id: pending.id, method, params });
-    return pending.promise;
+    checkAlive();
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      pending = { id, method, resolve, reject };
+      send({ id, method, params });
+    });
   }
 
-  function receive(frame) {
+  async function dispose() {
+    try {
+      if (child) {
+        try {
+          if (pending?.method === 'session/prompt' && child.stdin.writable) {
+            send({ method: 'session/cancel', params: { sessionId } });
+          }
+        } finally {
+          pending?.reject(disconnected());
+          pending = undefined;
+          await release(child, closed);
+        }
+      }
+    } finally {
+      // close() can win a race with the very first asynchronous mkdir.
+      const profile = await home?.catch(() => {});
+      home = child = closed = undefined;
+      await profile?.close().catch(() => { throw failure('ISOLATION', '未能清理临时 ACP 会话目录，请在本机核对。'); });
+    }
+  }
+
+  function stop(error) {
+    if (closing) return;
+    closing = Promise.resolve().then(dispose);
+    // While idle there is no prompt awaiting a cleanup error. Keep the
+    // original promise for the owner to check when it calls close().
+    closing.catch(() => {});
+    turn?.reject(error);
+  }
+
+  function close() {
+    stop(cancelled());
+    return closing;
+  }
+
+  function receive(frame, owner) {
+    if (closing) return;
     if (frame?.jsonrpc !== '2.0') throw invalid();
     const { id, method, params, result, error } = frame;
     if (typeof method === 'string') {
@@ -129,51 +187,52 @@ async function exchange({ command, args = [], id: kind }, workspace, prompt, env
         return;
       }
       if (method === 'auth/status_update' && params?.state === 'unauthenticated') throw login();
-      if (method !== 'session/update' || pending?.method !== 'session/prompt' || params?.sessionId !== sessionId) return;
-      const update = params.update;
-      if (!visible(update)) return;
-      if (update?.sessionUpdate === 'tool_call' || update?.sessionUpdate === 'tool_call_update') {
-        publish(tool(update));
-        return;
-      }
-      const content = update?.content;
-      if (update?.sessionUpdate !== 'agent_message_chunk' || content?.type !== 'text') return;
-      if (!visible(content)) return;
-      if (typeof content.text !== 'string') throw invalid();
-      text += content.text;
-      if (text.length > maxText * 2) throw tooLarge();
-      if (content.text) publish({ type: 'message', text: content.text });
+      if (method === 'session/update' && pending?.method === 'session/prompt' &&
+          owner === pending.id && params?.sessionId === sessionId) progress(turn, params.update);
       return;
     }
-    if (!pending || id !== pending.id || method !== undefined) throw invalid();
+    if (!pending || owner !== pending.id || id !== pending.id || method !== undefined) throw invalid();
     if (error !== undefined) throw rpcError(error);
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw invalid();
     pending.resolve(result);
     pending = undefined;
   }
 
-  // Bound incomplete frames too. A peer can split a UTF-8 character across reads.
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let remainder = '';
-  child.stdout.on('data', chunk => {
-    if (stopped) return;
-    try {
-      total += chunk.length;
-      if (total > maxStream) throw tooLarge();
-      const lines = decoder.decode(chunk, { stream: true }).split('\n');
-      lines[0] = remainder + lines[0];
-      remainder = lines.pop();
-      if (remainder.length > maxFrame) throw tooLarge();
-      for (const line of lines) {
-        if (Buffer.byteLength(line) > maxFrame) throw tooLarge();
-        if (line.trim()) receive(JSON.parse(line));
-      }
-    } catch (error) {
-      stop(error.notice ? error : invalid());
+  async function connect(probing, verifySession) {
+    if (typeof workspace !== 'string' || !isAbsolute(workspace) || workspace.includes('\0') ||
+        !command || typeof command !== 'string' || command.includes('\0') ||
+        !Array.isArray(args) || args.some(arg => typeof arg !== 'string' || arg.includes('\0')) ||
+        !Array.isArray(mcpServers)) {
+      throw failure('CONFIG', '请检查本机 ACP 的启动命令、参数和工作区。');
     }
-  });
+    home = sessionHome(client, searchPath ?? client.searchPath);
+    const { env } = await home.catch(() => { throw failure('ISOLATION', '无法创建隔离的 ACP 会话目录，未启动执行端。'); });
+    checkAlive();
+    const startError = () => failure('START', '无法启动 ACP 客户端，请检查本机安装和工作区。');
+    try {
+      child = spawn(command, args, {
+        cwd: workspace, env, shell: false, windowsHide: true, detached: grouped, stdio: ['pipe', 'pipe', 'ignore'],
+      });
+    } catch { throw startError(); }
+    closed = new Promise(resolve => child.once('close', () => resolve(true)));
+    const disconnect = () => stop(disconnected());
+    child.once('error', () => stop(startError()));
+    child.once('exit', disconnect);
+    child.stdin.on('error', disconnect);
+    child.stdout.on('error', disconnect);
+    child.stdout.once('end', disconnect);
+    const read = frameReader(receive);
+    child.stdout.on('data', chunk => {
+      if (closing) return;
+      try {
+        total += chunk.length;
+        if (total > maxStream) throw tooLarge();
+        read(chunk, () => pending?.id);
+      } catch (error) {
+        stop(error.notice ? error : invalid());
+      }
+    });
 
-  async function run() {
     const init = await request('initialize', {
       protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'dubhive', version: '0.2.0' },
     });
@@ -183,8 +242,8 @@ async function exchange({ command, args = [], id: kind }, workspace, prompt, env
       name: typeof name === 'string' && name.trim() ? name.slice(0, 128) : basename(command),
       version: typeof version === 'string' ? version.slice(0, 128) : '',
     };
-    if (probe && !verifySession) return info;
-    if (mcpServers.length && init.agentInfo?.name?.toLowerCase() === 'bamboo') {
+    if (probing && !verifySession) return info;
+    if (mcpServers.length && typeof name === 'string' && name.toLowerCase() === 'bamboo') {
       throw failure('MCP', 'Bamboo ACP 不接受本次任务指定的 MCP 连接。');
     }
     ({ sessionId } = await request('session/new', { cwd: workspace, mcpServers,
@@ -192,54 +251,83 @@ async function exchange({ command, args = [], id: kind }, workspace, prompt, env
     }));
     if (typeof sessionId !== 'string' || !sessionId || sessionId.trim() !== sessionId || [...sessionId].length > 160 ||
         !sessionId.isWellFormed() || /[\x00-\x1f\x7f]/.test(sessionId)) throw invalid();
-    if (probe) return info; // Explicit local login check. Never prompt or bind a job.
-    clearTimeout(setup);
-    await onSession?.(sessionId);
-    // Local checks run only after the client has durably bound this session.
-    if (beforePrompt) prompt += '\n\n' + await beforePrompt();
-    const result = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text: prompt }] });
-    if (result.sessionId !== undefined && result.sessionId !== sessionId) throw invalid();
-    if (result.stopReason === 'cancelled') throw cancelled();
-    if (result.stopReason !== 'end_turn') throw failure('INCOMPLETE', 'ACP 未正常结束本轮执行，未送验。');
-    if (!text.trim() || !text.isWellFormed() || text.includes('\0')) throw failure('OUTPUT', '未收到有效的 ACP 可见正文。');
-    if ([...text].length > maxText) throw tooLarge();
-    return { sessionId, text };
+    return info;
   }
 
-  try {
-    return await Promise.race([broken.promise, run()]);
-  } finally {
-    stopped = true;
-    clearTimeout(setup);
-    clearTimeout(timeout);
-    signal?.removeEventListener('abort', abort);
-    try {
-      if (pending?.method === 'session/prompt' && child.stdin.writable) {
-        send({ method: 'session/cancel', params: { sessionId } });
+  async function prompt(text, { onSession, onProgress, beforePrompt, signal, timeoutMs, verifySession } = {}) {
+    checkAlive();
+    if (turn) throw failure('BUSY', 'ACP 会话正在执行上一轮任务，请等待完成。');
+    const interrupted = Promise.withResolvers();
+    turn = { reject: interrupted.reject, text: '', tool: toolActivity(), onProgress };
+    total = 0;
+    let timeout, setup;
+    const abort = () => stop(cancelled());
+
+    async function run() {
+      if (text !== probe) validatePrompt(text);
+      if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647)) {
+        throw failure('CONFIG', '请检查本机 ACP 的超时时间。');
       }
+      if (signal?.aborted) throw cancelled();
+      signal?.addEventListener('abort', abort, { once: true });
+      timeout = setTimeout(() => stop(timedOut()), timeoutMs ?? 1800000);
+      if (!child) {
+        setup = setTimeout(() => stop(timedOut()), 90000);
+        const info = await connect(text === probe, verifySession);
+        clearTimeout(setup);
+        if (text === probe) return info;
+      } else {
+        // A caller may submit again in the response's own microtask. Drain
+        // queued stdout and EOF while no request owns session updates.
+        await delay(0);
+      }
+      // Bind each new job to the existing session before local checks or
+      // delivery. Cancellation during either hook must prevent later sends.
+      checkAlive();
+      await onSession?.(sessionId);
+      checkAlive();
+      if (beforePrompt) {
+        text += '\n\n' + await beforePrompt();
+        validatePrompt(text);
+      }
+      const result = await request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });
+      if (result.sessionId !== undefined && result.sessionId !== sessionId) throw invalid();
+      if (result.stopReason === 'cancelled') throw cancelled();
+      if (result.stopReason !== 'end_turn') throw failure('INCOMPLETE', 'ACP 未正常结束本轮执行，未送验。');
+      const output = turn.text;
+      if (!output.trim() || !output.isWellFormed() || output.includes('\0')) throw failure('OUTPUT', '未收到有效的 ACP 可见正文。');
+      if ([...output].length > maxText) throw tooLarge();
+      return { sessionId, text: output };
+    }
+
+    try {
+      return await Promise.race([interrupted.promise, run()]);
+    } catch (error) {
+      stop(error);
+      await closing;
+      throw error;
     } finally {
-      await release(child, closed);
+      clearTimeout(setup);
+      clearTimeout(timeout);
+      signal?.removeEventListener('abort', abort);
+      turn = undefined;
+      total = 0;
     }
   }
+
+  return { get alive() { return !closing; }, prompt, close };
 }
 
-async function isolated(client, workspace, prompt, options = {}) {
-  const profile = await sessionHome(client, options.searchPath ?? client.searchPath)
-    .catch(() => { throw failure('ISOLATION', '无法创建隔离的 ACP 会话目录，未启动执行端。'); });
-  try { return await exchange(client, workspace, prompt, profile.env, options); }
-  finally {
-    await profile.close().catch(() => { throw failure('ISOLATION', '未能清理临时 ACP 会话目录，请在本机核对。'); });
-  }
+async function once(client, workspace, text, options) {
+  const conversation = acpConversation(client, workspace, options);
+  try { return await conversation.prompt(text, options); }
+  finally { await conversation.close(); }
 }
 
 export async function probeAcp(client, workspace, options = {}) {
-  return isolated(client, workspace, undefined, options);
+  return once(client, workspace, probe, options);
 }
 
 export async function runAcp(client, workspace, prompt, options = {}) {
-  if (typeof prompt !== 'string' || !prompt.trim() || !prompt.isWellFormed() || prompt.includes('\0')) {
-    throw failure('CONFIG', '请提供有效的 ACP 任务内容。');
-  }
-  if (Buffer.byteLength(prompt) > maxFrame) throw tooLarge();
-  return isolated(client, workspace, prompt, options);
+  return once(client, workspace, prompt, options);
 }
