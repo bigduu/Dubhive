@@ -6,9 +6,9 @@ import { cardField } from "./portfolio.js"
 import { tableTools } from "./view-edits.js"
 
 export function peek(ctx,item) {
-  const preview=tool("侧栏预览 · Shift + 点击", "panel", e=>{
+  const preview=tool(ctx.board.preferences.ticketOpen === "preview" ? "侧栏预览" : "侧栏预览 · Shift + 点击", "panel", e=>{
     e.stopPropagation()
-    ctx.openTicket(item,ctx.tab,{shiftKey:true})
+    ctx.openTicket(item,ctx.tab,{preview:true})
   })
   preview.classList.add("issue-peek")
   preview.setAttribute("aria-haspopup","dialog")

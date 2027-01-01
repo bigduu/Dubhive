@@ -1,4 +1,5 @@
 import { contextRoot, contextParams } from "./workspace-context.js"
+import { applyPreferences, followSystem, preferenceCommand, preferencePage, settingsPages, shortcutAction } from "./preferences.js"
 import { accountForm, readAccountLink } from "./account.js"
 import { button, h, hint, icon, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
@@ -44,14 +45,16 @@ const narrow = matchMedia("(max-width: 1099px)")
 const compact = matchMedia("(max-width: 620px)")
 const smallProject = matchMedia("(max-width: 799px)")
 smallProject.onchange = () => { if (!busyEditing()) display() }
-document.documentElement.dataset.theme = localStorage.getItem("dubhive.theme") === "light" ? "light" : "dark"
-function toggleTheme() {
-  if (guardEditor()) return
-  const root = document.documentElement
-  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark"
-  localStorage.setItem("dubhive.theme", root.dataset.theme)
-  display()
-  $("#theme").focus()
+applyPreferences({ theme:"dark", density:"standard" })
+followSystem(() => board?.preferences, () => { if (!busyEditing()) display() })
+async function preference(key, value, button) {
+  if (saving || guardEditor()) return
+  const id = button.id
+  await mutate(preferenceCommand(board,key,value), $("#toast"), button)
+  if (id) document.getElementById(id)?.focus({preventScroll:true})
+}
+function toggleTheme(event) {
+  return preference("theme",document.documentElement.dataset.theme === "dark" ? "light" : "dark",event.currentTarget)
 }
 function resolveView(params) {
   const view = params.get("view")
@@ -305,11 +308,14 @@ document.addEventListener("keydown", event => {
     menu(false)
     $("#hamburger").focus()
   }
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-    event.preventDefault()
-    menu(false)
-    findWork(context())
-  }
+  const key = shortcutAction(event,board)
+  if (!key) return
+  event.preventDefault()
+  if (key === "search") { menu(false); findWork(context()) }
+  if (key === "compose" && !board.user.guest) newTicket()
+  if (key === "rail") toggleMenu()
+  if (key === "panel") $("#properties-toggle")?.click()
+  if (key === "preferences") navigate("preferences")
 })
 
 function newProject() {
@@ -372,8 +378,21 @@ async function openTicket(row, target = "board", event) {
     window.open(ticketUrl(row), "_blank", "noopener")
     return
   }
-  if (event?.shiftKey) {
-    if (board.projectId !== row.projectId) await activate(row.projectId, row.projectId === null && target === "board" ? "issues" : target)
+  const preview = board.preferences.ticketOpen === "preview"
+  if (event && !row.notice && (event.preview || Boolean(event.shiftKey) !== preview)) {
+    const source = tab
+    const origin = board.projectId
+    if (origin !== row.projectId) {
+      const list = !localView(tab) && !hubKey(tab) && !needsLibrary(tab) && tab !== "rules"
+      await activate(row.projectId, list ? source : row.projectId === null && target === "board" ? "issues" : target)
+      if (list && tab === source && board?.projectId === row.projectId) {
+        const actor = board.user.id
+        modal.addEventListener("close", () => {
+          if (!modal.open && !saving && board?.user?.id === actor && tab === source && projectId === row.projectId)
+            activate(origin, source, false)
+        }, {once:true})
+      }
+    }
     if (board?.projectId !== row.projectId) return
     menu(false)
     return detail(context(), row.id)
@@ -504,7 +523,7 @@ async function openAutomation(destination,id,preset) {
 function context() {
   return { board, tab, api, can: name => board.permissions.includes(name),
     dialog, closeModal, navigate, filters, activate, openAutomation, openReview, openTicket, openResource, redraw: display, toast,
-    newProject, newTicket, selectInHub, visit, menu, refresh, toggleTheme, save: scopedSave, busyEditing, goBack, relocateTicket,
+    newProject, newTicket, selectInHub, visit, menu, refresh, preference, toggleTheme, save: scopedSave, busyEditing, goBack, relocateTicket,
     libraryCreate: (kind,item) => libraryCreate(context(),kind,item),
     libraryOpen: item => libraryOpen(context(),item,context),
     openDocument: doc => {
@@ -525,7 +544,7 @@ function context() {
     } }
 }
 
-const guestViews = new Set(["overview","board","activity","goals","ticket","projects"])
+const guestViews = new Set(["overview","board","activity","goals","ticket","projects",...Object.keys(settingsPages)])
 
 function projectTabs(manage, ctx) {
   const primary = ["overview", "board", "chat"]
@@ -580,6 +599,7 @@ function projectAside(ctx) {
 
 function display() {
   if (!board?.user || (tab==="rules" && !board.ruleDirectory) || (needsLibrary(tab) && !board.library) || (hubKey(tab) && !board[tab])) return
+  applyPreferences(board.preferences)
   const { projects, permissions } = board
   const manage = permissions.includes("manage")
   if (tab === "teams" && !board.user.admin) tab = "projects"
@@ -648,11 +668,13 @@ function display() {
       topbar.append(panel)
       if (ctx.can("dispatch")) topbar.append(tool("新建工单", "new", newTicket, "new-ticket"))
     }
+  } else if (Object.hasOwn(settingsPages,tab)) {
+    topbar.append(h("span","hint","个人设置"),icon("right"),h("strong","",title))
   } else if (guestHome) {
     topbar.append(h("strong","","已授权项目"),h("span","grow"),h("span","role","只读"))
   } else {
     const titleButton = button([h("strong", "truncate", title), icon("chevron")], workspace[tab][1], null, "header-title")
-    const choices = Object.entries(workspace).filter(([key]) => key!=="automations" && (key !== "teams" || board.user.admin))
+    const choices = Object.entries(workspace).filter(([key]) => !Object.hasOwn(settingsPages,key) && key!=="automations" && (key !== "teams" || board.user.admin))
       .map(([key, [label, glyph]]) => navigation(label, glyph, () => {
         if (key === "triage") filters.triageScope = {}
         navigate(key)
@@ -663,7 +685,7 @@ function display() {
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
   }
-  const content = guestHome ? [h("div","overview",projects.length ? projects.map(p =>
+  const content = Object.hasOwn(settingsPages,tab) ? [preferencePage(ctx)] : guestHome ? [h("div","overview",projects.length ? projects.map(p =>
     button(h("span","truncate",p.name),"folder",()=>activate(p.id),"resource")) :
     [h("h3","","暂无可查看的项目"),hint("请联系项目管理员授权。")])] : Object.hasOwn(libraryTabs, tab) ? [libraryPage(ctx,topbar)] : ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
     : tab === "notifications" ? notificationPage(ctx)
@@ -795,6 +817,7 @@ async function readBoard(request, force) {
     if (!next) return
     const link = readAccountLink()
     if (!next.user || link) {
+      applyPreferences({ theme:"dark", density:"standard" })
       const expired = board?.user && !next.user
       const destination = tab
       reset()
@@ -816,7 +839,7 @@ async function readBoard(request, force) {
     }
     if (next.user.guest) {
       libraryProject = null
-      if (!guestViews.has(tab) || (!board?.user && tab === "projects") || !next.projectId) {
+      if (!guestViews.has(tab) || (!board?.user && tab === "projects") || (!next.projectId && !Object.hasOwn(settingsPages,tab))) {
         tab = next.projectId ? "overview" : "projects"
         chooseProject(next.projectId)
       }

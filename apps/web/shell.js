@@ -1,3 +1,4 @@
+import { settingsPages, searchHint } from "./preferences.js"
 import { workspaceTicket } from "./ticket-entry.js"
 import { activeClients } from "./client-groups.js"
 import { ticketCode } from "./ticket-code.js"
@@ -12,7 +13,7 @@ export const libraryTabs = {
   runtimes:["运行时","device"], librarySkills:["Skills","skill"], mcp:["MCP","workflow"],
 }
 export const workspace = {
-  ...libraryTabs,
+  ...libraryTabs, ...settingsPages,
   squads:["智能体小队","group"], rules:["自动化","clock"], automations:["无项目自动化","clock"],
   personal:["个人对话","chat"], documents:["知识库","doc"],
   notifications:["通知","bell"], workflows:["工作流","workflow"],
@@ -168,18 +169,19 @@ function dock(ctx) {
   }
   const team = Object.hasOwn(libraryTabs,tab) || ["teams","squads"].includes(tab)
   const theme = tool(dark ? "切换到浅色" : "切换到深色", dark ? "sun" : "moon", ctx.toggleTheme, "theme")
-  if (b.user.guest) return [home, tool("搜索项目和工单  ⌘ K", "search", () => findWork(ctx), "search-all"),
-    h("span", "grow"), theme, profile]
-  return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间  ⌘ K", "search", () => findWork(ctx), "search-all"),
+  const settings = shortcut("个人设置","settings","preferences",()=>navigate("preferences"),Object.hasOwn(settingsPages,tab))
+  if (b.user.guest) return [home, tool("搜索项目和工单"+searchHint(b), "search", () => findWork(ctx), "search-all"),
+    h("span", "grow"), theme, settings, profile]
+  return [home, tool("新建工单", "new", newTicket, "compose"), tool("搜索工作空间"+searchHint(b), "search", () => findWork(ctx), "search-all"),
     h("div", "dock-gap"),
-    shortcut("工作", "tasks", "work", () => navigate("issues"), !team && !["personal","documents","rules","scheduled"].includes(tab)),
+    shortcut("工作", "tasks", "work", () => navigate("issues"), !team && !Object.hasOwn(settingsPages,tab) && !["personal","documents","rules","scheduled"].includes(tab)),
     shortcut("团队 · 智能体", "bot", "bots", () => navigate("agents"), team && tab!=="teams"),
     shortcut("个人对话", "chat", "chat", () => navigate("personal"), tab === "personal"),
     shortcut("知识库", "doc", "knowledge", () => navigate("documents"), tab === "documents"),
     shortcut("自动化", "clock", "rules", () => navigate("rules")),
     shortcut("已预约", "calendar", "scheduled", () => navigate("scheduled")),
     h("span", "grow"),
-    theme,
+    theme, settings,
     b.user.admin && shortcut("成员与团队", "group", "teams", () => navigate("teams")), profile]
 }
 
@@ -212,7 +214,12 @@ export function renderShell(ctx, project) {
   if (pending) checks.append(h("span", "counter", pending))
   if (b.reviews.length) inbox.append(h("span", "counter", b.reviews.length))
   const isTeam = Object.hasOwn(libraryTabs,tab) || ["teams","squads"].includes(tab)
-  if (b.user.guest) rail.replaceChildren(
+  if (Object.hasOwn(settingsPages,tab)) rail.replaceChildren(
+    h("div","rail-head",h("strong","","设置"),tool("收起导航","panel",()=>menu(false))),
+    h("div","rail-label","个人"),...Object.keys(settingsPages).map(nav),
+    navigation("账户与登录","person",()=>accountDialog(ctx)),
+    h("div","rail-label","工作"),nav(b.user.guest ? "projects" : "issues"))
+  else if (b.user.guest) rail.replaceChildren(
     h("div","rail-head",h("strong","","项目访客"),tool("收起导航","panel",()=>menu(false))),
     nav("projects"),h("div","rail-label","已授权项目"),
     h("nav", { id:"projects", "aria-label":"切换项目" }, tree(ctx, project)))

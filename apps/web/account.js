@@ -62,7 +62,7 @@ export function accountForm({ setup, localSetupRequired, link, existing, mutate 
   return form
 }
 
-export function accountDialog({ board: b, dialog }) {
+export function accountDialog({ board: b, dialog, navigate }) {
   const change = () => dialog({
     title: "修改密码", eyebrow: b.user.name, fields: [
       password("当前密码", "currentPassword", true), password("新密码", "password"), password("确认新密码", "confirm"),
@@ -82,6 +82,7 @@ export function accountDialog({ board: b, dialog }) {
   })
   dialog({
     title: b.user.name, fields: [hint(b.user.guest ? "项目访客 · 只读" : b.user.admin ? "空间管理员" : "空间成员"),
+      button("个人设置","settings",()=>navigate("preferences"),"light","account-preferences"),
       h("div", "actions", button("修改密码", "lock", change, "light"), button("退出全部会话", "exit", revoke, "light")),
       hint("退出当前会话后，已开始的任务会继续执行。")],
     actions: [submit("退出登录", "exit")], onSubmit: () => ({ path: "/logout", data: {} }),
