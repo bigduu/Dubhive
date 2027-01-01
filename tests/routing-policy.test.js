@@ -114,3 +114,71 @@ test('the classifier gets only routing text and can choose one exact alias or ma
     ...['T0', 'T4', 'T01', 'T1 ', 'other', 'MANUAL', 2].map(choice => JSON.stringify({ choice, reason: '无效' }))])
     assert.throws(() => f.parse(value, settings), { status: 400 })
 })
+
+test('project settings bound the vocabulary and choose priority independently', () => {
+  using f = fixture()
+  for (const labelOptions of [null, 'bug', [null], [' '], ['bug', ' bug'], ['🚀'.repeat(25)],
+    ['web,java'], ['web，java'], ['web\njava'], ['web\r'], ['web\u2028java'], ['web\u2029java'],
+    Array.from({ length: 33 }, (_, i) => String(i))])
+    assert.throws(() => f.save({ labelOptions }), { status: 400 })
+  for (const autoPriority of ['false', 1, null, {}])
+    assert.throws(() => f.save({ autoPriority }), { status: 400 })
+  const labels = ['🚀'.repeat(24), ...Array.from({ length: 31 }, (_, i) => String(i))]
+  const policy = f.save({ labelOptions: labels.map(label => ' ' + label), autoPriority: true })
+  expect(policy.labelOptions).toEqual(labels)
+  expect(f.settings('p').autoPriority).toBe(true)
+  expect(f.settings('q')).toMatchObject({ labelOptions: [], autoPriority: false })
+  expect(f.save({ revision: 1, mode: 'off' })).toMatchObject({ labelOptions: [], autoPriority: false })
+})
+
+test('routing output follows the exact project schema and never exposes unrelated ticket labels', () => {
+  using f = fixture()
+  const tag = 'web "ui": 体验'
+  const policy = f.save({ labelOptions: ['缺陷', tag], autoPriority: true })
+  const ticket = { title: '输入框显示错误', priority: 'high', labels: ['内部标记'] }
+  const prompt = f.prompt('p', ticket, policy)
+  expect(prompt).toContain(JSON.stringify(policy.labelOptions))
+  expect(prompt).toContain('只追加')
+  expect(prompt).toContain('已有优先级不得覆盖')
+  expect(prompt).not.toContain('内部标记')
+  const choice = 'T3', reason = '说明 "title": 需要开发'
+  const response = { choice, reason, labels: [tag], priority: 'high' }
+  const parse = record => f.parse(JSON.stringify(record), policy)
+  expect(parse(response)).toEqual({ target: policy.targets[2], reason, labels: [tag], priority: 'high' })
+  expect(parse({ ...response, choice: 'manual', labels: [] }))
+    .toEqual({ target: null, reason, labels: [], priority: 'high' })
+  for (const patch of [
+    { choice: 'T4' }, { labels: undefined }, { labels: [tag, tag] }, { labels: ['缺陷 '] }, { labels: ['其他'] },
+    { labels: [1] }, { labels: [['缺陷']] }, { labels: '缺陷' }, { labels: null },
+    { priority: undefined }, { priority: 1 }, { priority: 'P0' }, { priority: 'high ' },
+    { assigneeId: 'member' }, { choice: 'manual', labels: ['其他'] },
+  ]) assert.throws(() => parse({ ...response, ...patch }), { status: 400 })
+  for (const prefix of ['"labels":[],', '"labels":null,', '"pri\\u006frity":"none",', '"choice":"T1",']) {
+    assert.throws(() => f.parse('{' + prefix + JSON.stringify(response).slice(1), policy), { status: 400 })
+  }
+
+  const base = { choice, reason }
+  const priorityOnly = f.save({ revision: 1, autoPriority: true })
+  for (const priority of ['none', 'low', 'medium', 'high', 'urgent'])
+    expect(f.parse(JSON.stringify({ ...base, priority }), priorityOnly).priority).toBe(priority)
+  assert.throws(() => f.parse(JSON.stringify({ ...response, labels: [] }), priorityOnly))
+  const labelsOnly = f.save({ revision: 2, labelOptions: [tag] })
+  expect(f.parse(JSON.stringify({ ...base, labels: [tag] }), labelsOnly))
+    .toEqual({ target: labelsOnly.targets[2], reason, labels: [tag] })
+  assert.throws(() => f.parse(JSON.stringify(response), labelsOnly))
+  const { autoPriority, labelOptions, ...legacy } = policy
+  expect(f.prompt('p', ticket, legacy)).toEqual(f.prompt('p', ticket, f.save({ revision: 3 })))
+  assert.throws(() => f.parse(JSON.stringify(response), legacy))
+})
+
+test('twelve long escaped labels and a full rationale fit without accepting oversized replies', () => {
+  using f = fixture()
+  const labelOptions = Array.from({ length: 13 }, (_, i) => '📆'.repeat(23) + String.fromCharCode(65 + i))
+  const policy = f.save({ labelOptions, autoPriority: true })
+  const labels = labelOptions.slice(0, 12)
+  const valid = { choice: 'T1', reason: '📆'.repeat(300), labels, priority: 'none' }
+  const escaped = JSON.stringify(valid).replaceAll('📆', '\\ud83d\\udcc6')
+  expect(f.parse(escaped, policy).labels).toEqual(labels)
+  assert.throws(() => f.parse(JSON.stringify({ ...valid, labels: labelOptions }), policy), { status: 400 })
+  assert.throws(() => f.parse(' '.repeat(8192) + escaped, policy), { status: 400 })
+})

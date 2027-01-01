@@ -89,3 +89,20 @@
   .routing-target textarea { margin-left: 0; width: 100%; }
   #triage-configure { min-height: 31px; padding-inline: 8px; font-size: 12px; }
 }
+
+.routing-changes, .routing-checks, .routing-tag, .routing-checks label {
+  display:flex; align-items:center; gap:6px;
+}
+.routing-changes, .routing-checks { flex-wrap:wrap; }
+.routing-changes { margin:6px 0 0 20px; font-size:12px; color:var(--muted); }
+.routing-tag, .routing-checks label {
+  color:var(--copy); background:var(--panel); border:1px solid var(--border);
+  border-radius:6px; padding:2px 7px; max-width:100%; overflow-wrap:anywhere;
+}
+.routing-checks label { cursor:pointer; padding:6px 9px; }
+.routing-checks label:has(:checked) { background:var(--layer); color:var(--ink); }
+.routing-tag .icon { flex:none; color:var(--muted); }
+.routing-review { display:grid; gap:12px; min-width:0; }
+.routing-review .hint { overflow-wrap:anywhere; }
+.routing-review .triage-picker { width:min(240px,100%); }
+.routing-details, .routing-actions { min-width:0; }

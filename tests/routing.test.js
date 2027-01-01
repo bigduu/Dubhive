@@ -401,3 +401,201 @@ test('a dispatcher can override the analysis and the reviewer cannot see its rat
   expect((await f.state(t)).status).toBe('manual')
   expect((await f.ticket(t)).status).toBe('queued')
 })
+
+const categorization = { labelOptions: ['故障', '客户端', '文档'], autoPriority: true }
+function classified(choice, overrides) {
+  return JSON.stringify({ choice, reason: '客户端异常', labels: ['故障', '客户端'], priority: 'high', ...overrides })
+}
+
+test('automatic classification merges tags and fills priority before assigning a person, agent or workflow', async () => {
+  await using f = await fixture()
+  await f.configure(categorization)
+  for (const choice of ['T1', 'T2', 'T3']) {
+    const ticket = await f.create({ labels: ['人工标注', '故障'], priority: choice === 'T1' ? 'low' : 'none' })
+    const agent = await f.claim(await f.poll())
+    const summary = classified(choice)
+    await agent.finish(summary)
+    const updated = await f.ticket(ticket)
+    const classification = { labels: ['人工标注', '故障', '客户端'], priority: choice === 'T1' ? 'low' : 'high' }
+    expect(updated).toMatchObject({ ...classification, version: ticket.version + 1 })
+    expect(await f.state(ticket)).toMatchObject({ status: 'applied', classification })
+    const snapshot = await f.board()
+    await agent.finish(summary)
+    expect(await f.ticket(ticket)).toEqual(updated)
+    expect((await f.board()).activity).toEqual(snapshot.activity)
+    const deliveries = snapshot.assignments.filter(a => a.ticketId === ticket.id)
+    if (choice === 'T1') {
+      expect(updated.assigneeId).toBe(f.person.id)
+      expect(deliveries).toHaveLength(0)
+    } else {
+      expect(updated.status).toBe('queued')
+      expect(deliveries).toHaveLength(1)
+      expect(deliveries[0]).toMatchObject({ botId: f.author.id, requirements: { priority: 'high' } })
+      if (choice === 'T3') expect(deliveries[0].workflow.id).toBe(f.workflow.id)
+      else expect(deliveries[0].workflow).toBeUndefined()
+      await f.action(updated, 'cancel', {})
+    }
+    expect(await f.poll()).toBeNull()
+  }
+})
+
+test('a suggestion previews the entire classification until a dispatcher accepts it, including after restart', async () => {
+  await using f = await fixture()
+  await f.configure({ ...categorization, mode: 'suggest' })
+  const t = await f.create({ labels: ['已核实'] })
+  const job = await f.poll()
+  await (await f.claim(job)).finish(classified('T1'))
+  await f.restart()
+  const before = await f.ticket(t)
+  expect(before).toMatchObject({ version: t.version, labels: ['已核实'], priority: 'none', assigneeId: null })
+  const classification = { labels: ['已核实', '故障', '客户端'], priority: 'high' }
+  const preview = { status: 'suggested', canApply: true, classification, target: { id: f.person.id } }
+  expect(await f.state(t)).toMatchObject(preview)
+  expect((await f.board()).triage.find(item => item.id === t.id).routing).toMatchObject(preview)
+  const path = 'tickets/' + t.id + '/routing'
+  const request = { operationId: operation(), version: t.version, decision: 'apply', runId: job.id }
+  await f.request(path, request)
+  const accepted = await f.ticket(t)
+  expect(accepted).toMatchObject({ ...classification, assigneeId: f.person.id })
+  await f.request(path, request)
+  expect(await f.ticket(t)).toEqual(accepted)
+  await f.request(path, { ...request, decision: 'classify' }, 409)
+})
+
+test('a blocked workflow cannot run, but a dispatcher may keep just the classification in the backlog', async () => {
+  await using f = await fixture()
+  await f.configure(categorization)
+  const t = await f.create({ acceptance: '' })
+  const job = await f.poll()
+  await (await f.claim(job)).finish(classified('T3'))
+  const classification = { labels: ['故障', '客户端'], priority: 'high' }
+  expect(await f.state(t)).toMatchObject({ status: 'suggested', canApply: false, classification })
+  await f.action(t, 'routing', { runId: job.id, decision: 'apply' }, 409)
+  expect(await f.ticket(t)).toMatchObject({ labels: [], priority: 'none', version: t.version })
+  const data = { operationId: operation(), decision: 'classify', runId: job.id }
+  await f.action(t, 'routing', data)
+  await f.action(t, 'routing', data)
+  const saved = await f.ticket(t)
+  expect(saved).toMatchObject({ ...classification, version: t.version + 1, status: 'backlog', assigneeId: null })
+  const b = await f.board()
+  expect(b.triage.find(row => row.id === t.id)).toMatchObject(classification)
+  expect(b.assignments).toEqual([])
+  expect(await f.poll()).toBeNull()
+  await f.action(saved, 'routing', { decision: 'apply', runId: job.id }, 409)
+})
+
+test('an automatic manual decision can classify an unassigned ticket without invoking any target', async () => {
+  await using f = await fixture()
+  await f.configure(categorization)
+  const t = await f.create()
+  await (await f.claim(await f.poll())).finish(classified('manual'))
+  expect(await f.ticket(t)).toMatchObject({ labels: ['故障', '客户端'], priority: 'high', status: 'backlog', assigneeId: null })
+  expect((await f.board()).triage.map(row => row.id)).toContain(t.id)
+  expect(await f.poll()).toBeNull()
+})
+
+test('classification rejects out-of-project labels and invalid priorities without partial saves or dispatch', async () => {
+  await using f = await fixture()
+  const other = await f.owner.request('projects', { name: '财务' })
+  await f.owner.project(other, 'tickets', { operationId: operation(), title: '核对到账', labels: ['财务专用'] })
+  await f.configure(categorization)
+  for (const diff of [{ labels: ['故障', '财务专用'] }, { priority: 'highest' }, { labels: ['故障', '故障'] }]) {
+    const t = await f.create({ labels: ['已有工单私有标签'] })
+    const job = await f.poll()
+    expect(job.prompt).not.toContain('财务专用')
+    expect(job.prompt).not.toContain('已有工单私有标签')
+    await (await f.claim(job)).finish(classified('T2', diff))
+    expect((await f.state(t)).status).toBe('failed')
+    expect(await f.ticket(t)).toMatchObject({ version: t.version, labels: ['已有工单私有标签'], priority: 'none', assigneeId: null })
+    expect(await f.poll()).toBeNull()
+  }
+  expect((await f.board()).assignments).toEqual([])
+})
+
+test('takeover, manual edits and policy changes prevent a late classifier from writing any field', async () => {
+  await using f = await fixture()
+  await f.configure(categorization)
+  for (const action of ['takeover', 'edit', 'configure']) {
+    const t = await f.create()
+    const job = await f.poll()
+    const agent = await f.claim(job)
+    if (action === 'takeover') await f.action(t, 'routing', { decision: 'takeover', runId: job.id })
+    if (action === 'edit') await f.action(t, 'edit', { priority: 'urgent', labels: ['手动确认'] })
+    if (action === 'configure') await f.configure({ revision: 1, labelOptions: ['文档'], autoPriority: false })
+    const previous = await f.ticket(t)
+    await agent.finish(classified('T3'))
+    expect(await f.ticket(t)).toEqual(previous)
+    expect((await f.state(t)).status).toBe('manual')
+    expect(await f.poll()).toBeNull()
+  }
+  expect((await f.board()).assignments).toEqual([])
+})
+
+test('a dispatcher can narrow proposed tags and adjust only an unset priority when approving', async () => {
+  await using f = await fixture()
+  await f.configure({ ...categorization, mode: 'suggest' })
+  const t = await f.create({ labels: ['人工添加'] })
+  const job = await f.poll()
+  await (await f.claim(job)).finish(classified('T1'))
+  const proposal = { runId: job.id, decision: 'apply' }
+  for (const labels of [['文档'], ['人工添加'], ['故障', '故障']]) {
+    await f.action(t, 'routing', { ...proposal, adjustment: { labels, priority: 'medium' } }, 400)
+  }
+  expect(await f.ticket(t)).toMatchObject({ labels: ['人工添加'], priority: 'none', version: t.version, assigneeId: null })
+  const adjustment = { labels: ['故障'], priority: 'medium' }
+  await f.action(t, 'routing', { ...proposal, adjustment })
+  const applied = { labels: ['人工添加', '故障'], priority: 'medium' }
+  expect(await f.ticket(t)).toMatchObject({ ...applied, assigneeId: f.person.id, version: t.version + 1 })
+  expect(await f.state(t)).toMatchObject({ status: 'applied', addedLabels: ['故障'], classification: applied })
+
+  const fixed = await f.create({ labels: ['故障'], priority: 'low' })
+  const second = await f.poll()
+  await (await f.claim(second)).finish(classified('T1'))
+  const decision = { runId: second.id, decision: 'apply' }
+  await f.action(fixed, 'routing', { ...decision, adjustment: { labels: [], priority: 'urgent' } }, 400)
+  await f.action(fixed, 'routing', { ...decision, adjustment: { labels: [] } })
+  expect(await f.ticket(fixed)).toMatchObject({ labels: ['故障'], priority: 'low', assigneeId: f.person.id })
+
+  const unranked = await f.create()
+  const third = await f.poll()
+  await (await f.claim(third)).finish(classified('T2'))
+  await f.action(unranked, 'routing', { runId: third.id, decision: 'apply', adjustment: { priority: 'none' } })
+  expect(await f.ticket(unranked)).toMatchObject({ labels: ['故障', '客户端'], priority: 'none', status: 'queued' })
+  expect((await f.board()).assignments[0].requirements.priority).toBe('none')
+})
+
+test('reviewers cannot inspect or apply proposed classifications, and manual recommendations never auto-dispatch', async () => {
+  await using f = await fixture()
+  await f.configure({ ...categorization, mode: 'suggest' })
+  const t = await f.create()
+  const job = await f.poll()
+  await (await f.claim(job)).finish(classified('manual'))
+  const run = await f.state(t)
+  expect(run).toMatchObject({ canClassify: true, canApply: false, status: 'suggested' })
+  expect(run.target).toBeUndefined()
+  const reviewer = connection(f.server)
+  const user = await f.owner.request('users', credential('验收人'))
+  await f.post('grants', { subjectType: 'user', subjectId: user.id, role: 'reviewer' })
+  await reviewer.request('login', credential(user.name))
+  const view = await reviewer.board(f.project)
+  expect(view.routing).toEqual({})
+  expect(JSON.stringify(view)).not.toContain('故障')
+  const data = { runId: job.id, decision: 'classify' }
+  await reviewer.project(f.project, 'tickets/' + t.id + '/routing',
+    { ...data, version: t.version, operationId: operation() }, 403)
+  expect(await f.ticket(t)).toMatchObject({ labels: [], priority: 'none', version: t.version })
+  await f.action(t, 'routing', data)
+  expect(await f.ticket(t)).toMatchObject({ labels: ['故障', '客户端'], priority: 'high', assigneeId: null })
+  expect(await f.poll()).toBeNull()
+})
+
+test('the merged tag cap is checked before a proposed workflow can start', async () => {
+  await using f = await fixture()
+  await f.configure(categorization)
+  const labels = Array.from({ length: 11 }, (_, i) => '已确认' + i)
+  const ticket = await f.create({ labels })
+  await (await f.claim(await f.poll())).finish(classified('T3'))
+  expect(await f.ticket(ticket)).toMatchObject({ version: ticket.version, labels, priority: 'none', status: 'backlog' })
+  expect((await f.state(ticket)).status).toBe('failed')
+  expect((await f.board()).assignments).toEqual([])
+})

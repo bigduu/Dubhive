@@ -1,0 +1,35 @@
+.routing-settings .routing-config { gap: 14px; }
+.routing-settings .routing-selectors .triage-picker { gap: 6px; }
+.routing-settings .routing-intro { line-height: 1.6; }
+.routing-labels .hint, .routing-priority .hint { font-size: 12px; line-height: 1.5; }
+.routing-labels .error { font-size: 12px; }
+.routing-label-editor, .routing-label-matches {
+  display: flex; gap: 5px; flex-wrap: wrap; align-items: center;
+}
+.routing-label-editor {
+  border: 1px solid var(--border); border-radius: 7px; padding: 5px 8px;
+  background: var(--field);
+}
+.routing-label-editor:focus-within { border-color: var(--focus); box-shadow: 0 0 0 2px var(--wash); }
+.routing-label-editor:has([aria-invalid=true]) { border-color: var(--red); }
+.routing-label-chips { display: contents; }
+.routing-settings .routing-label-editor input,
+.routing-settings .routing-label-editor input:focus {
+  flex: 1 1 170px; min-width: 100px; padding: 3px; height: 25px;
+  background: transparent; border: none; box-shadow: none; outline: none; font-size: 13px;
+}
+.routing-label-chip, .routing-label-matches .quiet {
+  gap: 5px; min-height: 24px; padding: 3px 7px; border-radius: 6px;
+  font-size: 12px; overflow-wrap: anywhere; white-space: normal;
+}
+.routing-label-chip { background: var(--active); }
+.routing-label-chip:hover { box-shadow: inset 0 0 0 1px var(--muted); }
+.routing-labels .icon { height: 12px; width: 12px; color: var(--muted); }
+.routing-label-matches:empty { display: none; }
+.routing-priority {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px;
+  font-weight: 550; cursor: pointer;
+}
+.routing-priority input[type=checkbox] { margin: 0; }
+.routing-settings .routing-picker { border-top: 1px solid var(--line); padding-top: 14px; }
+.routing-settings .routing-cost { line-height: 1.55; }

@@ -1,4 +1,5 @@
 import { check, current, id, now, requireRole } from './data.js'
+import { priorities } from './projects.js'
 import { needsTriage } from './tickets.js'
 import { createRoutingPolicy } from './routing-policy.js'
 import { createRoutingClient } from './routing-client.js'
@@ -11,6 +12,44 @@ const duration = 30 * 60 * 1000
 const expected = error => {
   if (![400, 403, 404, 409].includes(error.status)) throw error
   return error.message
+}
+
+const priorityNames = { low: '低', medium: '中', high: '高', urgent: '紧急' }
+
+// Only additive changes are allowed. Existing labels stay on the server and a
+// priority the author already chose takes precedence over a model prediction.
+function classify(ticket, result) {
+  if (!result.labels && !result.priority) return {}
+  const previous = ticket.labels ?? []
+  const addedLabels = (result.labels ?? []).filter(label => !previous.includes(label))
+  const labels = [...previous, ...addedLabels]
+  check(labels.length <= 12, '合并后超过 12 个标签，请人工整理后重新分析。', 409)
+  const preset = ticket.priority ?? 'none'
+  const priority = preset === 'none' ? result.priority ?? preset : preset
+  return { classification: { labels, priority }, addedLabels, priorityChanged: priority !== preset }
+}
+
+// A reviewer may keep a subset of the proposed additions and adjust an
+// unset priority. Changing existing fields is a separate manual ticket edit.
+function reviewed(run, ticket, adjustment) {
+  if (adjustment === undefined) return run
+  check(run.classification && adjustment && typeof adjustment === 'object' && !Array.isArray(adjustment) &&
+    Object.keys(adjustment).every(key => ['labels', 'priority'].includes(key)), '无效的分类调整。')
+  const { labels = run.addedLabels, priority = run.classification.priority } = adjustment
+  check(Array.isArray(labels) && labels.length <= run.addedLabels.length &&
+    new Set(labels).size === labels.length && labels.every(s => run.addedLabels.includes(s)),
+    '只能勾选建议中的新增标签。')
+  check(priorities.includes(priority) && (run.priorityChanged || priority === run.classification.priority),
+    '不能覆盖已设优先级或修改未授权的优先级。')
+  return { ...run, ...classify(ticket, { labels, priority }) }
+}
+
+function changes(run) {
+  if (!run.classification) return ''
+  return [
+    run.addedLabels.length && '添加标签「' + run.addedLabels.join('、') + '」',
+    run.priorityChanged && '优先级设为' + priorityNames[run.classification.priority],
+  ].filter(Boolean).join('，')
 }
 
 // A routing decision never owns a ticket or advances its delivery generation.
@@ -31,11 +70,21 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   function finish(p, run, status, reason, by = system) {
     const ticket = store.get(p, 'ticket', run.ticketId)
     const next = { ...run, status, reason, updatedAt: now() }
-    if (status === 'manual' || status === 'failed') delete next.target
+    if (status === 'manual' || status === 'failed') {
+      delete next.target
+      if (!next.classified) {
+        delete next.classification
+        delete next.addedLabels
+        delete next.priorityChanged
+      }
+    }
     const updated = write(p, next)
     const destination = run.target ? '「' + run.target.name + '」' : ''
     const action = { manual: '转为人工分配', failed: '分配未完成', suggested: '建议分配给', applied: '已分配给' }
-    audit(p, ticket, by, 'Triage · ' + action[status] + (['applied','suggested'].includes(status) ? destination : '') + '。' + reason)
+    const decision = status === 'suggested' && !destination ? '建议分类，等待人工分配'
+      : action[status] + (['applied','suggested'].includes(status) ? destination : '')
+    const detail = changes(next)
+    audit(p, ticket, by, 'Triage · ' + decision + (detail ? '，' + detail : '') + '。' + reason)
     return updated
   }
 
@@ -139,38 +188,58 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   // Public controls receive no model text other than its bounded rationale.
   function view(p, run, actor) {
     const { id, status, botName, reason, target, updatedAt } = run
-    const blocked = status === 'suggested' && (policy.permitted(p, target, actor)
+    const blocked = status === 'suggested' && target && (policy.permitted(p, target, actor)
       ? readiness(p, store.get(p, 'ticket', run.ticketId), target) : '你没有调用该分配目标中智能体的权限。')
     return { id, status, botName, reason: blocked ? reason + ' ' + blocked : reason, updatedAt,
-      ...(target && { target: publicTarget(target) }), canApply: status === 'suggested' && !blocked }
+      ...(target && { target: publicTarget(target) }),
+      ...(run.classification && {
+        classification: run.classification, addedLabels: run.addedLabels,
+        priorityChanged: run.priorityChanged, classified: !!run.classified,
+        canClassify: status === 'suggested' && !!changes(run),
+      }),
+      canApply: status === 'suggested' && !!target && !blocked }
   }
 
   // Use the exact same versioned member changes, dependency checks and
   // immutable workflow dispatch as a manual action. No model-supplied IDs,
   // commands, context attachments or other fields reach the executor.
-  const apply = db.transaction((p, run, user) => {
+  const apply = db.transaction((p, run, user, onlyClassification = false) => {
     const { ticket, settings } = inspect(p, run)
+    const who = user ?? botActor(run)
+    if (onlyClassification) {
+      check(changes(run), '当前没有可以采用的分类。', 409)
+      planning.save(p, who, run.classification, ticket)
+      return finish(p, { ...run, classified: true }, 'manual',
+        user ? '已采用分类，负责人由人工决定。' : run.reason, who)
+    }
+    check(run.target, '请手动选择分配对象。', 409)
     const target = settings.targets.find(t => t.kind === run.target.kind && t.id === run.target.id)
     check(target, '该分配目标已失效。', 409)
     check(policy.permitted(p, target, user?.id ?? run.actor), '你没有调用该分配目标中智能体的权限。', 403)
     const blocked = readiness(p, ticket, target)
     check(!blocked, blocked, 409)
-    const who = user ?? botActor(run)
-    if (target.kind === 'member') planning.save(p, who, { assigneeId: target.id }, ticket)
+    if (target.kind === 'member') planning.save(p, who, { ...run.classification, assigneeId: target.id }, ticket)
     else {
       const input = target.kind === 'workflow' ? { workflowId: target.id, workflowRevision: target.revision }
         : { botId: target.id, botRevision: target.revision }
-      dispatch.start(p, ticket, input, user?.id ?? run.actor)
+      // Persist the classification together with the assignment, in one
+      // version. A failed binding or dispatch leaves the original intact.
+      dispatch.start(p, { ...ticket, ...run.classification }, input, user?.id ?? run.actor)
     }
-    return finish(p, run, 'applied', run.reason, who)
+    return finish(p, { ...run, classified: !!changes(run) }, 'applied', run.reason, who)
   })
 
   function complete(p, run, summary) {
     try {
       const { settings, ticket } = inspect(p, run)
-      const { target, reason } = policy.parse(summary, settings)
-      if (!target) return finish(p, run, 'manual', reason, botActor(run))
-      const proposal = { ...run, target: publicTarget(target), reason }
+      const result = policy.parse(summary, settings)
+      const { target, reason } = result
+      const proposal = { ...run, ...classify(ticket, result), ...(target && { target: publicTarget(target) }), reason }
+      if (!target) {
+        if (!changes(proposal)) return finish(p, run, 'manual', reason, botActor(run))
+        return settings.mode === 'auto' ? apply(p, proposal, null, true)
+          : finish(p, proposal, 'suggested', reason, botActor(run))
+      }
       if (settings.mode === 'auto' && policy.permitted(p, target, run.actor) && !readiness(p, ticket, target)) {
         return apply(p, proposal)
       }
@@ -180,7 +249,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     }
   }
 
-  function decide(p, ticket, user, { runId, decision, settingsRevision, runStatus }) {
+  function decide(p, ticket, user, { runId, decision, settingsRevision, runStatus, adjustment }) {
     check(needsTriage(ticket), '工单已离开待分配。', 409)
     const run = recent(p, ticket)
     current(run?.id ?? null, runId)
@@ -195,8 +264,8 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     }
     check(run && live.has(run.status), '当前没有可操作的分析。', 409)
     if (decision === 'takeover') return view(p, finish(p, run, 'manual', '已由人工接管。', user))
-    check(decision === 'apply' && run.status === 'suggested', '请选择当前可采用的建议。', 409)
-    return view(p, apply(p, run, user))
+    check(['apply', 'classify'].includes(decision) && run.status === 'suggested', '请选择当前可采用的建议。', 409)
+    return view(p, apply(p, reviewed(run, ticket, adjustment), user, decision === 'classify'))
   }
 
   function projection(p, canDispatch, actor) {
@@ -218,8 +287,9 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
       catch (error) { cfg.problem = expected(error) }
     }
     const { mode, revision, botName, problem } = cfg
-    if (!permissions.includes('manage')) return { triageSettings: { mode, revision, botName, problem } }
-    return { triageSettings: cfg, triageOptions: policy.options(p, user.id) }
+    const categorizes = !!(cfg.autoPriority || cfg.labelOptions?.length)
+    if (!permissions.includes('manage')) return { triageSettings: { mode, revision, botName, problem, categorizes } }
+    return { triageSettings: { ...cfg, categorizes }, triageOptions: policy.options(p, user.id) }
   }
 
   const client = createRoutingClient(db, store, { inspect, refresh, finish, complete,

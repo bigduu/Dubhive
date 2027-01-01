@@ -94,8 +94,8 @@ export function editTicket(ctx, ticket, options = {}) {
   const automatic = !ticket && (mode === "auto" || mode === "suggest")
   const message = automatic && h("div", "routing-notice", icon("triage"),
     hint(board.triageSettings.problem ? "分配助手需要重新配置，未指派工单将等候手动分配。" : mode === "auto"
-      ? "留空负责人将触发自动分配，可能直接指派成员或启动智能体、工作流。"
-      : "留空负责人后，分配助手将分析工单，供你在待分配收件箱中确认。"))
+      ? "留空负责人将触发自动" + (board.triageSettings.categorizes ? "分类和" : "") + "分配，可能直接指派成员或启动智能体、工作流。"
+      : "留空负责人后，可在待分配收件箱中确认" + (board.triageSettings.categorizes ? "分类和" : "") + "分配建议。"))
   if (automatic) {
     owner.onchange = () => { message.hidden = !!owner.lastChild.value }
     owner.onchange()

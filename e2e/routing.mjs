@@ -54,7 +54,10 @@ test("suggest, take over and auto-assign tickets, bypassing Triage for explicit 
   const { token, deviceId } = await client("register", { code, name: "测试设备", workspace: "发布中心", harness: "ACP" })
   const bot = await post(base + "bots", { deviceId, name: "分配助手", instructions: "核对工单要求" })
   const modal = page.locator("#modal")
-  const mode = modal.locator("select[name=mode]")
+  const choose = async (name, value) => {
+    await modal.getByRole("combobox", { name, exact:true }).click()
+    await modal.getByRole("option", { name:value, exact:true }).click()
+  }
   const target = modal.locator('[data-target-kind="member"][data-target-id="' + member.id + '"]')
   const hint = "熟悉发布记录和版本核对"
   const reason = "成员擅长发布核对"
@@ -64,8 +67,13 @@ test("suggest, take over and auto-assign tickets, bypassing Triage for explicit 
 
   await page.goto(projectURL + "&view=bots")
   await page.locator("#triage-settings").click()
-  await mode.selectOption("suggest")
-  await modal.locator("select[name=botId]").selectOption(bot.id)
+  await choose("分配方式", "仅建议")
+  await choose("分配智能体", bot.name + " · v" + bot.revision)
+  const labels = modal.locator("input[name=labelOptions]")
+  await labels.fill("发版，桌面")
+  await labels.press("Enter")
+  await labels.fill("文档")
+  await modal.locator("input[name=autoPriority]").check()
   await modal.locator("textarea[name=instructions]").fill("优先考虑发布经验")
   await target.locator("input[type=checkbox]").check()
   await target.locator("textarea[name=hint]").fill(hint)
@@ -74,6 +82,8 @@ test("suggest, take over and auto-assign tickets, bypassing Triage for explicit 
   const settings = (await board()).triageSettings
   assert.equal(settings.mode, "suggest")
   assert.equal(settings.botId, bot.id)
+  assert.deepEqual(settings.labelOptions, ["发版", "桌面", "文档"])
+  assert.equal(settings.autoPriority, true)
   assert.deepEqual(settings.targets.map(t => [t.kind, t.id, t.hint]), [["member", member.id, hint]])
 
   async function begin(title) {
@@ -101,7 +111,7 @@ test("suggest, take over and auto-assign tickets, bypassing Triage for explicit 
     await client("report", { ...binding, status: "running" })
     await run(row, "running").waitFor()
     const complete = () => client("report", {
-      ...binding, status: "completed", summary: JSON.stringify({ choice: "T1", reason }),
+      ...binding, status: "completed", summary: JSON.stringify({ choice: "T1", reason, labels:["发版","桌面"], priority:"high" }),
     })
     return { id: ticket.id, row, complete }
   }
@@ -123,6 +133,15 @@ test("suggest, take over and auto-assign tickets, bypassing Triage for explicit 
     assert.equal((await client("poll")).job, null)
   }
 
+  const classified = await begin("发布日程待定")
+  await classified.complete()
+  await classified.row.locator("[data-routing-action=classify]").click()
+  await modal.locator("#confirm-routing").click()
+  await modal.waitFor({ state:"hidden" })
+  await verify(classified.id, "manual", null)
+  const held = (await board()).tickets.find(t => t.id === classified.id)
+  assert.deepEqual(held.labels, ["发版","桌面"])
+  assert.equal(held.priority, "high")
   const suggestion = await begin("核对发布计划")
   await suggestion.complete()
   await run(suggestion.row, "suggested").filter({ hasText: reason }).waitFor()
@@ -136,13 +155,23 @@ test("suggest, take over and auto-assign tickets, bypassing Triage for explicit 
   await modal.locator("#confirm-routing").waitFor()
   assert.ok(await modal.evaluate(fits))
   await verify(suggestion.id, "suggested", null)
+  const untouched = (await board()).tickets.find(t => t.id === suggestion.id)
+  assert.equal(untouched.priority, "none")
+  assert.deepEqual(untouched.labels, [])
+  await modal.getByRole("checkbox", {name:"桌面"}).uncheck()
+  await choose("优先级", "中")
   await modal.locator("#confirm-routing").click()
   await modal.waitFor({ state: "hidden" })
   await verify(suggestion.id, "applied", member.id)
+  const adjusted = (await board()).tickets.find(t => t.id === suggestion.id)
+  assert.equal(adjusted.priority, "medium")
+  assert.deepEqual(adjusted.labels, ["发版"])
   await page.setViewportSize(desktop)
   await inbox.click()
   await page.locator("#triage-configure").click()
-  await mode.selectOption("auto")
+  await choose("分配方式", "自动执行")
+  assert.equal(await modal.locator(".routing-label-chip").count(), 3)
+  assert.ok(await modal.locator("input[name=autoPriority]").isChecked())
   assert.ok(await target.locator("input[type=checkbox]").isChecked())
   await modal.locator("#save-triage-settings").click()
   await modal.waitFor({ state: "hidden" })
@@ -160,6 +189,11 @@ test("suggest, take over and auto-assign tickets, bypassing Triage for explicit 
   await automatic.complete()
   await automatic.row.waitFor({ state: "detached" })
   await verify(automatic.id, "applied", member.id)
+  const after = await board()
+  const auto = after.tickets.find(t => t.id === automatic.id)
+  assert.deepEqual(auto.labels, ["发版","桌面"])
+  assert.equal(auto.priority, "high")
+  assert.deepEqual(after.tickets.find(t => t.id === taken.id).labels, [])
   await verify(taken.id, "manual", null)
 
   // Explicit dispatch must bypass automatic Triage, even with a default workflow.
