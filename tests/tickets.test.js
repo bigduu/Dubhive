@@ -286,7 +286,8 @@ test('a legacy ticket lacking assignment fields enters triage without rewriting 
     '$.priority','$.startDate','$.labels','$.dueDate','$.dependencyIds','$.assigneeId','$.assigneeName','$.parentId') WHERE kind='ticket';
     DELETE FROM entities WHERE kind='activity'`))
   const state = await owner.board(project)
-  expect(state.triage).toMatchObject([{ id: t.id, version: 1, priority: 'none', dueDate: null, hasAcceptance: true }])
+  expect(state.triage).toMatchObject([{ id: t.id, version: 1, priority: 'none', labels: [], columnId: 'backlog',
+    columnName: '待办', dueDate: null, hasAcceptance: true }])
   expect(state.ticketActions[t.id].needsTriage).toBe(true)
   expect(state.tickets[0]).toMatchObject({ labels: [], startDate: null, parentId: null })
   expect(state.workIndex[0]).toMatchObject({ creatorId: null, creatorName: null, labels: [], startDate: null,
@@ -300,15 +301,16 @@ test('triage is a minimal cross-project inbox restricted to current dispatchers'
   const { post, owner, project, dispatcher, reviewer, viewer } = await fixture(server)
   const other = await owner.request('projects', { name: '保密' })
   const t = await post('tickets', { title: '整理报告', description: '内部说明', acceptance: '附件齐全',
-    priority: 'high', dueDate: '2028-02-29', triageDeferred: true })
+    priority: 'high', dueDate: '2028-02-29', labels: ['报告'], columnId: 'planning', triageDeferred: true })
   const hidden = await call(owner, other)('tickets', { title: '其他项目' })
   const entry = { projectId: project.id, id: t.id, number: t.number, title: t.title, updatedAt: t.updatedAt,
-    version: t.version, priority: t.priority, dueDate: t.dueDate, hasAcceptance: true }
+    version: t.version, priority: t.priority, labels: ['报告'], columnId: 'planning', columnName: '待规划',
+    dueDate: t.dueDate, hasAcceptance: true }
   const portfolio = await owner.board(other)
   expect(portfolio.triage).toHaveLength(2)
   expect(portfolio.triage).toContainEqual(entry)
   expect(portfolio.triage.find(row => row.id === hidden.id)).toMatchObject({
-    hasAcceptance: false, dueDate: null, priority: 'none' })
+    hasAcceptance: false, dueDate: null, priority: 'none', labels: [], columnId: 'backlog', columnName: '待办' })
   expect(JSON.stringify(portfolio)).not.toContain('附件齐全')
   expect((await dispatcher.board()).triage).toEqual([entry])
   expect((await dispatcher.board()).ticketActions[t.id].needsTriage).toBe(true)
@@ -320,6 +322,37 @@ test('triage is a minimal cross-project inbox restricted to current dispatchers'
     await member.post(route(t, 'triage'), decision, 403)
   }
   await dispatcher.post(route(hidden, 'triage'), decision, 404)
+})
+
+test('triage classifies and defers atomically without moving or assigning the ticket', async () => {
+  await using server = space()
+  const { post, board, dispatcher, viewer } = await fixture(server)
+  const t = await post('tickets', { title: '排查缺陷', columnId: 'blocked', labels: ['旧标签'], priority: 'low' })
+  const path = route(t, 'triage')
+  const input = { operationId: 'classify', version: 1, decision: 'defer', labels: [' 缺陷 ', 'UI'], priority: 'urgent' }
+  await viewer.post(path, input, 403)
+  for (const bad of [{ priority: 'wrong' }, { labels: ['重复', ' 重复'] }, { labels: null }, { labels: ['过'.repeat(25)] }]) {
+    await dispatcher.post(path, { ...input, ...bad }, 400)
+  }
+  const before = await board()
+  expect(before.triage).toMatchObject([{ id: t.id, labels: ['旧标签'], priority: 'low', version: 1 }])
+  expect(before.activity).toHaveLength(1)
+  const saved = await dispatcher.post(path, input)
+  expect(saved).toMatchObject({ id: t.id, version: 2, status: 'backlog', columnId: 'blocked', priority: 'urgent',
+    labels: ['缺陷', 'UI'], triageDeferred: true, assigneeId: null })
+  expect(await dispatcher.post(path, input)).toEqual(saved)
+  await dispatcher.post(path, { ...input, labels: [] }, 409)
+  await post(path, { ...input, priority: 'none' }, 409)
+  const after = await board()
+  expect(after.triage).toEqual([])
+  expect(after.activity).toHaveLength(2)
+  expect(after.activity[1]).toMatchObject({ version: 2, actorId: dispatcher.id, body: '更新了优先级、标签，保留在待办，暂不分配' })
+  const expected = { labels: saved.labels, priority: 'urgent', columnId: 'blocked', columnName: '已阻塞' }
+  expect(after.workIndex[0]).toMatchObject(expected)
+  await post(path, { version: 2, decision: 'return' })
+  expect((await board()).triage).toMatchObject([expected])
+  const cleared = await post(path, { version: 3, decision: 'defer', labels: [] })
+  expect(cleared).toMatchObject({ labels: [], priority: 'urgent', version: 4 })
 })
 
 test('triage deferral preserves the planning column, versions and activity across restart', async () => {

@@ -124,7 +124,10 @@ function nextWork(ctx) {
       reviews.length && h("span","hint truncate",(item.pendingReview ? "审查 · " : "")+item.botName),icon("right")],null,
       e=>ctx.openTicket({id:item.id,projectId:b.projectId},"overview",e),"goal-line"))),
       button([reviews.length ? "查看待验收" : "前往待分配",icon("right")],null,
-        ()=>reviews.length ? showTickets(ctx,"review") : ctx.navigate("triage"),"section-action"),items.length)
+        ()=>{ if (reviews.length) return showTickets(ctx,"review")
+          ctx.filters.triageScope = { project:b.projectId }
+          ctx.navigate("triage")
+        },"section-action"),items.length)
   }
   if (b.tickets.length || !ctx.can("dispatch")) return null
   return h("section","project-first",h("h3","","从第一张工单开始"),

@@ -8,6 +8,11 @@ const defaults = { assigneeId: null, assigneeName: null, parentId: null, startDa
   attributes: {}, labels: [], dependencyIds: [], priority: 'none' }
 const titleLimit = 160
 
+function classification({ priority, labels }) {
+  check(priorities.includes(priority), '请选择有效的优先级。')
+  return { priority, labels: distinct(list(labels, '标签', 12).map(value => field(value, '标签', 24)), '标签') }
+}
+
 function titleFromDescription(description) {
   const [line] = description.split(/[\r\n\u2028\u2029]/, 1)
   const points = Array.from(line)
@@ -105,15 +110,19 @@ export function createTickets(db, store) {
       actorId: user.id, actorName: user.name, kind, body, createdAt: now(), ...detail })
   }
 
-  function triage(p, ticket, user, { decision }) {
+  function triage(p, ticket, user, input) {
+    const { decision } = input
     check(ticket.status === 'backlog' && !ticket.assigneeId, '只有未指派的待办工单可以调整分配队列。', 409)
     check(decision === 'defer' || decision === 'return', '请选择保留在待办或送回待分配。')
     const defer = decision === 'defer'
-    if (defer === !!ticket.triageDeferred) return ticket
-    const updated = { ...ticket, version: ticket.version + 1, updatedAt: now() }
+    const values = defer ? classification({ ...defaults, ...ticket, ...input }) : {}
+    const changed = Object.keys(values).filter(k => JSON.stringify(values[k]) !== JSON.stringify(ticket[k] ?? defaults[k]))
+    if (defer === !!ticket.triageDeferred && !changed.length) return ticket
+    const updated = { ...ticket, ...values, version: ticket.version + 1, updatedAt: now() }
     if (defer) updated.triageDeferred = true
     else delete updated.triageDeferred
-    activity(p, updated, user, 'edited', defer ? '保留在待办，暂不分配' : '送回待分配')
+    const detail = changed.length ? '更新了' + changed.map(k => labels[k]).join('、') + '，' : ''
+    activity(p, updated, user, 'edited', defer ? detail + '保留在待办，暂不分配' : '送回待分配')
     return store.put(p, 'ticket', updated)
   }
 
@@ -148,16 +157,15 @@ export function createTickets(db, store) {
     validateParent(p, ticketId, data.parentId)
     const assignee = data.assigneeId === null ? null : dispatchMembers(db, p).find(m => m.id === data.assigneeId)
     check(assignee !== undefined, '请选择当前项目中有派工权限的成员。', 409)
-    check(priorities.includes(data.priority), '请选择有效的优先级。')
+    const categories = classification(data)
     const startDate = date(data.startDate), dueDate = date(data.dueDate)
     check(!startDate || !dueDate || startDate <= dueDate, '截止日期不能早于开始日期。')
-    const tags = distinct(list(data.labels, '标签', 12).map(value => field(value, '标签', 24)), '标签')
     const goal = data.goalId == null ? null : store.get(p, 'goal', data.goalId)
     const description = field(data.description, '任务描述', 4000, true)
     const canInferTitle = !previous && !!description
     const title = field(data.title, '工单标题', titleLimit, canInferTitle) || titleFromDescription(description)
     const values = { attributes: ticketFields(store, p, data.attributes), title, description, acceptance: field(data.acceptance, '验收标准', 2000, true),
-      priority: data.priority, startDate, dueDate, labels: tags, goalId: goal?.id ?? null, assigneeId: data.assigneeId,
+      ...categories, startDate, dueDate, goalId: goal?.id ?? null, assigneeId: data.assigneeId,
       assigneeName: assignee?.name ?? null, parentId: data.parentId, dependencyIds: dependencies(p, ticketId, data.dependencyIds) }
     let ticket
     if (!previous) {

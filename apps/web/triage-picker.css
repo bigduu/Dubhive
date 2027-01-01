@@ -1,0 +1,61 @@
+.triage-picker { min-width: 0; }
+.triage-picker-trigger {
+  justify-content: space-between; width: 100%; min-height: 36px; padding: 7px 10px;
+  font-size: 13px; font-weight: 450; text-align: left; color: var(--ink);
+  background: var(--field); border: 1px solid var(--border); border-radius: 7px;
+}
+.triage-picker-trigger .icon { width: 14px; height: 14px; color: var(--muted); }
+.triage-picker-trigger[aria-expanded=true] .icon { transform: rotate(180deg); }
+.triage-picker-trigger:enabled:hover { border-color: var(--muted); }
+.triage-picker-trigger:is(:focus-visible,[aria-expanded=true]) {
+  outline: none; border-color: var(--focus); box-shadow: 0 0 0 2px var(--wash);
+}
+.triage-picker-menu {
+  position: fixed; inset: auto; margin: 0; padding: 4px; z-index: 20;
+  display: flex; flex-direction: column; overflow: hidden;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 10px; box-shadow: 0 5px 22px #0002, 0 2px 6px #0001;
+  font: 450 13px/1.5 system-ui, sans-serif;
+}
+.triage-picker-menu .search { flex: none; max-width: none; margin-bottom: 4px; }
+.triage-picker-menu .search input {
+  height: 33px; padding: 5px 8px 5px 32px; font-size: 13px; background: var(--layer);
+  border: 0; box-shadow: none;
+}
+.triage-picker-menu .search .icon { left: 9px; }
+.triage-picker-menu .no-match { color: var(--muted); padding: 8px; text-align: center; }
+.triage-picker-options { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.triage-picker-options [role=option] {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 32px; padding: 6px 9px; border-radius: 6px; cursor: pointer; user-select: none;
+}
+.triage-picker-options [aria-selected=true] { font-weight: 570; }
+.triage-picker-options .current { background: var(--active); }
+.triage-picker-options .icon { width: 15px; height: 15px; }
+@media (forced-colors: active) {
+  .triage-picker-options .current { outline: 1px solid Highlight; outline-offset: -1px; }
+}
+
+/* The desktop controls already have a themed picker in select.css. Also cover
+   narrow windows and touch devices when the browser can style its popup. */
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  @media (forced-colors: none) {
+    html:not([data-picker]) select:where(:not([multiple]):is(:not([size]), [size="0"], [size="1"])) {
+      appearance: base-select; align-items: center; gap: 6px; overflow: hidden;
+    }
+    html:not([data-picker]) select::picker(select) {
+      appearance: base-select; padding: 4px; margin-block: 4px;
+      max-height: min(340px, 46dvh); max-width: calc(100vw - 16px);
+      background: var(--panel); color: var(--ink); border: 1px solid var(--border);
+      border-radius: 10px; box-shadow: 0 5px 22px #0002, 0 2px 6px #0001;
+      overscroll-behavior: contain;
+    }
+    html:not([data-picker]) select:where(:not([multiple]):is(:not([size]), [size="0"], [size="1"])) option {
+      min-height: 32px; padding: 6px 9px; color: var(--ink); background: transparent;
+      border-radius: 6px; font-size: 13px; white-space: normal; overflow-wrap: anywhere;
+      &:checked { background: var(--wash); }
+      &:enabled:hover { background: var(--active); }
+      &:disabled { color: var(--faint); }
+    }
+  }
+}

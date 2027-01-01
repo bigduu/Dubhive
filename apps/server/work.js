@@ -230,6 +230,9 @@ export function createWork(db, store, access, workflows, rules) {
       attachHierarchy(rows)
       for (const row of rows) {
         const { generation, completedAt, kind, assigneeId, assigneeName, dueDate, stopRequestedAt, deviceId } = row
+        const columnId = laneOf(row, boardColumns)
+        const classification = { columnId, columnName: boardColumns.find(c => c.id === columnId)?.name,
+          priority: row.priority ?? 'none', labels: row.labels ? JSON.parse(row.labels) : [] }
         const item = { projectId: id, id: row.id, number: row.number, title: row.title, status: row.status,
           updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
         if (row.workflowRun && rules.gated(id,row.id,row.workflowRun)) ciBlocked[row.id] = true
@@ -237,7 +240,7 @@ export function createWork(db, store, access, workflows, rules) {
         if (triageNeeded) {
           triage.push({ projectId: id, id: row.id, number: row.number, title: row.title, version: row.version,
             ...(mode !== 'off' && { routingMode: mode }), ...(routes[row.id] && { routing: routes[row.id] }),
-            updatedAt: row.updatedAt, priority: row.priority ?? 'none', dueDate, hasAcceptance: !!row.hasAcceptance })
+            updatedAt: row.updatedAt, ...classification, dueDate, hasAcceptance: !!row.hasAcceptance })
         }
         const human = kind === 'human' ? { kind } : row.pendingReview ? { pendingReview: true } : {}
         // Derive from the pinned plan so editing a workflow never moves an existing run.
@@ -248,15 +251,14 @@ export function createWork(db, store, access, workflows, rules) {
           ...(interrupted && { handoffStopped:true }), ...(handler && { humanStage:handler.name,
             handlerId:handler.memberId, handlerName:handler.memberName }) })
         const checking = item.status === 'unknown' || (item.status === 'running' && row.squadPhase !== 'waiting' && (stopRequestedAt || !online.has(deviceId)))
-        const columnId = laneOf(row, boardColumns)
         const personal = personalFlags(row.version, row)
         if (id === projectId) Object.assign(ticketActions[row.id], personal)
-        workIndex.push({ ...item, ...human, createdAt: row.createdAt ?? row.updatedAt, priority: row.priority ?? 'none',
-          creatorId: row.creatorId, creatorName: row.creatorName, startDate: row.startDate, labels: row.labels ? JSON.parse(row.labels) : [],
+        workIndex.push({ ...item, ...human, ...classification, createdAt: row.createdAt ?? row.updatedAt,
+          creatorId: row.creatorId, creatorName: row.creatorName, startDate: row.startDate,
           goalId: row.goalId, goalTitle: row.goalTitle, botId: row.botId, workflowId: row.workflowId, workflowName: row.workflowName,
           version: row.version, parentId: row.parentId, parentTitle: row.parentTitle,
           childCount: row.childCount, childAccepted: row.childAccepted,
-          columnId, columnName: boardColumns.find(c => c.id === columnId)?.name, dependencyCount: row.dependencyCount,
+          dependencyCount: row.dependencyCount,
           needsTriage: triageNeeded, ...(checking && { needsCheck: true }), ...(assigneeId && { assigneeId, assigneeName }), ...(dueDate && { dueDate }),
           ...(stopRequestedAt && item.status === 'running' && { stopRequestedAt }), ...personal })
         if (item.status === 'accepted') counts.accepted++

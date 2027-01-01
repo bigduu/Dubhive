@@ -115,7 +115,7 @@ function dialog(config) {
   init?.(form)
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
-  const first = drawer ? ".dialog-head button" : 'input:not([type="checkbox"]), textarea, select'
+  const first = drawer ? ".dialog-head button" : '[role=combobox], input:not([type="checkbox"],[type="hidden"]), textarea, select:not([hidden])'
   form.querySelector(first)?.focus({ preventScroll: true })
 }
 
@@ -295,9 +295,9 @@ const newTicket = () => scope("board", true)
 async function activate(id, view = "overview") {
   if (saving || guardEditor()) return
   if (id === projectId) return navigate(view)
-  const { collections, expanded, openSaved } = filters
+  const { collections, expanded, openSaved, triageScope } = filters
   reset()
-  filters = { collections, expanded, openSaved }
+  filters = { collections, expanded, openSaved, triageScope }
   tab = view
   chooseProject(id)
   await refresh()
@@ -456,6 +456,10 @@ function projectTabs(manage, ctx) {
       tabsBar.append(popup(el, modes))
     } else (pin ? tabsBar : secondary).append(el)
   }
+  if (ctx.can("dispatch")) secondary.prepend(toolLink("项目待分配", "triage", () => {
+    ctx.filters.triageScope = { project:ctx.board.projectId }
+    navigate("triage")
+  }, "project-triage"))
   secondary.prepend(toolLink("工作流", "workflow", () => workflow(ctx), "project-workflow"))
   if (manage) secondary.append(toolLink("新建智能体", "bot", () => ctx.newAgent(), "quick-agent"))
   return [tabsBar, popup(tool("更多项目操作", "more", null, "project-more"), secondary, "project-menu")]
