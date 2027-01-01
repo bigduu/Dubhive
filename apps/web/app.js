@@ -53,7 +53,7 @@ const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
 let ticketId = new URL(location.href).searchParams.get("ticket")
 if (projectId && ticketId) tab = "ticket"
 let filters = {}
-let serial = 0, saving = false
+let activeRead = null, saving = false
 
 function message(target, text = "") {
   target.hidden = !text
@@ -178,7 +178,7 @@ async function mutate(command, error, fields) {
   const scoped = path.startsWith("/") ? path : "/projects/" + encodeURIComponent(projectId) + "/" + path
   const auth = ["/logout", "/login", "/setup", "/invitations/accept", "/account/reset", "/account/revoke"].includes(path)
   clearTimeout(timer)
-  ++serial
+  activeRead = null
   saving = true
   fields.disabled = true
   message(error)
@@ -397,7 +397,7 @@ async function scopedSave(command, target = projectId) {
   if (!board?.user || saving) return false
   const previous = projectId
   clearTimeout(timer)
-  ++serial
+  activeRead = null
   saving = true
   try {
     const data = await api("/projects/" + encodeURIComponent(target) + "/" + command.path, command.data)
@@ -619,14 +619,22 @@ document.addEventListener("visibilitychange",()=>{
 function signature(data) {
   return JSON.stringify(data, (key, value) => key === "progress" ? undefined : key === "lastSeenAt" ? String(value).slice(0, 16) : value)
 }
-async function refresh(force = false) {
+function refresh(force = false) {
   if (saving) return
   clearTimeout(timer)
-  const mine = ++serial
+  const request = {}
+  activeRead = request
+  request.done = readBoard(request, force)
+  return request.done
+}
+
+// A project event can supersede the refresh awaited by a save. Follow the
+// newer read so the next dialog sees the saved object, even if reads overlap.
+async function readBoard(request, force) {
   if (!board) session.replaceChildren(h("div", "loader", icon("logo"), "正在打开工作空间…"))
   try {
     const next = await api("/board" + (projectId ? "?project=" + encodeURIComponent(projectId) : ""))
-    if (serial !== mine) return
+    if (activeRead !== request) return activeRead?.done
     const link = readAccountLink()
     if (!next.user || link) {
       const expired = board?.user && !next.user
@@ -677,7 +685,7 @@ async function refresh(force = false) {
       }
     }
   } catch (error) {
-    if (serial !== mine) return
+    if (activeRead !== request) return activeRead?.done
     if (error.status === 401 || (projectId && [403, 404].includes(error.status))) {
       reset()
       chooseProject(null)
@@ -690,7 +698,7 @@ async function refresh(force = false) {
     if (board?.user) message($("#network"), notice)
     else session.replaceChildren(h("div", "loader", notice, button("重试", "refresh", refresh)))
   } finally {
-    if (serial === mine && (board?.user || !session.querySelector("form"))) {
+    if (activeRead === request && (board?.user || !session.querySelector("form"))) {
       timer = setTimeout(refresh, 2200)
     }
   }

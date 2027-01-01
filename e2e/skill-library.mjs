@@ -112,7 +112,32 @@ test("import and version a project Skill, pin its history and keep local CLI acc
   assert.equal(await modal.getByLabel("发布核查 版本").inputValue(), "1")
   await field("name").fill("发版助手")
   await field("instructions").fill("按版本核对发布说明。")
+  // A second project change can supersede the post-save read before the
+  // completion dialog opens. Hold both real responses until the reads overlap.
+  await owner.evaluate(() => {
+    const original = window.fetch
+    const reads = window.pendingBoards = []
+    let saved = false
+    window.fetch = async (...args) => {
+      const response = await original(...args)
+      if (response.url.endsWith("/bots") && response.ok) saved = true
+      if (saved && response.url.includes("/api/board?")) await new Promise(resolve => reads.push(resolve))
+      return response
+    }
+    window.resumeBoards = () => {
+      window.fetch = original
+      reads.forEach(release => release())
+    }
+  })
   await submit()
+  await owner.waitForFunction(() => window.pendingBoards.length > 0)
+  await post(owner, "projects/" + project.id + "/tickets", { title:"核对发布计划", operationId:crypto.randomUUID() })
+  await owner.waitForFunction(() => window.pendingBoards.length > 1)
+  await owner.evaluate(async () => {
+    window.pendingBoards[0]()
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+    window.resumeBoards()
+  })
   await modal.locator("#agent-complete").waitFor()
   const { bots, projectSkills } = await board(owner, project)
   assert.equal(projectSkills[0].revision, 2)
