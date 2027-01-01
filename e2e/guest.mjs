@@ -1,3 +1,4 @@
+import { pick } from "./helpers/picker.mjs"
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -42,10 +43,10 @@ test('invite or create a read-only guest, open assigned project directly, revoke
   await admin.goto(url+'/?view=teams')
   const modal = admin.locator('#modal')
   const selectGuest = async () => {
-    await modal.locator('[name=kind]').selectOption('guest')
-    for (const control of ['teamId','role']) assert.equal(await modal.locator('[name='+control+']').isVisible(),false)
+    await pick(modal,"账号类型","访客 · 项目只读")
+    for (const name of ["加入团队","项目角色"]) assert.equal(await modal.getByRole("combobox",{name}).count(),0)
     assert(await modal.locator('button[type=submit]').isDisabled())
-    await modal.locator('[name=projectId]').selectOption(project.id)
+    await pick(modal,"加入项目","外部协作")
     assert(await modal.locator('button[type=submit]').isEnabled())
   }
   await admin.locator('#new-user').click()
@@ -55,10 +56,10 @@ test('invite or create a read-only guest, open assigned project directly, revoke
   await modal.locator('button[type=submit]').click()
   await admin.locator('.team-member').filter({hasText:'只读同事'}).getByText('访客',{exact:true}).waitFor()
   await admin.locator('#invite-member').click()
-  await modal.locator('[name=projectId]').selectOption(project.id)
-  await modal.locator('[name=role]').selectOption('dispatcher')
-  await modal.locator('[name=kind]').selectOption('guest')
-  assert.equal(await modal.locator('[name=role]').isVisible(),false)
+  await pick(modal,"加入项目","外部协作")
+  await pick(modal,"项目角色","派工人")
+  await pick(modal,"账号类型","访客 · 项目只读")
+  assert.equal(await modal.getByRole("combobox",{name:"项目角色"}).count(),0)
   await modal.locator('button[type=submit]').click()
   const link = await modal.locator('#team-link').inputValue()
   await guest.goto(link)

@@ -1,5 +1,6 @@
 import { ticketCode } from "./ticket-code.js"
-import { h, button, tool, hint, field, select, submit, icon, empty } from "./ui.js"
+import { h, button, tool, hint, field, submit, icon, empty } from "./ui.js"
+import { picker } from "./triage-picker.js"
 import { squadConfirmation } from "./squad.js"
 import { bindings } from "./harnesses.js"
 
@@ -39,7 +40,7 @@ function command(path,data,success,reopen) {
 
 function squadEditor(ctx,current,reopen) {
   const bots=rosterChoices(ctx.board)
-  const leader=select("队长","leader",bots.map(b=>[b.id,b.name+" · "+b.device.name]),current?.leader.botId)
+  const leader=picker("队长","leader",bots.map(b=>[b.id,b.name+" · "+b.device.name]),current?.leader.botId,bots.length>6)
   const roster=bots.map(bot=>{
     const existing=current?.members.find(m=>m.botId===bot.id)
     const select=h("input",{type:"checkbox",name:"member",value:bot.id,checked:!!existing,"aria-label":"选择 "+bot.name})
@@ -78,14 +79,17 @@ function quickEditor(ctx,current,reopen) {
   const existing=current && executorFor(ctx.board,current)
   const choices=[["private","仅我可用"]]
   if (ctx.can("manage")) choices.push(["project","项目派工成员"])
-  const target=select("执行者","executor",targets.map(t=>[t.id,t.name+" · "+t.description]),existing?.id)
-  if(current && !existing) target.lastChild.selectedIndex=-1
+  const target=picker("执行者","executor",targets.map(t=>[t.id,t.name+" · "+t.description]),existing?.id,targets.length>6)
+  if(current && !existing) {
+    target.lastChild.selectedIndex=-1
+    target.lastChild.dispatchEvent(new Event("change"))
+  }
   ctx.dialog({
     eyebrow:"工单快捷操作",title:current?"编辑快捷操作":"新建快捷操作",watch:targetsKey,
     fields:[field("名称","name",{value:current?.name ?? "",maxLength:80,placeholder:"例如，生成验收清单"}),
       target,current&&!existing&&hint("原执行者已变化，请重新选择。"),
       current ? hint(current.visibility==="project"?"项目派工成员可用":"仅我可用") :
-        select("可见范围","visibility",choices,"private"),
+        picker("可见范围","visibility",choices,"private"),
       field("提示词","prompt",{rows:5,maxLength:3000,value:current?.prompt ?? "",
         placeholder:"结合工单验收标准和最近交付，列出尚需确认的事项。"}),
       hint("执行时附上工单要求和最近交付摘要。操作名称、补充说明及回复会公开到工单，请勿填写敏感信息。")],
@@ -177,7 +181,8 @@ function library(ctx,kind,ticket) {
 // Roster management is always scoped to the workspace, even with no projects.
 export function squadPage(ctx,topbar) {
   const b=ctx.board
-  const ready=rosterChoices(b).length>=2
+  const count=rosterChoices(b).length
+  const ready=count>=2
   const archived=ctx.filters.archivedSquads===true
   const rows=b.squads.filter(item=>item.archived===archived)
   const create=()=>squadEditor(ctx)
@@ -213,7 +218,9 @@ export function squadPage(ctx,topbar) {
         hint("队长 "+item.leader.name+" · "+item.members.length+" 名成员 · "+item.creatorName+" 创建")),
       item.unavailable && hint("需更新"),icon("right")],null,()=>inspect(item),"resource"))) :
       empty("group",archived?"暂无已归档小队":"还没有智能体小队",
-        archived?null:ready?"创建小队后，派工时可选择仅队长执行或自动拆单。":"请先为至少两个智能体开启工作空间派工。"))
+        archived?null:ready?"创建小队后，派工时可选择仅队长执行或自动拆单。":
+          "已有 "+count+" 个可选智能体。请为至少两个绑定普通运行时的智能体开启「允许工作空间派工」。",
+        !archived && !ready && button("查看智能体","bot",()=>ctx.navigate("agents"),"primary")))
 }
 
 export function directoryTools(ctx) {

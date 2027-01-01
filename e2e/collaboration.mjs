@@ -1,3 +1,4 @@
+import { pick } from "./helpers/picker.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
@@ -64,7 +65,7 @@ test("mention an agent, run a saved action and send the ticket to a squad leader
   await page.locator("#agent-squads").click()
   await btn(modal,"新建小队").click()
   await modal.locator('[name=name]').fill("产品小队")
-  await modal.locator('[name=leader]').selectOption(agent.id)
+  await pick(modal,"队长","工程师 · Studio")
   await modal.getByLabel("选择 设计师").check()
   await modal.getByLabel("设计师 的职责").fill("检查菜单布局")
   await btn(modal,"创建小队").click()
@@ -73,7 +74,7 @@ test("mention an agent, run a saved action and send the ticket to a squad leader
   await page.locator("#agent-actions").click()
   await btn(modal,"新建快捷操作").click()
   await modal.locator('[name=name]').fill("验收清单")
-  await modal.locator('[name=executor]').selectOption(agent.id)
+  await pick(modal,"执行者","工程师 · 智能体 · Studio")
   await modal.locator('[name=prompt]').fill("列出验收清单")
   await btn(modal,"创建操作").click()
   await modal.getByText("验收清单",{exact:true}).waitFor()

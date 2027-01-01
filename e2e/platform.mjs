@@ -1,3 +1,4 @@
+import { pick } from "./helpers/picker.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -106,11 +107,11 @@ test('download and connect the CLI via HTTPS, dispatch into its default workspac
   await submit();
   const connectArgs = async () => (await modal.locator('#connect-command').textContent())
     .replace(/^chmod \+x \.\/dubhive && /, '').split(' ');
-  await input('connectionMode').selectOption('local');
+  await pick(modal,'执行位置','服务器本机');
   const local = await connectArgs();
   assert.deepEqual(local.slice(0, 4), ['./dubhive', 'connect', '--server', url]);
   assert.ok(local.length === 5 && /^--code=[\w-]+$/.test(local[4]));
-  await input('connectionMode').selectOption('remote');
+  await pick(modal,'执行位置','其他机器 · HTTPS');
   const args = await connectArgs();
   assert.deepEqual(args.slice(0, 3), ['./dubhive', 'connect', '--server']);
   assert.match(args[3], /^https:\/\/localhost:[1-9]\d*$/);

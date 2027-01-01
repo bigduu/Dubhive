@@ -179,6 +179,24 @@ test("workspace resources open without a project, allow scoped grants and honor 
   await open("mcp","mcp")
   await share("mcp",["文档检索","read","search","测试机器"])
 
+  await page.goto(url+"/?view=skills&project="+target.id)
+  await page.getByRole("button",{name:"工作空间授权",exact:true}).click()
+  const copies=page.locator(".skill-row").filter({hasText:skill.name})
+  assert.equal(await copies.count(),2)
+  await copies.filter({hasText:"专用"}).click()
+  await page.locator("#skill-detail").getByText("智能体专用",{exact:true}).waitFor()
+  assert.equal(await page.locator("#use-skill,#edit-skill").count(),0)
+  await page.locator("#skill-back").click()
+  await copies.filter({hasText:"固定版本"}).click()
+  await page.locator("#skill-detail").getByText("工作空间授权",{exact:true}).waitFor()
+  assert.equal(await page.locator("#edit-skill").count(),0)
+  await page.locator("#skill-back").click()
+  await page.locator(".skill-row").first().waitFor()
+  await page.goto(url+"/?view=cli&project="+target.id)
+  await page.locator("#cli-runtimes").click()
+  await row("runtime").waitFor()
+  assert.equal(new URL(page.url()).searchParams.get("project"),null)
+
   // An independent browser that can only view the destination project.
   const reader = await browser.newPage()
   reader.setDefaultTimeout(9000)
@@ -199,6 +217,7 @@ test("workspace resources open without a project, allow scoped grants and honor 
   assert.equal((await projectBoard(target)).bots.length,0)
   await reader.close()
 
+  await open("mcp","mcp")
   await row("mcp").click()
   await modal.locator("[data-revoke]").click()
   await modal.locator("#library-confirm-revoke").click()

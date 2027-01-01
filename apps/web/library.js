@@ -10,6 +10,7 @@ const kinds = {
   localSkill: ["本地 Skill", "terminal"],
   mcp: ["MCP", "workflow", "接入 MCP", "先在 Client 配置 MCP 和允许调用的工具，再连接运行时。"],
 }
+const spacing = kind => /[A-Z]/.test(kinds[kind][0]) ? " " : ""
 const byTab = { agents:"bot", myAgents:"bot", runtimes:"runtime", librarySkills:"skill", mcp:"mcp" }
 const projectName = (board, id) => board.projects.find(p => p.id === id)?.name ?? "项目不可见"
 const owner = (board, item) => item.ownerId === board.user.id ? "我" :
@@ -238,7 +239,7 @@ function detail(ctx,item) {
     eligible && !board.projects.length && button("新建项目","plus",ctx.newProject,"primary"),
     available && button("授权到项目","plus",()=>authorize(ctx,item),"primary","library-grant"),
   ].filter(Boolean)
-  ctx.dialog({title:kinds[item.kind][0]+"详情",eyebrow:"工作空间",drawer:true,className:"lib-modal",
+  ctx.dialog({title:kinds[item.kind][0]+spacing(item.kind)+"详情",eyebrow:"工作空间",drawer:true,className:"lib-modal",
     fields:[summary(board,item),item.canEdit && configuration(ctx,item,device),memberAccess(ctx,item),
       item.canInvoke && h("div","lib-scope",icon("lock"),
         hint(item.ownerId===board.user.id ? "前往团队智能体管理配置与项目授权。" :
@@ -300,7 +301,7 @@ function introduction(ctx,kind) {
   const mine=ctx.tab==="myAgents"
   const manager=ctx.board.library.canCreate
   return h("div","lib-intro",h("div","lib-icon",icon(glyph)),
-    h("h2","",mine ? "你还没有创建智能体" : "还没有"+title),
+    h("h2","",mine ? "你还没有创建智能体" : "还没有"+spacing(kind)+title),
     hint(manager ? help : "请联系资源所有者为项目授权。"),
     manager && button(create,"plus",()=>ctx.libraryCreate(kind),"primary"))
 }
@@ -339,7 +340,7 @@ export function libraryPage(ctx,topbar) {
     state.term=state.project=""
     ctx.redraw()
   }
-  const noMatch=h("div","lib-empty",icon("search"),hint("没有匹配的"+title),button("清除筛选",null,clear,"light"))
+  const noMatch=h("div","lib-empty",icon("search"),hint("没有匹配的"+spacing(kind)+title),button("清除筛选",null,clear,"light"))
   function draw() {
     const term=state.term.trim().toLocaleLowerCase()
     const rows=all.filter(item=>{

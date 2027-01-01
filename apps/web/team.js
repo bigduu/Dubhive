@@ -1,4 +1,5 @@
-import { avatar, badge, block, button, field, h, hint, icon, listRow, projectLabel, select, stamp, submit, tool, warning } from "./ui.js"
+import { avatar, badge, block, button, field, h, hint, icon, listRow, projectLabel, stamp, submit, tool, warning } from "./ui.js"
+import { picker } from "./triage-picker.js"
 
 function linkReceipt(ctx, result, reset) {
   const noun = reset ? "重置" : "邀请"
@@ -30,13 +31,13 @@ function linkReceipt(ctx, result, reset) {
 function addAccount(ctx, roles, invitation, existing = null) {
   const { board, dialog } = ctx
   const projects = board.projects.filter(p => board.projectActions[p.id].manage)
-  const kind = select("账号类型", "kind", [["member", "空间成员"], ["guest", "访客 · 项目只读"]], "member")
+  const kind = picker("账号类型", "kind", [["member", "空间成员"], ["guest", "访客 · 项目只读"]], "member")
   if (existing) kind.lastChild.value = existing.guest ? "guest" : "member"
-  const project = select("加入项目", "projectId", [["", "暂不加入"],
-    ...projects.map(p => [p.id, projectLabel(p, board.projects)])], "", false)
-  const role = select("项目角色", "role", Object.entries(roles)
+  const project = picker("加入项目", "projectId", [["", "暂不加入"],
+    ...projects.map(p => [p.id, projectLabel(p, board.projects)])], "", projects.length > 6)
+  const role = picker("项目角色", "role", Object.entries(roles)
     .filter(([key]) => key !== "owner").map(([key, [name]]) => [key, name]), "viewer")
-  const team = select("加入团队", "teamId", [["", "暂不加入"], ...board.teams.filter(t=>!existing || !t.memberIds.includes(existing.id)).map(t => [t.id,t.name])], "", false)
+  const team = picker("加入团队", "teamId", [["", "暂不加入"], ...board.teams.filter(t=>!existing || !t.memberIds.includes(existing.id)).map(t => [t.id,t.name])], "", board.teams.length > 6)
   const explain = hint("")
   const preview = hint("")
   const send = submit(existing ? "确认添加" : invitation ? "生成邀请链接" : "创建成员", invitation ? "send" : null)

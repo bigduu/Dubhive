@@ -1,3 +1,4 @@
+import { pick } from "./helpers/picker.mjs"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
@@ -53,7 +54,7 @@ test("manage workspace squads and recurring rules before creating a project, the
   await page.locator("#create-squad").click()
   await field("name").fill("交付组")
   assert.equal(await field("leader").locator("option").count(),2)
-  await field("leader").selectOption(shared.id)
+  await pick(modal,"队长","交付助手 · 工作站")
   await modal.getByLabel("选择 分流助手").check()
   await modal.getByLabel("分流助手 的职责").fill("核对文案")
   await button(modal,"创建小队").click()
