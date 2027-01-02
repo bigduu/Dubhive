@@ -15,6 +15,7 @@ export function memberCommands({ access, setup, search, personalAgents, drafts, 
     if (path==='/api/search') return search(access.snapshot(req),body.query)
     const user = access.current(req)
     check(user, '请先登录。', 401)
+    if (path === '/api/model-profiles') return setup.models.request(user,body)
     if (path === '/api/plugins/clients') return setup.request(user,body)
     if (path === '/api/account/agent-drafts') return personalAgents(user,body)
     if (path === '/api/account/ticket-drafts') return drafts(user,body)

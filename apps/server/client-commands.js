@@ -37,6 +37,8 @@ export function clientCommands({ registry, setup, registered, pool, repos, tick,
       const publication = repos.nextPublication(auth, original, body)
       if (publication) return { ...result, publication }
     }
+    const retired = body.officialSetup?.bindings?.length && setup.retired(auth.device.id)
+    if (retired?.length) return {...result,retiredModels:retired}
     if (setupTask) return { ...result, setupTask }
     if (body.supportsRefresh === true && auth.device.refreshId) {
       return { ...result, refreshId: auth.device.refreshId }

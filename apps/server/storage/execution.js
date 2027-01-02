@@ -4,7 +4,10 @@ export function executionQueue(db) {
   const active = "kind IN ('assignment','routing','chat-turn') AND (json_extract(body,'$.status')='running' OR (kind='assignment' AND json_extract(body,'$.status')='unknown'))"
   db.exec("CREATE INDEX IF NOT EXISTS capacity_busy ON entities(project) WHERE "+active)
   const count = db.query("SELECT COUNT(*) total FROM entities WHERE project=? AND "+active)
-  const lookup = db.query(`SELECT coalesce(json_extract(j.body,'$.design.modelId'),json_extract(b.body,'$.modelId'),json_extract(w.body,'$.modelId')) modelId, json_extract(j.body,'$.claimId') claimId
+  const lookup = db.query(`SELECT coalesce(json_extract(j.body,'$.design.modelId'),json_extract(b.body,'$.modelId'),json_extract(w.body,'$.modelId')) modelId,
+      coalesce(json_extract(j.body,'$.design.modelProfileId'),json_extract(b.body,'$.modelProfileId'),json_extract(w.body,'$.modelProfileId')) modelProfileId,
+      coalesce(json_extract(b.body,'$.ownerId'),w.owner,json_extract(j.body,'$.actor')) ownerId,
+      json_extract(j.body,'$.harnessId') harnessId, json_extract(j.body,'$.claimId') claimId
     FROM entities j LEFT JOIN entities b ON b.project=j.project AND b.kind='bot'
       AND b.id=json_extract(j.body,'$.botId') AND json_extract(j.body,'$.botRevision')=json_extract(b.body,'$.revision')
     LEFT JOIN workspace_resources w ON j.project='${WORKSPACE_SCOPE}' AND w.kind='bot'

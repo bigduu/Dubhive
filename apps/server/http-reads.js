@@ -23,7 +23,7 @@ function boardResponse(state, view, teamRequest, teamUrl) {
   })
 }
 
-export function httpReads({ pluginClients, snapshot, locate, download, subscribe, current, discoverPlugins, addresses, web, manager, cli }) {
+export function httpReads({ modelProfiles, pluginClients, snapshot, locate, download, subscribe, current, discoverPlugins, addresses, web, manager, cli }) {
   return async function get(req, server, { path, params, teamRequest }) {
     if (path === '/api/board') {
       const view = params.get('view')
@@ -32,6 +32,10 @@ export function httpReads({ pluginClients, snapshot, locate, download, subscribe
         hub: params.get('hub'), agent: params.get('agent'),
       })
       return boardResponse(state, view, teamRequest, addresses.teamUrl)
+    }
+    if (path === '/api/model-profiles') {
+      check(!params.size,'模型配置仅在工作空间管理。')
+      return Response.json(modelProfiles(current(req)),{headers:{'cache-control':'no-store'}})
     }
     if (path === '/api/plugins/clients') {
       check(params.size === 1 && params.has('pluginId'),'请仅选择工作空间插件。')

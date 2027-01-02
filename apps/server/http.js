@@ -45,7 +45,7 @@ export function httpListeners({ access, setup, plugins, configurePlugins, ticket
   execute, member, client, addresses, web, manager, cli }) {
   const signIn = teamSignInGuard()
   const get = httpReads({
-    pluginClients:setup.list, current: access.current, discoverPlugins:plugins.discover, locate: tickets.location, download: artifacts.download,
+    modelProfiles:setup.models.view, pluginClients:setup.list, current: access.current, discoverPlugins:plugins.discover, locate: tickets.location, download: artifacts.download,
     snapshot: board, subscribe: events.subscribe, addresses, web, manager, cli,
   })
 
@@ -78,7 +78,7 @@ export function httpListeners({ access, setup, plugins, configurePlugins, ticket
       if (edit) events.notify(edit[1], 'profile-field')
       return handled
     }
-    if (path === '/api/plugins/clients') check(!params.size,'请仅选择工作空间 Client。')
+    if (path === '/api/plugins/clients' || path === '/api/model-profiles') check(!params.size,'请仅选择工作空间 Client。')
     if (path === '/api/plugins') {
       // Resolve npm outside the SQLite transaction, then recheck the actor in it.
       const release = body.action === 'installNpm' ? await plugins.verify(access.current(req),body) : null
