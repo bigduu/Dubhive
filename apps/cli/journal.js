@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { check } from './local.js';
 import { repositorySchema, replaceRepositories, readRepositories } from './repositories.js';
+import { nativeProjectSchema, projectGrants, resolveNativeProject } from './native-projects.js';
 import { localKey, wireKey } from './shared.js';
 
 // The process lock has its own database. Never hold a transaction on the job
@@ -45,7 +46,7 @@ export function openJournal(home, readonly = false) {
     // Let a concurrent heartbeat finish without weakening the process lock.
     db.exec('PRAGMA busy_timeout=2500');
     if (!readonly) db.exec(
-      'PRAGMA synchronous=FULL;' + repositorySchema + ';' +
+      'PRAGMA synchronous=FULL;' + repositorySchema + ';' + nativeProjectSchema + ';' +
       'CREATE TABLE IF NOT EXISTS assignment_repositories (id TEXT PRIMARY KEY, repositoryKey TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS device (singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile TEXT NOT NULL, seen TEXT);' +
       'CREATE TABLE IF NOT EXISTS shared_bindings (bindingId TEXT PRIMARY KEY, projectId TEXT NOT NULL);' +
@@ -68,6 +69,8 @@ export function openJournal(home, readonly = false) {
         }).immediate();
       },
       repositories: () => readRepositories(db),
+      nativeProjects: () => projectGrants(db),
+      nativeProject: job => resolveNativeProject(db, job),
       profile() {
         const row = db.query('SELECT profile FROM device').get();
         return row ? JSON.parse(row.profile) : null;
@@ -107,6 +110,7 @@ export function openJournal(home, readonly = false) {
             '共享授权与原项目不一致，已停止本次执行。');
         }
         const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : []), ...(job.repositoryKey ? [job.repositoryKey] : []), ...(job.harnessId !== undefined ? [job.harnessId] : []),
+          ...(job.nativeProjectKey !== undefined ? [{nativeProjectKey:job.nativeProjectKey}] : []),
           ...(job.thread ? [job.thread, job.instruction] : []), ...(job.nativeSessions ? [true] : [])])).digest('hex');
         const row = db.query('SELECT * FROM assignments WHERE id=?').get(id);
         if (row) {

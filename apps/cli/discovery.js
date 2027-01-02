@@ -8,18 +8,15 @@ import { providers, supportsSessionMcp } from '../../packages/acp/providers.js';
 // user-selected launcher (including npm's .bin link) before resolving it.
 export function identifyLauncher(harness) {
   const name = basename(harness.executable?.path ?? harness.command).replace(/\.(exe|cmd)$/i, '');
-  const match = providers.find(item => item.commands.includes(name));
-  if (match && (!match.args || match.args[0] === harness.args?.[0])) return match.id;
-  if (harness.name === 'Bamboo ACP' && harness.args?.[0] === 'acp') return 'bamboo';
-  return 'custom';
+  return providers.find(item => (item.commands.includes(name) || (item.explicitName && item.explicitName === harness.name)) &&
+    (!item.args || item.args[0] === harness.args?.[0]))?.id ?? 'custom';
 }
 
 const windows = process.platform === 'win32';
 const systemDirs = windows ? [] : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/home/linuxbrew/.linuxbrew/bin'];
 const homeDirs = [
   '.local/bin', '.bun/bin', '.cargo/bin', '.npm-global/bin', '.volta/bin', '.local/share/pnpm',
-  '.bamboo/bin', '.codex/bin', '.claude/local', '.qoder/bin', '.qodercli/bin', '.zcode/bin',
-  '.kimi-code/bin', '.kimi/bin', '.kimi/cli/bin',
+  ...providers.flatMap(plugin => plugin.bins),
   ...(windows ? ['AppData/Roaming/npm', 'AppData/Local/Microsoft/WinGet/Links'] : []),
 ];
 
@@ -90,18 +87,14 @@ function locations(workspace, options) {
       }
     }
   }
-  function desktop(id) {
+  function desktop({bundles = [], windows:win, linux}) {
     if (process.platform === 'darwin') {
       const roots = options.systemDirs ? [] : ['/Applications'];
       if (home) roots.push(join(home, 'Applications'));
-      const bundles = id === 'zcode' ? ['ZCode.app/Contents/Resources/glm/zcode.cjs'] :
-        id === 'codex' ? ['Codex.app/Contents/Resources/codex', 'ChatGPT.app/Contents/Resources/codex',
-          'ChatGPT.app/Contents/Resources/codex-cli/bin/codex'] : [];
       return roots.some(root => bundles.some(bundle => file(join(root, bundle), false)));
     }
-    if (id !== 'zcode') return false;
-    if (windows && home) return file(join(home, 'AppData/Local/Programs/ZCode/resources/glm/zcode.cjs'), false);
-    return !options.systemDirs && file('/opt/ZCode/zcode');
+    if (windows) return win && home && file(join(home, win), false);
+    return linux && !options.systemDirs && file(linux);
   }
   const temp = [real(tmpdir()), home].find(dir => dir && !unsafe(dir));
   return { find, desktop, temp, searchPath: [...paths].join(delimiter) };
@@ -127,19 +120,19 @@ export async function scanLocations(workspace, options = {}) {
 async function discover({ find, desktop, temp, searchPath }, options) {
   const skip = new Set(options.skipIds ?? []);
   const timeoutMs = Number.isSafeInteger(options.timeoutMs) ? Math.min(10000, Math.max(100, options.timeoutMs)) : 5000;
-  return Promise.all(providers.filter(item => !skip.has(item.id)).map(async ({ id, name, commands, args = [], raw }) => {
+  return Promise.all(providers.filter(item => !skip.has(item.id)).map(async plugin => {
+    const { id, name, commands, args = [], raw } = plugin;
     const inactive = status => ({ id, name, status, supportsMcp: false });
     const command = find(commands);
-    if (!command) return inactive(raw && (find([raw]) || desktop(id)) ? 'missing_adapter' : 'missing');
+    if (!command) return inactive(raw && (find([raw]) || desktop(plugin)) ? 'missing_adapter' : 'missing');
     if (!temp) return inactive('unavailable');
     try {
-      const cli = id === 'claude' && find(['claude']);
-      const adapter = cli ? { claudeExecutable: cli } : {};
-      const agent = await initialize(temp, { command, args, id, ...adapter }, { timeoutMs, searchPath, verifySession: options.verifyId === id });
+      const adapter = plugin.launcher?.(find);
+      const { capabilities, ...agent } = await initialize(temp, { command, args, id, ...adapter }, { timeoutMs, searchPath, verifySession: options.verifyId === id });
       if (!/^[\p{L}\p{N}_. -]{1,100}$/u.test(agent.name)) agent.name = name;
       if (!/^v?\d+(?:\.\d+){0,5}(?:[-+][\w.-]+){0,2}$/.test(agent.version)) agent.version = '';
       return {
-        id, name, status: 'ready', supportsMcp: supportsSessionMcp(id, agent.name),
+        id, name, status: 'ready', capabilities, supportsMcp: supportsSessionMcp(id, agent.name),
         ...(agent.version && { version: agent.version }), command, args: [...args], agent, searchPath, ...adapter,
       };
     } catch (error) {

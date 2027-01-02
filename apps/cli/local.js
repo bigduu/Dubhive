@@ -3,7 +3,7 @@ import { hostname } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
 import { identifyLauncher, scanLocations } from './discovery.js';
 import { configureGit } from './git.js';
-import { supportsSessionMcp } from '../../packages/acp/providers.js';
+import { provider, supportsSessionMcp } from '../../packages/acp/providers.js';
 import { HARNESS_IDS, publicHarness, readyHarness } from '../../packages/harness-wire.js';
 import { probeAcp } from '../../packages/acp/index.js';
 
@@ -129,23 +129,16 @@ export async function configure(options) {
   check(local.id === undefined || HARNESS_IDS.includes(local.id),
     '不支持此本地执行端类型。');
   const harness = explicit({ name: local.name, id: local.id, ...program(local) });
-  const agent = await probeAcp(harness, workspace.real);
+  const { capabilities, ...agent } = await probeAcp(harness, workspace.real);
+  if (capabilities) harness.capabilities = capabilities;
   const supportsMcp = mcp.length > 0 && config.harness !== undefined && supportsSessionMcp(harness.id, agent.name);
   return { ...profile, harness, agent, supportsMcp };
 }
 
-// Upgrade earlier single-Bamboo registrations in place. Older binaries
-// reject the option before starting an ACP session. Never retry without it.
 function explicit(harness) {
   const id = harness.id ?? identifyLauncher(harness);
-  if (id === 'bamboo') {
-    check(harness.args?.[0] === 'acp', 'Bamboo 执行端需要使用 acp 子命令。');
-    check(!harness.args.some(arg => /^--session-dir(?:=|$)/.test(arg)),
-      'Bamboo 使用 Client 为每条会话分配的目录，请移除固定的 --session-dir。');
-    const args = harness.args.includes('--isolated') ? harness.args : [...harness.args, '--isolated'];
-    return { ...harness, id, args };
-  }
-  return { ...harness, id };
+  const args = provider(id)?.explicitArgs?.(harness.args, check) ?? harness.args;
+  return { ...harness, id, args };
 }
 
 export async function scan(profile, options) {
@@ -162,8 +155,9 @@ export async function scan(profile, options) {
       return previous;
     }
     try {
+      const executable = provider(row.id)?.executable?.(row);
       return { ...row, ...program(row), supportsMcp: profile.mcp.length > 0 && row.supportsMcp,
-        ...(row.claudeExecutable && { cli: file(row.claudeExecutable) }) };
+        ...(executable && { cli: file(executable) }) };
     } catch {
       return { id: row.id, name: row.name, status: 'unavailable', supportsMcp: false };
     }
@@ -184,12 +178,30 @@ export async function enableDiscovery(profile, options) {
   return changes;
 }
 
+const supportsNative = harness => ['optional', 'required'].includes(harness?.capabilities?.nativeProject);
+
+// Keep the default explicit entrypoint out of discovery. Advertise only
+// negotiated differences from its default model-only, single-launcher contract.
+const hasOverrides = harness => supportsNative(harness) || harness?.capabilities?.resume || harness?.capabilities?.model === false;
+function available(profile, id) {
+  if (profile.harnesses) return readyHarness(profile, id);
+  const harness = explicit(profile.harness);
+  return id === undefined || (hasOverrides(harness) && harness.id === id) ? harness : undefined;
+}
+
+export function nativeHarness(profile, id) {
+  const harness = id && available(profile, id);
+  return supportsNative(harness) ? harness : undefined;
+}
+
 export function inventory(profile) {
-  if (!profile.harnesses) return {};
-  return {
+  if (profile.harnesses) return {
     defaultHarnessId: profile.defaultHarnessId,
     harnesses: profile.harnesses.map(publicHarness),
   };
+  if (!hasOverrides(profile.harness)) return {};
+  const entry = publicHarness({ ...profile.harness, status:'ready', supportsMcp:profile.supportsMcp });
+  return { defaultHarnessId:entry.id, harnesses:[entry] };
 }
 
 // Only registration metadata crosses the network. Keep command lines, paths and
@@ -212,7 +224,7 @@ export function metadata(profile) {
   };
 }
 
-export function preflight(profile, job) {
+export function preflight(profile, job, journal) {
   check(typeof job.prompt === 'string' && job.prompt.trim() && job.prompt.isWellFormed() && !job.prompt.includes('\0'),
     '缺少有效的派工内容。');
   check(!!job.git === !!profile.git, '派工与本机 Git 工作区模式不符。');
@@ -221,10 +233,15 @@ export function preflight(profile, job) {
     verify(profile.git.check.executable, false);
   }
   verify(profile.workspace, true);
-  const target = readyHarness(profile, job.harnessId);
-  check(profile.harnesses ? target : job.harnessId === undefined,
-    '本机未授权或无法启动指定的执行端。');
-  const harness = target ?? explicit(profile.harness);
+  let harness = available(profile, job.harnessId);
+  check(harness, '本机未授权或无法启动指定的执行端。');
+  check(!job.modelId || harness.capabilities?.model !== false, '此执行端不支持指定模型。');
+  check(job.nativeProjectId === undefined, '服务端不能指定原生项目 ID。');
+  if (job.nativeProjectKey !== undefined) {
+    check(journal && supportsNative(harness) && job.harnessId === harness.id && job.projectId === profile.projectId,
+      '此执行端不能使用指定的原生项目。');
+    harness = { ...harness, nativeProjectId:journal.nativeProject(job) };
+  } else check(harness.capabilities?.nativeProject !== 'required', '请先为此执行端绑定原生项目。');
   verify(harness.executable, false);
   if (harness.cli) verify(harness.cli, false);
   const skills = unique(job.skills, item => item?.id, 'Skill 选择无效。').map(item => {
@@ -233,7 +250,7 @@ export function preflight(profile, job) {
     return '## 本机 Skill · ' + skill.name + ' (' + skill.id + '@' + skill.version + ')\n' + skill.text;
   });
   const mcpServers = unique(job.mcp, item => item?.id, 'MCP 选择无效。').map(item => {
-    check(target ? target.supportsMcp : profile.supportsMcp, '所选执行端不接受本次任务指定的 MCP 连接。');
+    check(profile.harnesses ? harness.supportsMcp : profile.supportsMcp, '所选执行端不接受本次任务指定的 MCP 连接。');
     const entry = profile.mcp.find(s => s.id === item?.id);
     check(entry && Array.isArray(item.tools) && item.tools.length === entry.tools.length &&
       entry.tools.every(tool => item.tools.includes(tool)), 'MCP 连接必须匹配已授权的完整工具集。');

@@ -1,36 +1,74 @@
-// Client only. Every discoverable launcher declares its session layout and
-// which provider environment it may inherit. Raw CLIs are presence hints only.
-export const providers = [
-  {
-    id: 'bamboo', sessionMcp: false, name: 'Bamboo', commands: ['bamboo'], args: ['acp', '--isolated'],
-    home: 'BAMBOO_DATA_DIR', dir: '.bamboo', prefixes: ['BAMBOO_'], files: [],
+import { join } from 'node:path';
+import { agentPlugins } from '../agent-plugins/catalog.js';
+
+// Built-in ACP plugins only. A desktop app or raw CLI is a presence hint, never
+// an executable fallback. Hooks run solely on the Client with its local profile.
+const plugins = {
+  bamboo: {
+    commands:['bamboo'], args:['acp', '--isolated'], bins:['.bamboo/bin'], sessionMcp:false,
+    home:'BAMBOO_DATA_DIR', dir:'.bamboo', prefixes:['BAMBOO_'], files:[],
+    // --isolated uses the provider directory for configuration only.
+    explicitName:'Bamboo ACP',
+    explicitArgs(args, check) {
+      check(args?.[0] === 'acp', 'Bamboo 执行端需要使用 acp 子命令。');
+      check(!args.some(arg => /^--session-dir(?:=|$)/.test(arg)),
+        'Bamboo 使用 Client 为每条会话分配的目录，请移除固定的 --session-dir。');
+      return args.includes('--isolated') ? args : [...args, '--isolated'];
+    },
+    sessionDir:'bamboo',
+    sessionArgs(args, dir, check) {
+      check(args.includes('--isolated') && !args.some(arg => /^--session-dir(?:=|$)/.test(arg)),
+        'Bamboo 持久化会话目录由 Client 单独管理，请检查本机启动参数。');
+      return [...args, '--session-dir', dir];
+    },
+    startFailure:'Bamboo 无法打开原生会话，请核对本机存储和当前版本是否支持 acp --isolated --session-dir。',
+    configurationOnly: args => args?.includes('--isolated'),
   },
-  {
-    id: 'codex', sessionMcp: true, name: 'Codex', commands: ['codex-acp'], raw: 'codex',
-    home: 'CODEX_HOME', dir: '.codex', prefixes: ['OPENAI_', 'CODEX_'], files: ['auth.json'],
+  codex: {
+    isolate(env) { env.CODEX_SQLITE_HOME = env.CODEX_HOME; },
+    commands:['codex-acp'], raw:'codex', bins:['.codex/bin'],
+    bundles:['Codex.app/Contents/Resources/codex', 'ChatGPT.app/Contents/Resources/codex',
+      'ChatGPT.app/Contents/Resources/codex-cli/bin/codex'],
+    home:'CODEX_HOME', dir:'.codex', prefixes:['OPENAI_', 'CODEX_'], files:['auth.json'],
   },
-  {
-    id: 'claude', sessionMcp: true, name: 'Claude Code', commands: ['claude-agent-acp', 'claude-code-acp'], raw: 'claude',
-    home: 'CLAUDE_CONFIG_DIR', dir: '.claude', prefixes: ['ANTHROPIC_', 'CLAUDE_'],
-    files: ['.credentials.json', 'settings.json'],
+  claude: {
+    commands:['claude-agent-acp', 'claude-code-acp'], raw:'claude', bins:['.claude/local'],
+    home:'CLAUDE_CONFIG_DIR', dir:'.claude', prefixes:['ANTHROPIC_', 'CLAUDE_'],
+    files:['.credentials.json', 'settings.json'],
+    isolate(env) { env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'; },
+    executable:client => client.claudeExecutable,
+    launcher(find) {
+      const cli = find(['claude']);
+      return cli ? { claudeExecutable:cli } : {};
+    },
+    environment(env, client) {
+      if (client.claudeExecutable) env.CLAUDE_CODE_EXECUTABLE = client.claudeExecutable;
+    },
+    sessionMeta: persistent => ({ claudeCode:{ options:{ persistSession:persistent } } }),
   },
-  {
-    id: 'qoder', sessionMcp: true, name: 'Qoder', commands: ['qodercli', 'qoder'], args: ['--acp'],
-    home: 'QODER_HOME', dir: '.qoder', prefixes: ['QODER_'], files: [],
+  qoder: {
+    commands:['qodercli', 'qoder'], args:['--acp'], bins:['.qoder/bin', '.qodercli/bin'],
+    home:'QODER_HOME', dir:'.qoder', prefixes:['QODER_'], files:[],
   },
-  {
-    id: 'zcode', sessionMcp: true, name: 'ZCode', commands: ['zcode-acp'], raw: 'zcode',
-    home: 'ZCODE_HOME', dir: '.zcode', prefixes: ['ZCODE_'], files: [],
+  zcode: {
+    commands:['zcode-acp'], raw:'zcode', bins:['.zcode/bin'],
+    bundles:['ZCode.app/Contents/Resources/glm/zcode.cjs'],
+    windows:'AppData/Local/Programs/ZCode/resources/glm/zcode.cjs', linux:'/opt/ZCode/zcode',
+    home:'ZCODE_HOME', dir:'.zcode', prefixes:['ZCODE_'], files:[],
   },
-  {
-    id: 'kimi', sessionMcp: true, name: 'Kimi Code', commands: ['kimi'], args: ['acp'],
-    home: 'KIMI_CODE_HOME', dir: '.kimi-code', prefixes: ['KIMI_', 'MOONSHOT_'],
-    files: ['config.toml', 'credentials', 'oauth', 'device_id'],
+  kimi: {
+    isolate(env,root) { env.KIMI_SHARE_DIR = join(root, '.kimi'); },
+    commands:['kimi'], args:['acp'], bins:['.kimi-code/bin', '.kimi/bin', '.kimi/cli/bin'],
+    home:'KIMI_CODE_HOME', dir:'.kimi-code', prefixes:['KIMI_', 'MOONSHOT_'],
+    files:['config.toml', 'credentials', 'oauth', 'device_id'],
   },
-];
+};
+
+export const providers = Object.freeze(agentPlugins.map(descriptor =>
+  Object.freeze({ sessionMcp:true, ...descriptor, ...plugins[descriptor.id] })));
+export const provider = id => providers.find(plugin => plugin.id === id);
 
 export function supportsSessionMcp(id, agentName) {
-  // Explicit entrypoints may use a different filename or report a different name.
   if (typeof agentName === 'string' && agentName.toLowerCase() === 'bamboo') return false;
-  return id == null || id === 'custom' || providers.some(p => p.id === id && p.sessionMcp);
+  return id == null || id === 'custom' || provider(id)?.sessionMcp === true;
 }

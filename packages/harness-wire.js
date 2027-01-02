@@ -1,20 +1,32 @@
-// This module crosses the client/server boundary. Never import ACP launchers here.
+import { agentPlugins } from './agent-plugins/catalog.js'
+
 // "custom" is explicit only and must never be auto-discovered.
-export const HARNESS_IDS = Object.freeze(['bamboo', 'codex', 'claude', 'qoder', 'zcode', 'kimi', 'custom'])
+export const HARNESS_IDS = Object.freeze([...agentPlugins.map(plugin => plugin.id), 'custom'])
 
 const statuses = ['ready', 'login_required', 'missing_adapter', 'unavailable', 'missing']
-const fields = ['id', 'name', 'status', 'version', 'supportsMcp']
+const fields = ['id', 'name', 'status', 'version', 'supportsMcp', 'capabilities']
+
+function validCapabilities(value) {
+  return typeof value?.resume === 'boolean' && typeof value.model === 'boolean' &&
+    ['none','optional','required'].includes(value.nativeProject)
+}
 
 // Project explicit fields only. Never spread a local launcher, even on errors.
-export function publicHarness({ id, name, status, supportsMcp, version }) {
-  return { id, name, status, supportsMcp, ...(version && { version }) }
+export function publicHarness({ id, name, status, supportsMcp, version, capabilities }) {
+  const row = { id, name, status, supportsMcp, ...(version && { version }) }
+  if (validCapabilities(capabilities)) {
+    const { resume, model, nativeProject } = capabilities
+    row.capabilities = { resume, model, nativeProject }
+  }
+  return row
 }
 
 // The receiver rejects additional fields instead of silently dropping them.
 // Its field validators also enforce display name and version limits.
 export function isHarnessEntry(item) {
   return HARNESS_IDS.includes(item?.id) && statuses.includes(item.status) &&
-    typeof item.supportsMcp === 'boolean' && Object.keys(item).every(key => fields.includes(key))
+    typeof item.supportsMcp === 'boolean' && Object.keys(item).every(key => fields.includes(key)) &&
+    (item.capabilities === undefined || validCapabilities(item.capabilities) && Object.keys(item.capabilities).length === 3)
 }
 
 export function readyHarness({ harnesses, defaultHarnessId }, id) {

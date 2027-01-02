@@ -32,7 +32,8 @@ async function settings(original, dest, files, links) {
   }
 }
 
-export async function sessionHome({ id, args, claudeExecutable }, searchPath, storage) {
+export async function sessionHome(client, searchPath, storage) {
+  const { id, args } = client;
   const root = storage ?? await mkdtemp(join(await realpath(tmpdir()), 'dubhive-acp-'));
   const identity = await privateDirectory(root);
   const links = [];
@@ -71,23 +72,20 @@ export async function sessionHome({ id, args, claudeExecutable }, searchPath, st
     env.XDG_DATA_HOME = join(root, '.local', 'share');
     env.XDG_STATE_HOME = join(root, '.local', 'state');
     env.XDG_CACHE_HOME = join(root, '.cache');
-    for (const { id: kind, home: key, dir, files } of providers) {
+    for (const plugin of providers) {
+      const { id: kind, home: key, dir, files } = plugin;
       const path = join(root, dir);
       env[key] = path;
+      plugin.isolate?.(env, root);
       if (id !== kind) continue;
       await mkdir(path, { mode: 0o700, recursive: true });
       await privateDirectory(path);
       const original = process.env[key] || join(user, dir);
       if (!isAbsolute(original)) throw new Error('Invalid local profile');
-      // Bamboo opens only its provider configuration from this directory.
-      // The native --isolated process owns runtime data in --session-dir.
-      if (id === 'bamboo' && args?.includes('--isolated')) env[key] = original;
+      if (plugin.configurationOnly?.(args)) env[key] = original;
       else await settings(original, path, files, links);
+      plugin.environment?.(env, client);
     }
-    if (id === 'claude' && claudeExecutable) env.CLAUDE_CODE_EXECUTABLE = claudeExecutable;
-    env.CODEX_SQLITE_HOME = env.CODEX_HOME;
-    env.KIMI_SHARE_DIR = join(root, '.kimi');
-    env.CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1';
     return { env, close };
   } catch (error) {
     await close();

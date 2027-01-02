@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { basename, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { supportsSessionMcp } from './providers.js';
+import { provider, supportsSessionMcp } from './providers.js';
 import { sessionHome } from './session-home.js';
 import { toolActivity } from './progress.js';
 
@@ -35,6 +35,27 @@ function resumeMethod(capabilities) {
   const resume = capabilities?.sessionCapabilities?.resume;
   if (resume === true || (resume && typeof resume === 'object' && !Array.isArray(resume))) return 'session/resume';
   if (capabilities?.loadSession === true) return 'session/load';
+}
+
+const invalidProject = () => failure('PROJECT', '原生项目未绑定或执行端未确认该项目，未发送任务。');
+
+// The extension is negotiated for every new process. Discovering an installed
+// launcher does not imply permission to select an account's native project.
+function capabilitiesFor(agent, method) {
+  const { nativeProject = 'none', model = true } = agent?._meta?.dubhive ?? {};
+  if (!['none', 'optional', 'required'].includes(nativeProject) || typeof model !== 'boolean') throw invalid();
+  return { resume:!!method, model, nativeProject };
+}
+
+function sessionMeta(kind, persistent, mode, projectId) {
+  const meta = provider(kind)?.sessionMeta?.(persistent);
+  if (projectId === undefined) {
+    if (mode === 'required') throw invalidProject();
+    return meta;
+  }
+  if (mode === 'none' || typeof projectId !== 'string' || !projectId.isWellFormed() ||
+      !projectId || [...projectId].length > 128 || /[\p{Cc}\s]/u.test(projectId)) throw invalidProject();
+  return { ...meta, dubhive:{ projectId } };
 }
 
 function visible(item) {
@@ -130,7 +151,7 @@ function progress(turn, update) {
 // conversation owns one process, one private home and one ACP session, even
 // when its peer disconnects between prompts. It never reconnects implicitly.
 export function acpConversation(client, workspace, { mcpServers = [], searchPath, storage, resumeId, modelId } = {}) {
-  const { command, args = [], id: kind } = client;
+  const { command, args = [], id: kind, nativeProjectId } = client;
   const persistent = storage !== undefined;
   let resumable = false;
   let home, child, closed, closing, pending, sessionId, turn;
@@ -274,7 +295,10 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     });
     if (init.protocolVersion !== 1) throw invalid();
     const { name, version } = init.agentInfo ?? {};
+    const method = resumeMethod(init.agentCapabilities);
+    const capabilities = capabilitiesFor(init.agentCapabilities, method);
     const info = {
+      capabilities,
       name: typeof name === 'string' && name.trim() ? name.slice(0, 128) : basename(command),
       version: typeof version === 'string' ? version.slice(0, 128) : '',
     };
@@ -282,17 +306,19 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     if (mcpServers.length && !supportsSessionMcp(kind, name)) {
       throw failure('MCP', '此执行端不接受本次任务指定的 MCP 连接。');
     }
-    const method = resumeMethod(init.agentCapabilities);
-    resumable = persistent && !!method;
-    const params = { cwd: workspace, mcpServers,
-      ...(kind === 'claude' && { _meta: { claudeCode: { options: { persistSession: persistent } } } }),
-    };
+    if (modelId && !capabilities.model) throw failure('MODEL', '此执行端不支持指定模型。');
+    resumable = persistent && capabilities.resume;
+    const meta = sessionMeta(kind, persistent, capabilities.nativeProject, nativeProjectId);
+    const params = { cwd: workspace, mcpServers, ...(meta && { _meta:meta }) };
+    if (resumeId !== undefined && !method)
+      throw failure('RESUME', '此执行端未声明原生会话恢复能力，未创建新会话。');
+    const result = resumeId === undefined ? await request('session/new', params)
+      : await request(method, { ...params, sessionId: resumeId });
+    if (result._meta?.dubhive?.projectId !== nativeProjectId) throw invalidProject();
     if (resumeId === undefined) {
-      ({ sessionId } = await request('session/new', params));
-      if (!validSessionId(sessionId)) throw invalid();
+      sessionId = result.sessionId;
+      if (!validSessionId(sessionId) || (result.cwd !== undefined && result.cwd !== workspace)) throw invalid();
     } else {
-      if (!method) throw failure('RESUME', '此执行端未声明原生会话恢复能力，未创建新会话。');
-      const result = await request(method, { ...params, sessionId: resumeId });
       if ((result.sessionId !== undefined && result.sessionId !== resumeId) ||
           (result.cwd !== undefined && result.cwd !== workspace)) throw resumeFailed();
       sessionId = resumeId;

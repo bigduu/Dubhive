@@ -103,13 +103,13 @@ test('Bamboo gets a dedicated per-thread native store outside the adapter profil
     const args = ['acp', '--isolated'], harness = { id: 'bamboo', args };
     const allocate = last => nativeProfile(home, { last }, join(home, 'workspace'), 'bamboo');
     const first = await allocate();
-    assert.equal(first.bamboo, join(home, 'sessions', first.slot, 'bamboo'));
-    assert.equal((await allocate(first)).bamboo, first.bamboo);
-    assert.notEqual((await allocate()).bamboo, first.bamboo);
-    assert.deepEqual(nativeLauncher(harness, first.bamboo).args, [...args, '--session-dir', first.bamboo]);
+    assert.equal(first.sessionDir, join(home, 'sessions', first.slot, 'bamboo'));
+    assert.equal((await allocate(first)).sessionDir, first.sessionDir);
+    assert.notEqual((await allocate()).sessionDir, first.sessionDir);
+    assert.deepEqual(nativeLauncher(harness, first.sessionDir).args, [...args, '--session-dir', first.sessionDir]);
     assert.equal(nativeLauncher(harness), harness);
     for (const option of ['--session-dir', '--session-dir=/shared']) {
-      assert.throws(() => nativeLauncher({ ...harness, args: [...args, option] }, first.bamboo), /Client/);
+      assert.throws(() => nativeLauncher({ ...harness, args: [...args, option] }, first.sessionDir), /Client/);
     }
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

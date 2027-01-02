@@ -1,3 +1,4 @@
+import { provider } from '../../packages/acp/providers.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, realpath, rm } from 'node:fs/promises';
 import { join, sep } from 'node:path';
@@ -22,6 +23,7 @@ export function threadBinding(journal, profile, job, { harness, mcpServers }) {
     harness.id, harness.command, harness.args, harness.cli?.real, job.skills, job.mcp, mcpServers,
     profile.git?.repository, profile.git?.base, job.git?.mode, profile.git?.files,
     ...(job.repositoryKey ? [job.bindingId, job.repositoryKey] : []),
+    ...(job.nativeProjectKey ? [{ key:job.nativeProjectKey, project:harness.nativeProjectId }] : []),
   ])).digest('hex');
   const key = localKey(job.bindingId, id);
   const last = journal.previous(key);
@@ -49,13 +51,14 @@ export async function nativeProfile(home, turn, workspace, kind) {
     if (!turn.last) await mkdir(base, { mode: 0o700, recursive: true });
     await privateDirectory(base);
     const dir = join(base, slot), storage = join(dir, 'profile');
-    const bamboo = kind === 'bamboo' ? join(dir, 'bamboo') : undefined;
-    const identityOf = async () => (await Promise.all([dir, storage, bamboo].filter(Boolean).map(privateDirectory))).join('/');
+    const folder = provider(kind)?.sessionDir;
+    const sessionDir = folder && join(dir, folder);
+    const identityOf = async () => (await Promise.all([dir, storage, sessionDir].filter(Boolean).map(privateDirectory))).join('/');
     if (!turn.last) {
       await mkdir(dir, { mode: 0o700 });
       created = dir;
       await mkdir(storage, { mode: 0o700 });
-      if (bamboo) await mkdir(bamboo, { mode: 0o700 });
+      if (sessionDir) await mkdir(sessionDir, { mode: 0o700 });
     }
     const identity = await identityOf();
     check(!turn.last || identity === turn.last.identity, missing);
@@ -65,17 +68,15 @@ export async function nativeProfile(home, turn, workspace, kind) {
         await rm(created, { recursive: true, force: true });
       }
     }
-    return { slot, identity, storage, bamboo, checkout: join(dir, 'checkout'), discard };
+    return { slot, identity, storage, sessionDir, checkout: join(dir, 'checkout'), discard };
   } catch (error) {
     check(false, error.notice ?? (turn.last ? missing : '无法创建私有会话目录，请核对 Client 数据目录权限。'));
   }
 }
 
-export function nativeLauncher(client, bamboo) {
-  if (client.id !== 'bamboo' || !bamboo) return client;
-  check(client.args.includes('--isolated') && !client.args.some(arg => /^--session-dir(?:=|$)/.test(arg)),
-    'Bamboo 持久化会话目录由 Client 单独管理，请检查本机启动参数。');
-  return { ...client, args: [...client.args, '--session-dir', bamboo] };
+export function nativeLauncher(client, dir) {
+  const args = dir && provider(client.id)?.sessionArgs?.(client.args, dir, check);
+  return args ? { ...client, args } : client;
 }
 
 export async function disposeSession(entry) {

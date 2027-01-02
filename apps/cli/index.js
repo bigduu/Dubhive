@@ -11,6 +11,7 @@ import { check, enableDiscovery, label, scan } from './local.js';
 import { daemon, moveDevice, setup } from './service.js';
 import { installService, serviceStatus, uninstallService } from './autostart.js';
 import { readSkill, skills, skillsUsage } from './skills.js';
+import { nativeProjects } from './native-projects.js';
 import { repositories } from './repositories.js';
 
 const usage = [
@@ -31,6 +32,10 @@ const usage = [
   'dubhive daemon start',
   '使用 --code-stdin 从标准输入读取单行配对码。',
   '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个运行时。',
+  'dubhive native-projects add --project UUID --plugin ID --native ID --name LABEL',
+  '  为 DubHive 项目登记插件原生项目。仅公开 LABEL 和授权编号，原生项目 ID 留在本机。',
+  'dubhive native-projects list  查看本机原生项目授权。',
+  'dubhive native-projects remove --key UUID  撤销授权。',
   'dubhive repositories  列出本机按项目授权的 Git 仓库。',
   'dubhive repositories sync --config /absolute/client.json  用 repositories 数组替换全部项目仓库授权，空数组撤销全部。',
   '工作空间运行时只接收已授权项目的任务，每条会话使用独立目录。单仓 git 配置仅限原项目。',
@@ -49,7 +54,12 @@ async function pairingCode() {
 
 function showHarnesses(entries) {
   const names = { ready: '就绪', missing: '未发现', unavailable: '不可用', missing_adapter: '缺少 ACP 适配器', login_required: '需登录' };
-  for (const row of entries) console.log(' ', row.name, '(' + row.id + ')', names[row.status], row.version ?? '');
+  for (const row of entries) {
+    const caps = row.capabilities;
+    const features = [caps?.model && '模型选择', caps?.resume && '原生续接', row.supportsMcp && 'MCP',
+      { optional:'原生项目可选', required:'需要原生项目' }[caps?.nativeProject]];
+    console.log(' ', row.name, '(' + row.id + ')', names[row.status], row.version ?? '', features.filter(Boolean).join(' · '));
+  }
 }
 
 function status(journal, profile) {
@@ -59,6 +69,7 @@ function status(journal, profile) {
   else console.log('登记项目', profile.projectName, profile.projectId, profile.server);
   console.log('执行端', profile.harness.name, label(profile.agent.version) ? profile.agent.version : '');
   if (profile.harnesses) showHarnesses(profile.harnesses);
+  else if (profile.harness.capabilities) showHarnesses([{ ...profile.harness, status:'ready', supportsMcp:profile.supportsMcp }]);
   const supportsMcp = profile.harnesses?.some(row => row.supportsMcp) ?? profile.supportsMcp;
   console.log('Skill', profile.skills.length, '  MCP', supportsMcp ? profile.mcp.length : '未启用按会话附加');
   if (profile.machine) console.log('机器', profile.machine);
@@ -182,6 +193,18 @@ async function main(argv) {
   if (!command || ['help', '--help', '-h'].includes(command)) return console.log(usage);
   process.umask(0o077);
   if (command === 'skills') return skills(home, args);
+  if (command === 'native-projects') {
+    const [action = 'list', ...rest] = args;
+    check(['list', 'add', 'remove'].includes(action), usage);
+    const keys = action === 'add' ? ['project', 'plugin', 'native', 'name'] : action === 'remove' ? ['key'] : [];
+    const options = parse(rest, keys);
+    check(keys.every(key => options[key]), usage);
+    const entries = nativeProjects(home, action, options);
+    if (action !== 'list') console.log('已更新本机授权，Client 将在轮询时同步。');
+    console.log('原生项目授权', entries.length);
+    for (const row of entries) console.log(row.name, row.harnessId, row.projectId, '--key', row.key);
+    return;
+  }
   if (command === 'repositories') {
     const [action,...rest] = args;
     check(!args.length || action==='sync', usage);
@@ -210,7 +233,10 @@ async function main(argv) {
     try {
       const rows = journal.profile()?.harnesses;
       check(rows, '当前设备未启用自动发现。');
-      check(verify === undefined || rows.some(row => row.id === verify), '请用 dubhive status 查看可用的执行端 ID。');
+      const selected = rows.find(row => row.id === verify);
+      check(verify === undefined || selected, '请用 dubhive status 查看可用的执行端 ID。');
+      check(selected?.capabilities?.nativeProject !== 'required',
+        '此插件必须在原生项目中打开会话。请使用 --refresh 重新发现，在已授权的项目中验证。');
       try { writeFileSync(join(home, 'rescan'), verify ?? '', { flag: 'wx', mode: 0o600 }); }
       catch (error) {
         check(error.code !== 'EEXIST', '已有待处理的检测请求，请等待 Client 空闲后再次操作。');
