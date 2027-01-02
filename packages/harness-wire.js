@@ -13,7 +13,7 @@ export function advertisedModels(values) {
     /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}$/.test(v) && !v.includes('//')))]
 }
 
-const statuses = ['ready', 'login_required', 'missing_adapter', 'unavailable', 'missing']
+const statuses = ['ready', 'login_required', 'no_models', 'missing_adapter', 'unavailable', 'missing']
 const fields = ['id', 'name', 'status', 'version', 'supportsMcp', 'capabilities', 'pluginVersion']
 
 function validCapabilities(value, id) {

@@ -1,3 +1,4 @@
+import {enableOfficial} from './official-plugins.js'
 import { expect, test } from 'bun:test'
 import { randomUUID as uid } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -172,4 +173,58 @@ test('Bamboo setup requires platform support and publishes only usable model IDs
   await a.poll({agentSetup:false,officialSetup:managed,harnesses:[{...primary,status:'ready'}]})
   expect(await view()).toMatchObject({managed:false,canLogin:false,installable:false})
   expect((await view()).models).toBeUndefined()
+})
+
+test('only an active login on the owning Client can display a short-lived provider link',async () => {
+  await using f = await fixture()
+  await enableOfficial(f.owner,'qoder')
+  const a=await f.register(), b=await f.register()
+  const qoder={id:'qoder',name:'Qoder CLI',status:'login_required',supportsMcp:false}
+  const target={pluginId:qoder.id}
+  const offer={harnesses:[primary,qoder],officialSetup:{supported:['qoder'],installed:['qoder'],web:['qoder']}}
+  const view=async()=> (await f.owner.request(path+'?pluginId=qoder')).clients.find(c=>c.id===a.deviceId)
+  await a.poll({...offer,officialSetup:{...offer.officialSetup,web:[]}})
+  await a.request('login',409,target)
+  await a.poll(offer)
+  await b.poll(offer)
+  await a.request('login',400,{...target,url:'https://qoder.com'})
+  await a.request('login',400,{...target,projectId:uid()})
+  await a.request('login',200,target)
+  const task=await a.poll(offer)
+  expect(task.action).toBe('login')
+  await a.report(task,'running')
+  const link='https://qoder.com/device/selectAccounts?'+new URLSearchParams({
+    challenge:'a'.repeat(43),challenge_method:'S256',client_id:uid(),machine_id:uid(),nonce:uid(),sourceType:'CLI'})
+  await b.report(task,'running',409,{link})
+  for (const bad of [link+'&machine_token=private',link.replace('qoder.com','qoder.com.example.org'),
+    link.replace('https:','http:'),link+'#fragment',link+'&challenge=duplicate',link.replace('/device','/other')])
+    await a.report(task,'running',400,{link:bad})
+  await a.report(task,'running',200,{link})
+  expect((await view()).task.link).toBe(link)
+  await a.request('cancel',409,{...target,taskId:uid()})
+  await a.request('cancel',200,{...target,taskId:task.id})
+  await a.report(task,'ready',409)
+  expect((await view()).task).toEqual({status:'cancelled',id:task.id,action:'login'})
+  await a.request('login',200,target)
+  const again=await a.poll(offer)
+  await a.report(again,'running',200,{link})
+  await a.poll({...offer,agentSetup:false})
+  await a.report(again,'ready',409)
+  expect((await view()).task).toBeUndefined()
+})
+
+test('existing credentials, no model access and project-only enrollment cannot trigger sign-in',async () => {
+  await using f = await fixture()
+  await enableOfficial(f.owner,'codex')
+  const a=await f.register()
+  const p=await f.post('projects',{name:'Project'})
+  const direct=await f.register(f.owner,'projects/'+p.id+'/pair')
+  const pluginId='codex'
+  const officialSetup={supported:[pluginId],installed:[pluginId],web:[pluginId]}
+  await direct.poll({officialSetup})
+  await direct.request('login',403,{pluginId})
+  for (const status of ['ready','no_models','missing']) {
+    await a.poll({officialSetup,harnesses:[primary,{...primary,id:'codex',name:'Codex',status}]})
+    await a.request('login',409,{pluginId})
+  }
 })
