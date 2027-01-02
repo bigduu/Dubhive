@@ -16,7 +16,7 @@ export function agentFormState(board, { bot, source, proposal, projectSkill, dev
     .map(s => [s.id, s.revision]))
   if (projectSkill && available.has(projectSkill.id)) pins.set(projectSkill.id, projectSkill.revision)
   const text = source ? duplicate(source) : { ...textOf(proposal ?? bot), avatar: bot?.avatar, starters: bot?.starters }
-  return { text, modelId:bot?.modelId ?? "", pins, grants }
+  return { text, pins, grants }
 }
 
 export function sharingScope(board, device, pins) {

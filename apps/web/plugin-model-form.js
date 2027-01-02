@@ -1,31 +1,14 @@
 import { button, choice, field, h, hint, icon, select } from "./ui.js"
 import { formError, message } from "./form-kit.js"
+import { endpointError, loopback } from "./model-validation.js"
+import { magpiePicker } from "./magpie-picker.js"
 import { sealConfiguration } from "./seal-configuration.js"
 
 const presets = {
   bamboo:[["openai","OpenAI"],["anthropic","Anthropic"],["gemini","Google Gemini"]],
   kimi:[["moonshot","Kimi 开放平台 · 中国"]],
 }
-const loopback = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/v1$/
-
-function endpointError(value,magpie) {
-  if (!URL.canParse(value)) return "请填写完整的服务地址。"
-  const url = new URL(value)
-  if (loopback.test(value) && url.href===value) return ""
-  if (magpie) return "Magpie 仅支持此 Client 上的 http://127.0.0.1:端口/v1。"
-  if (!value.startsWith("https://") || url.username || url.password || /[%?#@\\\s]/.test(value)) {
-    return "请使用 HTTPS，地址中不能包含账号、查询参数或片段。"
-  }
-  if (url.hostname==="localhost" || url.hostname.startsWith("[") || /^\d+\./.test(url.hostname)) {
-    return "HTTPS 服务请填写域名。本机网关请用 http://127.0.0.1:端口/v1。"
-  }
-  if (value.includes("..") || value.slice(8).includes("//") || !/^[a-zA-Z0-9._~/-]*$/.test(url.pathname)) {
-    return "请核对 API 根路径，移除编码字符、连续的斜线和上级目录。"
-  }
-  return ""
-}
-
-export function modelForm(plugin,client,label,send) {
+export function modelForm(ctx,plugin,client,label,send) {
   const {id:pluginId,revision} = plugin
   const providerField = select("服务商","provider",[
     ["custom","自定义端点"],["magpie","Magpie · 本机网关"],...(presets[pluginId] ?? []),
@@ -41,11 +24,13 @@ export function modelForm(plugin,client,label,send) {
   const trust = pluginId==="zcode" && choice("trustBridge","1",false,"我允许社区 ACP 桥读取此 Client 的专用模型配置和密钥。")
   const agree = trust && trust.querySelector("input")
   const help = h("p",{className:"hint",id:"plugin-endpoint-help"})
+  const catalog = h("div")
+  let picker
   const fail = formError()
   const save = button("保存并检测","check",submit,"primary","plugin-config-save")
   const node = h("section",{className:"plugin-model-form",role:"group","aria-label":"模型与密钥"},
     h("div","row",icon("device"),h("strong","truncate",label)),providerField,endpoint,help,
-    model,key,trust,hint("配置加密发送给所选 Client。检测通过后，此设备上使用该执行端的智能体都会切换配置，旧会话无法跨配置续接。"),fail)
+    key,catalog,model,trust,hint("只更改这台 Client 的默认账号。使用默认账号的智能体将切换配置，旧会话无法跨配置续接。工作空间模型配置不受影响。"),fail)
 
   function syncKey() {
     secret.setCustomValidity("")
@@ -76,6 +61,10 @@ export function modelForm(plugin,client,label,send) {
     secret.required = !magpie
     secret.placeholder = magpie ? "只填写网关密钥，未启用鉴权可留空" : "仅在此 Client 的专用目录中保存"
     syncEndpoint()
+    if (picker) picker.close()
+    catalog.hidden = !magpie
+    picker = magpie && magpiePicker(ctx,{client,url,secret,model:id})
+    catalog.replaceChildren(...(picker ? [picker.node] : []))
   }
   menu.onchange()
   url.oninput = syncEndpoint

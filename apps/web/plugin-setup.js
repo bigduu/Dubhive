@@ -1,4 +1,5 @@
 import { button, field, h, hint, icon, select, tool, warning } from "./ui.js"
+import { workspaceModels } from "./workspace-models.js"
 import { modelForm } from "./plugin-model-form.js"
 import { command, copyButton } from "./guide-kit.js"
 import { harnessState } from "./harnesses.js"
@@ -21,7 +22,7 @@ const signIn = {
 function loginGuide(plugin,client,label,required) {
   if (!plugin.builtin || !plugin.official || !Object.hasOwn(signIn,plugin.id) || (!required && !client.canLogin)) return
   if (client.setupKey && plugin.id==="bamboo") return required && h("section",{id:"plugin-login"},
-    h("strong","","使用自己的 API 密钥"),hint("选择服务商、Magpie 本机网关或自定义端点，保存后 Client 会自动检测模型。"))
+    h("strong","","选择模型配置"),hint("在工作空间保存可复用的模型配置，或单独设置这台 Client 的默认账号。"))
   if (client.webLogin && !required) return
   if (client.webLogin && required) return h("section",{id:"plugin-login"},
     h("strong","",plugin.name+" · 需要授权"),
@@ -54,7 +55,9 @@ export function clientSetup(ctx,plugin,guide) {
   const create = button("创建智能体","plus",async () => {
     const input = detail.querySelector("#plugin-model")
     if (input && !input.reportValidity()) return
-    const selection = {deviceId,plugin,modelId:input?.value.trim()}
+    const preset = detail.querySelector("#plugin-profile")
+    if (preset && !preset.reportValidity()) return
+    const selection = {deviceId,plugin,modelId:preset?.value ? undefined : input?.value.trim(),modelProfileId:preset?.value}
     await ctx.navigate("agents")
     ctx.pluginAgent(selection)
   },"primary","plugin-create-agent")
@@ -83,14 +86,14 @@ export function clientSetup(ctx,plugin,guide) {
   }
 
   function editModel(client,label) {
-    const editor = modelForm(plugin,client,label,payload=>load("configure",undefined,payload))
+    const editor = modelForm(ctx,plugin,client,label,payload=>load("configure",undefined,payload))
     picker.hidden = true
     detail.replaceChildren(editor.node)
     actions.replaceChildren(button("返回", "back", ()=>load(),"quiet"),editor.save)
     if (client.webLogin && client.status==="ready") {
       editor.node.append(button("改用厂商账号登录","right",()=>{
         editor.node.replaceChildren(h("strong","",name+" · 切换账号"),
-          hint("成功后，此 Client 上使用该执行端的智能体会切换账号，原生会话无法跨账号续接。"),
+          hint("成功后，使用此执行端默认账号的智能体会切换账号，原生会话无法跨账号续接。"),
           hint(deviceLogin(pluginId) ? "请在下一步打开官方登录页。" : "请在「"+label+"」上完成浏览器登录。"))
         actions.replaceChildren(button("返回","back",()=>load(),"quiet"),
           button("开始授权","right",()=>load("login"),"primary","plugin-login-start"))
@@ -130,7 +133,7 @@ export function clientSetup(ctx,plugin,guide) {
       return
     }
     if (pending(task)) {
-      const verb = {install:"安装",configure:"验证模型配置"}[task.action] ?? "检测"
+      const verb = {install:"安装",configure:"验证模型配置",bindModel:"启用工作空间模型"}[task.action] ?? "检测"
       if (task.action==="configure") actions.append(button("取消配置",null,()=>load("cancel",task.id),"quiet","plugin-config-cancel"))
       detail.replaceChildren(h("strong","",task.status==="running" ? "正在"+verb+"…" : "等待 Client "+verb+"…"),
         hint((online ? "" : "设备已离线。")+"关闭窗口不会取消已提交的任务。"))
@@ -138,13 +141,13 @@ export function clientSetup(ctx,plugin,guide) {
       return
     }
     if (!online) return detail.replaceChildren(hint("Client 已离线。请启动设备上的 Client 后刷新，或选择其他设备。"))
-    if (managed && action==="select") return load("detect")
+    if (managed && action==="select" && !client.profileRequired) return load("detect")
     actions.append(managed ? detect : button("刷新状态","refresh",()=>load(),"quiet"))
     if (managed && client.setupKey && plugin.builtin && plugin.official && plugin.config.allowModel && pluginId!=="qoder") {
-      actions.append(button("模型与密钥","settings",()=>editModel(client,label(client)),
-        status==="ready" ? "light" : "primary","plugin-configure"))
+      actions.append(button("默认账号","settings",()=>editModel(client,label(client)),"light","plugin-configure"))
+      actions.append(button("工作空间模型","cube",()=>workspaceModels(ctx),status==="ready" ? "light" : "primary"))
     }
-    const configError = task?.action==="configure" && task.status!=="ready"
+    const configError = ["bindModel","configure"].includes(task?.action) && task.status!=="ready"
     const reason = configError && ({expired:"配置已过期。",cancelled:"已取消配置。"}[task.status] ?? task.message ?? "模型验证失败。")
     const notice = reason && warning(reason+"原有配置保持不变，可重新检测或修改配置。")
     const login = status==="login_required" || (status!=="ready" && !configError && task?.code==="login_required")
@@ -164,22 +167,34 @@ export function clientSetup(ctx,plugin,guide) {
       return
     }
     if (notice && status!=="ready") return detail.replaceChildren(notice)
-    if (managed && !notice && ["failed","expired"].includes(task?.status)) {
+    if (managed && !notice && !client.profileRequired && ["failed","expired"].includes(task?.status)) {
       const reason = task.status==="expired" ? "任务已过期" : "接入失败"
       return detail.replaceChildren(warning(reason+"。"+(task.message || "请检查 Client 后重新检测。")))
     }
-    if (status==="ready" && (!managed || task?.status==="ready" || notice)) {
+    if (status==="ready" && (!managed || task?.status==="ready" || notice || client.profileRequired)) {
+      const presets = client.profiles ?? []
+      const required = client.profileRequired
+      if (required && !presets.length) return detail.replaceChildren(warning("请先启用工作空间模型配置。"))
+      const preset = presets.length && select("模型配置","modelProfileId",[
+        ["",required ? "请选择工作空间模型配置" : "使用执行端默认账号"],...presets.map(p=>[p.id,p.name+" · "+p.model]),
+      ],"",!!required)
       const choices = client.models?.length && select("ACP 模型","setupModelId",
         [["","使用执行端默认模型"],...client.models.map(id=>[id,id])],"",false)
       if (choices) choices.querySelector("select").id = "plugin-model"
-      const model = client.model && plugin.config.allowModel && (choices || field("ACP 模型 ID","setupModelId",{
+      const model = !required && client.model && plugin.config.allowModel && (choices || field("ACP 模型 ID","setupModelId",{
         id:"plugin-model",optional:true,maxLength:120,autocomplete:"off",spellcheck:false,
         pattern:"\\S+",title:"模型 ID 请勿包含空白字符",placeholder:"留空使用执行端默认模型",
       }))
       detail.replaceChildren(h("strong","",[name,version,"已就绪"].filter(Boolean).join(" · ")),
         hint("将在工作空间创建智能体。项目使用需单独授权。"),
-        ...[model,choices ? hint("模型列表由当前 Client 提供，创建时仍可修改。") : hint(model ? "仅填写此账号可用的模型 ID，请勿填写密钥。创建时仍可修改。" : "模型由执行端配置。"),
-          account].filter(Boolean))
+        ...[preset,model,account].filter(Boolean))
+      if (preset) {
+        const box = preset.querySelector("select")
+        box.id = "plugin-profile"
+        box.onchange = () => {
+          if (model) model.hidden = model.lastChild.disabled = !!box.value
+        }
+      }
       if (notice) detail.prepend(notice)
       if (pluginId==="qoder") detail.append(hint("Qoder 的自带密钥能力由厂商账号决定，无法直接配置任意端点。"))
       actions.append(create)

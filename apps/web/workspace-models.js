@@ -45,7 +45,7 @@ export function workspaceModels(ctx) {
     else list()
   }
   async function load(input,focus) {
-    const signal = show([hint(input ? "正在删除配置…" : "正在读取模型配置…")])
+    const signal = show([hint(input ? "正在更新模型配置…" : "正在读取模型配置…")])
     try {
       const data = await ctx.api(profilesPath,input,signal)
       if (!signal.aborted) receive(data,focus)
@@ -76,6 +76,12 @@ export function workspaceModels(ctx) {
       button("取消",null,()=>detail(p),"quiet"),
       button("删除配置","trash",()=>load({action:"delete",userId,id:p.id}),"danger"))
   }
+  function revoke(p,client) {
+    show([h("strong","","撤销「"+client.label+"」的模型授权？"),
+      warning("Client 下次空闲并联网时会清理这份配置的专用账号。其他设备不受影响。")],
+      button("取消",null,()=>detail(p),"quiet"),
+      button("撤销授权","trash",()=>load({action:"revoke",userId,id:p.id,deviceId:client.id},p.id),"danger"))
+  }
   function detail(p) {
     const sections = p.devices.map(deviceId=>{
       const client = clients.find(c=>c.id===deviceId)
@@ -84,13 +90,18 @@ export function workspaceModels(ctx) {
         (plugin.id!=="zcode" || p.trustBridge))
       return h("section","profile-device",
         h("div","row",icon("device"),h("strong","grow",client.label),
-          h("span",{className:"lib-state","data-online":client.online},client.online ? "在线" : "离线")),
+          h("span",{className:"lib-state","data-online":client.online},client.online ? "在线" : "离线"),tool("撤销此 Client 的授权","trash",()=>revoke(p,client))),
         plugins.length ? plugins.map(plugin=>{
           const enabled = p.bindings.some(b=>b.deviceId===deviceId && b.pluginId===plugin.id)
           const activate = button("启用",null,()=>bind(p,client,plugin),"light")
           activate.disabled = !client.online
+          const create = enabled && button("新建智能体","plus",async ()=>{
+            await ctx.navigate("agents")
+            ctx.pluginAgent({deviceId,plugin,modelProfileId:p.id})
+          },"light")
+          if (create) create.disabled = !client.online || !plugin.ready
           return h("div","row",h("span","grow",plugin.name),enabled
-            ? h("span",{className:"lib-state","data-online":true},"已启用") : activate)
+            ? h("span",{className:"lib-state","data-online":true},"已启用") : activate,create)
         }) : hint("请在插件管理中启用兼容插件，允许指定模型并安装到此 Client。"))
     })
     show([h("div","row",icon("cube"),summary(p)),
