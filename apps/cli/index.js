@@ -11,7 +11,7 @@ import { check, enableDiscovery, label, scan } from './local.js';
 import { daemon, moveDevice, setup } from './service.js';
 import { installService, serviceStatus, uninstallService } from './autostart.js';
 import { readSkill, skills, skillsUsage } from './skills.js';
-import { nativeProjects } from './native-projects.js';
+import { grantRepository, nativeProjects } from './native-projects.js';
 import { repositories } from './repositories.js';
 
 const usage = [
@@ -33,6 +33,7 @@ const usage = [
   '使用 --code-stdin 从标准输入读取单行配对码。',
   '使用 DUBHIVE_CLIENT_HOME 设置本机数据目录。默认 ~/.dubhive/client，每个目录登记一个运行时。',
   'dubhive native-projects add --project UUID --plugin ID --native ID --name LABEL',
+  'dubhive native-projects add --project UUID --plugin ID --repo /absolute/git/root --name LABEL',
   '  为 DubHive 项目登记插件原生项目。仅公开 LABEL 和授权编号，原生项目 ID 留在本机。',
   'dubhive native-projects list  查看本机原生项目授权。',
   'dubhive native-projects remove --key UUID  撤销授权。',
@@ -196,10 +197,10 @@ async function main(argv) {
   if (command === 'native-projects') {
     const [action = 'list', ...rest] = args;
     check(['list', 'add', 'remove'].includes(action), usage);
-    const keys = action === 'add' ? ['project', 'plugin', 'native', 'name'] : action === 'remove' ? ['key'] : [];
-    const options = parse(rest, keys);
-    check(keys.every(key => options[key]), usage);
-    const entries = nativeProjects(home, action, options);
+    const keys = action === 'add' ? ['project', 'plugin', 'name'] : action === 'remove' ? ['key'] : [];
+    const options = parse(rest, action === 'add' ? [...keys,'native','repo'] : keys);
+    check(keys.every(key => options[key]) && (action !== 'add' || !!options.repo !== !!options.native), usage);
+    const entries = options.repo ? await grantRepository(home,options) : nativeProjects(home, action, options);
     if (action !== 'list') console.log('已更新本机授权，Client 将在轮询时同步。');
     console.log('原生项目授权', entries.length);
     for (const row of entries) console.log(row.name, row.harnessId, row.projectId, '--key', row.key);

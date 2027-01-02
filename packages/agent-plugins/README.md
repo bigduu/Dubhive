@@ -2,6 +2,8 @@
 
 使用这个 SDK 可以将提供 ACP 标准输入输出接口的 Agent 接入 DubHive。开发者发布公开的 JSON 清单，Workspace 管理员安装并启用插件。执行程序和启动参数由设备所有者在 Client 上配置。Server 和浏览器只处理数据。
 
+需要绑定具体代码项目时，可参考 [OpenCode 原生项目接入](../../examples/opencode-project/README.md)。普通 OpenCode 插件继续支持无项目任务。
+
 ## 编写插件
 
 以 [OpenCode 清单](../../examples/opencode/plugin.json) 为例，在仓库根目录运行以下命令。验证通过后，命令输出可直接安装的 JSON。失败时退出码为 1。

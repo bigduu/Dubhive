@@ -24,6 +24,7 @@ export function threadBinding(journal, profile, job, { harness, mcpServers }) {
     profile.git?.repository, profile.git?.base, job.git?.mode, profile.git?.files,
     ...(job.pluginRevision !== undefined ? [{ pluginRevision:job.pluginRevision }] : []),
     ...(harness.pluginVersion ? [{ version:harness.pluginVersion, isolation:isolationFor(harness) }] : []),
+    ...(harness.projectAdapter ? [harness.projectAdapter, harness.repository] : []),
     ...(job.repositoryKey ? [job.bindingId, job.repositoryKey] : []),
     ...(job.nativeProjectKey ? [{ key:job.nativeProjectKey, project:harness.nativeProjectId }] : []),
   ])).digest('hex');

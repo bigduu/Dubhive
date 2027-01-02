@@ -24,6 +24,21 @@ test('the plugin catalog emits only trusted controls and public capability value
     assert(!isHarnessEntry({...row,capabilities:value}))
 })
 
+test('only external plugins requiring native projects can declare the Git source', () => {
+  const caps = { ...capabilities, projectSource:'git' }
+  const row = { id:'x-opencode-project', pluginVersion:'1.0.0', name:'OpenCode', status:'ready',
+    supportsMcp:false, capabilities:caps }
+  assert(isHarnessEntry(row))
+  assert.deepEqual(publicHarness(row),row)
+  const { pluginVersion, ...builtin } = row
+  assert(!isHarnessEntry({...builtin,id:'bamboo'}))
+  assert(!isHarnessEntry({...builtin,id:'custom'}))
+  for (const change of [{nativeProject:'optional'},{nativeProject:'none'},{projectSource:'url'},
+    {projectSource:null},{projectSource:undefined},{path:'/private'}])
+    assert(!isHarnessEntry({...row,capabilities:{...caps,...change}}))
+  assert.deepEqual(publicHarness({...row,capabilities:{...caps,path:'/private'}}),row)
+})
+
 // A separate ACP process records the RPC sequence. Failure checks assert that
 // no prompt left the client, including when opening a stored session.
 function fixture() {

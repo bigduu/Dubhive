@@ -102,16 +102,23 @@ export async function gitConfiguration(config, workspace) {
 }
 
 function externalLauncher(entry) {
-  check(entry && Object.keys(entry).every(k => ['manifest','command','args','isolation'].includes(k)),
-    '外部插件只允许指定清单、本机命令、参数和隔离配置。');
+  check(entry && Object.keys(entry).every(k => ['manifest','command','args','isolation','projectAdapter'].includes(k)),
+    '外部插件只允许指定清单、本机命令、参数、项目适配器和隔离配置。');
   let manifest;
   try { manifest = definePlugin(entry.manifest); }
   catch (error) { check(false, error.message); }
   const { id, name, version:pluginVersion } = manifest;
-  const { isolation } = entry;
+  const { isolation, projectAdapter } = entry;
   const local = program(entry);
   check(isolation === undefined || (provider(isolation) && identifyLauncher(local) === isolation),
     '隔离配置必须匹配本机内置执行端的命令。');
+  if (projectAdapter !== undefined) {
+    check(projectAdapter === 'opencode' && isolation === undefined &&
+      /^opencode(?:\.exe)?$/.test(basename(local.executable.path)) &&
+      local.args.length === 2 && local.args[0] === 'acp' && local.args[1] === '--pure',
+      'OpenCode 项目适配器仅支持独立的 opencode acp --pure。');
+    return { id, name, pluginVersion, ...local, projectAdapter };
+  }
   const args = provider(isolation)?.explicitArgs?.(local.args, check) ?? local.args;
   return { id, name, pluginVersion, ...local, args, ...(isolation && { isolation }) };
 }
@@ -280,7 +287,9 @@ export function preflight(profile, job, journal) {
   if (job.nativeProjectKey !== undefined) {
     check(journal && supportsNative(harness) && job.harnessId === harness.id && job.projectId === profile.projectId,
       '此执行端不能使用指定的原生项目。');
-    harness = { ...harness, nativeProjectId:journal.nativeProject(job) };
+    const { nativeId, repository } = journal.nativeProject(job);
+    check(!!repository === !!harness.projectAdapter, '原生项目适配器与本机登记不一致。');
+    harness = { ...harness, nativeProjectId:nativeId, ...(repository && { repository }) };
   } else check(harness.capabilities?.nativeProject !== 'required', '请先为此执行端绑定原生项目。');
   verify(harness.executable, false);
   if (harness.cli) verify(harness.cli, false);

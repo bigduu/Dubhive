@@ -27,7 +27,8 @@ function applyPolicy(plugin, entry) {
     ...(problem && {status:'unavailable',pluginProblem:problem}),
     supportsMcp:!!(allowMcp && entry.supportsMcp && !problem),
     capabilities:{resume:!!caps?.resume,model:!!allowModel && caps?.model !== false,
-      nativeProject:allowNativeProjects ? caps?.nativeProject ?? 'none' : 'none'}}
+      nativeProject:allowNativeProjects ? caps?.nativeProject ?? 'none' : 'none',
+      ...(allowNativeProjects && caps?.projectSource && {projectSource:caps.projectSource})}}
 }
 
 function project(catalog, offer) {

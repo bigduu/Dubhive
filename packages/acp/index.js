@@ -5,6 +5,7 @@ import { basename, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isolationFor, provider, supportsSessionMcp } from './providers.js';
 import { sessionHome } from './session-home.js';
+import { openCodeProject } from './opencode-project.js';
 import { toolActivity } from './progress.js';
 
 const maxFrame = 2 * 1024 * 1024;
@@ -154,6 +155,12 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
   const { command, args = [], nativeProjectId } = client;
   const kind = isolationFor(client);
   const persistent = storage !== undefined;
+  const openCode = client.projectAdapter === 'opencode';
+  async function confirmProject(sid) {
+    const actual = await openCodeProject(command, (await home).env, workspace, sid);
+    if (!actual || (nativeProjectId !== undefined && actual !== nativeProjectId)) throw invalidProject();
+    return actual;
+  }
   let resumable = false;
   let home, child, closed, closing, pending, sessionId, turn;
   let sequence = 0, total = 0;
@@ -298,6 +305,10 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     const { name, version } = init.agentInfo ?? {};
     const method = resumeMethod(init.agentCapabilities);
     const capabilities = capabilitiesFor(init.agentCapabilities, method);
+    if (openCode) {
+      if (name !== 'OpenCode' || !client.pluginVersion || !method || capabilities.nativeProject !== 'none') throw invalidProject();
+      Object.assign(capabilities, { nativeProject:'required', projectSource:'git' });
+    }
     const info = {
       capabilities,
       name: typeof name === 'string' && name.trim() ? name.slice(0, 128) : basename(command),
@@ -309,13 +320,15 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     }
     if (modelId && !capabilities.model) throw failure('MODEL', '此执行端不支持指定模型。');
     resumable = persistent && capabilities.resume;
-    const meta = sessionMeta(kind, persistent, capabilities.nativeProject, nativeProjectId);
+    if (openCode && !probing && !nativeProjectId) throw invalidProject();
+    if (openCode && resumeId !== undefined) await confirmProject(resumeId);
+    const meta = openCode ? undefined : sessionMeta(kind, persistent, capabilities.nativeProject, nativeProjectId);
     const params = { cwd: workspace, mcpServers, ...(meta && { _meta:meta }) };
     if (resumeId !== undefined && !method)
       throw failure('RESUME', '此执行端未声明原生会话恢复能力，未创建新会话。');
     const result = resumeId === undefined ? await request('session/new', params)
       : await request(method, { ...params, sessionId: resumeId });
-    if (result._meta?.dubhive?.projectId !== nativeProjectId) throw invalidProject();
+    if (!openCode && result._meta?.dubhive?.projectId !== nativeProjectId) throw invalidProject();
     if (resumeId === undefined) {
       sessionId = result.sessionId;
       if (!validSessionId(sessionId) || (result.cwd !== undefined && result.cwd !== workspace)) throw invalid();
@@ -327,6 +340,7 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       // updates. Drain already queued output with no request owning it.
       await delay(0);
     }
+    if (openCode && probing) info.projectId = await confirmProject(sessionId);
     if (modelId) await request('session/set_model', { sessionId, modelId });
     return info;
   }
@@ -360,6 +374,8 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       }
       // Bind each new job to the existing session before local checks or
       // delivery. Cancellation during either hook must prevent later sends.
+      checkAlive();
+      if (openCode) await confirmProject(sessionId);
       checkAlive();
       await onSession?.(sessionId, { resumable });
       checkAlive();

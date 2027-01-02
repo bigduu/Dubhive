@@ -7,6 +7,7 @@ import { acpConversation } from '../../packages/acp/index.js';
 import { disposeSession, nativeLauncher, nativeProfile, sessionPool, threadBinding } from './sessions.js';
 import { check, configFile, configure, inventory, label, metadata, nativeHarness, preflight, scan } from './local.js';
 import { approvedRepositories, gitPool, repositoryFor, uuid } from './repositories.js';
+import { openCheckout } from './opencode-checkout.js';
 import { checkoutGit, publishDelivery } from './git.js';
 import { runCheck } from './check.js';
 import { sourceFiles } from './files.js';
@@ -114,7 +115,9 @@ export async function execute(journal, registration, job, signal, sessions, inte
   const runSignal = interrupt && signal ? AbortSignal.any([signal, interrupt]) : interrupt ?? signal;
   let sessionId, checkout, proof, outcome, checking, refused = false;
   let entry = {};
-  const retain = sessions && turn && job.retainSession !== false;
+  // A verified project adapter can restore state from its private profile.
+  // Leave no idle process holding a repository after its grant is revoked.
+  const retain = sessions && turn && job.retainSession !== false && !selected.harness.projectAdapter;
   const progress = progressReporter(batch => post(profile, 'progress', { ...key, sessionId, ...batch }, signal));
   try {
     preflight(profile, job, journal);
@@ -125,6 +128,12 @@ export async function execute(journal, registration, job, signal, sessions, inte
     if (job.git) {
       checkout = await checkoutGit(profile.git, profile.workspace.real, job, journal.home, entry.directory, turn?.native?.checkout, authorize);
       entry.directory = checkout.directory;
+    }
+    let cwd = checkout?.cwd ?? profile.workspace.real;
+    if (selected.harness.repository && !checkout) {
+      check(turn?.native, 'OpenCode 项目要求独立的原生会话目录。');
+      cwd = await openCheckout(selected.harness.repository,turn.native.checkout,!!turn.last);
+      authorize();
     }
     const files = profile.git?.files && await sourceFiles(checkout, profile.git.files, job.git.mode === 'write');
     const confirm = () => post(profile, 'report', { ...key, sessionId, status: 'running',
@@ -172,7 +181,7 @@ export async function execute(journal, registration, job, signal, sessions, inte
         '该执行端未提供原生会话恢复能力，原进程已结束。未创建新会话。');
       const input = [selected.prompt, files?.prompt].filter(Boolean).join('\n\n');
       authorize();
-      entry.peer ??= acpConversation(nativeLauncher(selected.harness, turn?.native?.sessionDir), checkout?.cwd ?? profile.workspace.real, {
+      entry.peer ??= acpConversation(nativeLauncher(selected.harness, turn?.native?.sessionDir), cwd, {
         modelId: job.modelId, mcpServers: selected.mcpServers, storage, resumeId: turn?.last?.sessionId,
       });
       return entry.peer.prompt(input, hooks);

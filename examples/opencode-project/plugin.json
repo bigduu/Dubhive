@@ -1,0 +1,7 @@
+{
+  "apiVersion": 1,
+  "id": "x-opencode-project",
+  "name": "OpenCode Projects",
+  "version": "1.0.0",
+  "description": "仅在已授权的 OpenCode 原生项目中运行。每条会话使用独立的 Git 工作目录，通过 OpenCode 核对项目和会话归属。"
+}
