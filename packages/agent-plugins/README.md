@@ -51,6 +51,12 @@ bun packages/agent-plugins/sdk.js check-npm examples/npm-plugin/package.json
 
 4. 公开发布后，目录按关键词发现包，再检查 [`latest` 指向的版本](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/)。`dubhive-plugin` 用于搜索，`latest` 用于选取版本。单独创建名为 `dubhive-plugin` 的 dist-tag 无法加入目录。新包需要等 npm 搜索索引更新后才可发现。
 
+[Qwen Code 社区插件](../../plugins/qwen-code/README.md) 提供可用的 Client 配置和原生续接验证方法。安装真实 Qwen Code 并启动示例中的本机模型服务后，可在仓库根目录运行以下检查。它会在临时工作目录中启动两个独立的 ACP 进程，向本机模型发送两条消息，检查第二个进程能否从原生会话取回随机标记。
+
+```sh
+DUBHIVE_TEST_QWEN="$(command -v qwen)" bun test tests/qwen-plugin.test.js
+```
+
 ### 来源与权限
 
 目录仅展示未标记废弃、带有 SHA-512 完整性标识的合规版本。安装前服务端重新核对包名、版本、完整性标识和清单。如有变化，请刷新目录并重新确认。

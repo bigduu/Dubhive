@@ -1,0 +1,30 @@
+{
+  "name": "dubhive-plugin-qwen-code",
+  "version": "1.0.0",
+  "description": "Community DubHive ACP adapter manifest for Qwen Code with native session resume.",
+  "keywords": [
+    "dubhive-plugin",
+    "qwen-code",
+    "acp"
+  ],
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bigduu/Dubhive.git",
+    "directory": "plugins/qwen-code"
+  },
+  "files": [
+    "client.example.json"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "dubhive": {
+    "apiVersion": 1,
+    "id": "x-qwen-code",
+    "name": "Qwen Code",
+    "version": "1.0.0",
+    "description": "Use Qwen Code over ACP for coding and review tasks with isolated, resumable sessions in DubHive."
+  }
+}

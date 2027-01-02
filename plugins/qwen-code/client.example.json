@@ -1,0 +1,28 @@
+{
+  "harness": {
+    "manifest": {
+      "apiVersion": 1,
+      "id": "x-qwen-code",
+      "name": "Qwen Code",
+      "version": "1.0.0",
+      "description": "Use Qwen Code over ACP for coding and review tasks with isolated, resumable sessions in DubHive."
+    },
+    "command": "/absolute/path/to/qwen",
+    "args": [
+      "--acp",
+      "--auth-type",
+      "openai",
+      "--openai-base-url",
+      "http://127.0.0.1:45987/v1",
+      "--openai-api-key",
+      "unused",
+      "--model",
+      "qwen-native",
+      "--approval-mode",
+      "default",
+      "--no-telemetry",
+      "--safe-mode",
+      "--chat-recording"
+    ]
+  }
+}
