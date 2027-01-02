@@ -1,4 +1,4 @@
-import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../../packages/resource-wire.js'
 
 export const runtimeOnline = (stamp, now = Date.now()) => !!stamp && stamp > now - 20000
 

@@ -1,7 +1,7 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, field, id, now } from './data.js'
 import { selectHarness } from './harnesses.js'
-import { runtimeOnline, runtimeSeen } from './runtime-store.js'
+import { runtimeOnline, runtimeSeen } from './storage/runtime.js'
 import { threadFor } from './threads.js'
 
 // A first agent has no bot yet. Use a private, disposable ACP turn directly

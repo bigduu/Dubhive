@@ -1,3 +1,4 @@
+import { preferenceStore } from './storage/personal.js'
 import { check } from './data.js'
 
 const sidebarOrder = ['properties','workflow','planning','relations','artifacts','execution','metadata']
@@ -33,16 +34,10 @@ function validate(shortcuts) {
 }
 
 export function personalPreferences(db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS personal_preferences (
-    userId TEXT PRIMARY KEY REFERENCES access_users(id) ON DELETE CASCADE,
-    revision INTEGER NOT NULL, settings TEXT NOT NULL
-  )`)
-  const get = db.query('SELECT revision, settings FROM personal_preferences WHERE userId=?')
-  const write = db.query(`INSERT INTO personal_preferences VALUES (?,?,?)
-    ON CONFLICT(userId) DO UPDATE SET revision=excluded.revision, settings=excluded.settings`)
+  const preferences = preferenceStore(db)
   function read(id) {
-    const row = get.get(id)
-    return { ...(row ? JSON.parse(row.settings) : defaults), revision: row?.revision ?? 0, defaultKeys: defaults.shortcuts, sidebarOrder }
+    const row = preferences.read(id)
+    return { ...(row?.settings ?? defaults), revision: row?.revision ?? 0, defaultKeys: defaults.shortcuts, sidebarOrder }
   }
   function save(user, data) {
     check(user, '请先登录。', 401)
@@ -54,7 +49,7 @@ export function personalPreferences(db) {
     else if (key === 'ticketSidebar') validateSidebar(value)
     else check(Object.hasOwn(choices, key) && choices[key].includes(value), '不支持这项偏好设置。')
     settings[key] = value
-    write.run(user.id, revision + 1, JSON.stringify(settings))
+    preferences.save(user.id, revision + 1, settings)
     return read(user.id)
   }
   return { read, save }

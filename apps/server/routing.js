@@ -1,3 +1,4 @@
+import { routingStore } from './storage/routing.js'
 import { check, current, id, now, requireRole } from './data.js'
 import { priorities } from './projects.js'
 import { needsTriage } from './ticket-assignment.js'
@@ -57,15 +58,8 @@ function changes(run) {
 // Keep earlier runs as receipt fences, with only the latest visible per ticket.
 export function createRouting(db, store, access, workflows, planning, dispatch, controls) {
   const policy = createRoutingPolicy(store, access, workflows)
-  const latest = db.query(`SELECT body FROM entities WHERE kind='routing' AND project=?
-    AND json_extract(body,'$.ticketId')=? ORDER BY rowid DESC LIMIT 1`)
-  const pending = db.query(`SELECT body FROM entities WHERE kind='routing' AND project=?
-    AND json_extract(body,'$.status') IN ('queued','running','suggested')`)
-  const history = db.query(`SELECT body FROM entities WHERE rowid IN
-    (SELECT MAX(e.rowid) FROM entities e JOIN workspace_tickets t
-      ON t.id=json_extract(e.body,'$.ticketId') AND t.scope=e.project
-      WHERE e.kind='routing' AND e.project=? GROUP BY t.id)`)
-  const recent = (p, ticket) => JSON.parse(latest.get(p, ticket.id)?.body ?? 'null')
+  const runs = routingStore(db)
+  const recent = (p, ticket) => runs.latest(p, ticket.id)
   const write = (p, run) => store.put(p, 'routing', run)
   const audit = (p, ticket, who, body) => planning.activity(p, ticket, who, 'routing', body)
   const botActor = run => ({ id: run.botId, name: run.botName })
@@ -130,8 +124,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   }
 
   function recheck(project) {
-    const projects = project && project!==WORKSPACE_SCOPE ? [project] : db.query(
-      "SELECT DISTINCT project FROM entities WHERE kind IN ('routing-settings','routing')").all().map(s => s.project)
+    const projects = project && project!==WORKSPACE_SCOPE ? [project] : runs.scopes()
     for (const p of projects) {
       const cfg = policy.settings(p)
       const batch = { settings: cfg }
@@ -144,7 +137,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
             store.put(p, 'routing-settings', { ...cfg, problem: expected(error), revision: cfg.revision + 1 })
         }
       }
-      for (const row of pending.all(p)) refresh(p, JSON.parse(row.body), batch)
+      for (const run of runs.pending(p)) refresh(p, run, batch)
     }
   }
 
@@ -153,7 +146,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     const { projectId: p, user } = scope
     return store.once(p, user.id, 'tickets/triage-settings', input, () => {
       const settings = policy.configure(p, user, input)
-      for (const row of pending.all(p)) finish(p, JSON.parse(row.body), 'manual',
+      for (const run of runs.pending(p)) finish(p, run, 'manual',
         '分配设置已更新，原分析失效。', user)
       if (p === WORKSPACE_SCOPE) recheck(p)
       return { revision: settings.revision, mode: settings.mode }
@@ -292,8 +285,8 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     if (!canDispatch || !p) return { routing: {}, mode: 'off' }
     const routing = {}
     const batch = { settings: policy.settings(p) }
-    for (const { body } of history.all(p)) {
-      const run = refresh(p, JSON.parse(body), batch)
+    for (const item of runs.history(p)) {
+      const run = refresh(p, item, batch)
       routing[run.ticketId] = view(p, run, actor)
     }
     return { routing, mode: batch.settings.mode }
@@ -323,7 +316,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     return reviewed(run,ticket,adjustment).classification
   }
 
-  const client = createRoutingClient(db, store, { inspect, refresh, finish, complete,
+  const client = createRoutingClient(runs.queued, store, { inspect, refresh, finish, complete,
     prompt: policy.prompt, intake: controls.intake })
   return { configure, confirmProject, enqueue, override, recheck, decide, snapshot, projection, ...client }
 }

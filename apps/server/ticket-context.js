@@ -1,5 +1,6 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, now } from './data.js'
+import { moveReferences, moveTicketHistory } from './storage/ticket.js'
 import { manualColumn } from './columns.js'
 
 // Compute once per board. The write path uses the same checks inside its transaction.
@@ -16,17 +17,13 @@ export function moveEligibility(db, scope, tickets, activity, rules) {
       for (const key of [t.id,...related]) blocked.set(key,'请先解除父子和前置依赖关系。')
     }
   }
-  const cross = db.query(`SELECT t.id FROM workspace_tickets t WHERE t.scope=?
-    AND EXISTS(SELECT 1 FROM ticket_blockers WHERE source=t.id OR target=t.id)`)
-  for (const {id} of cross.all(p)) blocked.set(id,'请先解除跨范围的前置依赖关系。')
+  const { cross, linked } = moveReferences(db, p)
+  for (const {id} of cross) blocked.set(id,'请先解除跨范围的前置依赖关系。')
   for (const rule of rules) {
     if (rule.ticketId && ['waiting','attention'].includes(rule.status))
       blocked.set(rule.ticketId,'请先处理绑定的自动化等待条件。')
   }
-  const linked = db.query(`SELECT kind, json_extract(body,'$.ticketId') ticket FROM entities
-    WHERE project=? AND (kind IN ('assignment','artifact')
-      OR (kind='routing' AND json_extract(body,'$.status')='running'))`)
-  for (const {kind,ticket} of linked.all(p)) {
+  for (const {kind,ticket} of linked) {
     blocked.set(ticket,kind === 'routing' ? '分流正在执行，请等待结束后再移动。' :
       kind === 'artifact' ? '工单已有附件，不能跨范围移动。' : '工单已有执行或交付记录，不能跨范围移动。')
   }
@@ -84,14 +81,8 @@ export function ticketContexts(db,store,access,work,layout,rules) {
       // Only neutral authorship follows the ticket. Keep scoped audit events
       // in the original context, out of the destination activity feed.
       const created = events.find(e=>e.ticketId===id && e.kind==='created')
-      if (created) {
-        const {assignedTo,...origin} = created
-        db.query("UPDATE entities SET project=?,body=? WHERE project=? AND kind='activity' AND id=?")
-          .run(to,JSON.stringify({...origin,body:'创建了工单'}),from,created.id)
-      }
-      db.query(`DELETE FROM ticket_subscriptions WHERE ticket=? AND project=? AND actor NOT IN
-        (SELECT userId FROM access_ticket_roles WHERE projectId=?)`).run(id,from,to)
-      db.query('UPDATE ticket_subscriptions SET project=? WHERE ticket=? AND project=?').run(to,id,from)
+      const { assignedTo, ...origin } = created ?? {}
+      moveTicketHistory(db, from, to, id, created && { ...origin, body:'创建了工单' })
       store.put(to,'activity',{id:crypto.randomUUID(),ticketId:id,version:next.version,kind:'edited',
         createdAt:next.updatedAt,actorId:user.id,actorName:user.name,
         body:projectId ? '将工单移入本项目，等待重新分配' : '将工单移至工作空间，等待重新分配'})

@@ -1,3 +1,4 @@
+import { squadStore } from './storage/assignment.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, distinct, field, list } from './data.js'
 import { canInvoke } from './bot-access.js'
@@ -74,12 +75,7 @@ export function squadBlock(store,access,p,a) {
 }
 
 export function squadAutonomy(db,store,access,{createTicket,columns,dispatch,update,planning}) {
-  const activeWhere = `kind='assignment' AND json_extract(body,'$.autonomy') IS NOT NULL
-    AND json_extract(body,'$.status') IN ('running','unknown','waiting')`
-  db.exec('CREATE INDEX IF NOT EXISTS squad_active ON entities(project) WHERE '+activeWhere)
-  const active = db.query(`SELECT project,body FROM entities WHERE ${activeWhere} AND (?1 IS NULL OR project=?1)`)
-  // Board-only consumers can initialize work without the identity schema.
-  const user = a=>db.query('SELECT id,name FROM access_users WHERE id=?').get(a.actor)
+  const squads = squadStore(db)
   const reason = (p,a)=>squadBlock(store,access,p,a)
 
   function block(p,a,notice) {
@@ -90,16 +86,15 @@ export function squadAutonomy(db,store,access,{createTicket,columns,dispatch,upd
   }
 
   function recheck(project) {
-    for (const row of active.all(project ?? null)) {
-      const a=JSON.parse(row.body)
+    for (const {project:p, assignment:a} of squads.active(project)) {
       if (a.handoffStopped) continue
-      const notice=reason(row.project,a)
+      const notice=reason(p,a)
       if (!notice) continue
-      if (a.status==='waiting') block(row.project,a,notice)
+      if (a.status==='waiting') block(p,a,notice)
       else {
         a.handoffStopped=true
         a.notice=notice+' 当前执行结束后不会自动交接。'
-        update(row.project,a,a.status)
+        update(p,a,a.status)
       }
     }
   }
@@ -110,7 +105,7 @@ export function squadAutonomy(db,store,access,{createTicket,columns,dispatch,upd
     check(hasNativeSession(a) && a.resumable,'队长未提供可持久续接的原生会话。',409)
     const tasks=parsePlan(a)
     const parent=store.get(p,'ticket',a.ticketId)
-    const scope={projectId:p,user:user(a),...columns.snapshot(p),squadPlanId:a.id}
+    const scope={projectId:p,user:squads.actor(a.actor),...columns.snapshot(p),squadPlanId:a.id}
     const children=tasks.map(task=>createTicket(scope,{...task,parentId:parent.id,goalId:parent.goalId}))
     const childIds=children.map(t=>t.id)
     const members=Object.fromEntries(children.flatMap((t,i)=>tasks[i].dispatch.botId ? [[t.id,tasks[i].dispatch.botId]]:[]))
@@ -137,7 +132,7 @@ export function squadAutonomy(db,store,access,{createTicket,columns,dispatch,upd
 
   const resume=db.transaction((p,parent,plan,deliveries)=>{
     const next=dispatch.summarize(p,parent,plan,deliveries)
-    planning.activity(p,store.get(p,'ticket',parent.id),user(plan),'dispatched','子单全部通过验收，已续接队长「'+next.botName+'」的原会话汇总。')
+    planning.activity(p,store.get(p,'ticket',parent.id),squads.actor(plan.actor),'dispatched','子单全部通过验收，已续接队长「'+next.botName+'」的原会话汇总。')
   })
 
   // Only an accepted child in the frozen set is a barrier participant.

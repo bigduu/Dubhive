@@ -63,11 +63,18 @@ GitHub 适配器负责验签与工作流匹配，`hookDelivery(env)` 对临时�
 
 ### 数据访问与权限
 
-- [data.js](../../apps/server/data.js) 只放校验、标识和时间等通用函数。[records.js](../../apps/server/records.js) 负责按范围读写、事务内通知和按范围与操作人隔离的幂等回执。读取记录前，调用方须先核实授权。
-- [access-store.js](../../apps/server/access-store.js) 查询成员、团队和当前有效授权。[access.js](../../apps/server/access.js) 合并角色并判断权限。看板批量读取项目权限，写操作在事务中单独复核。分流候选项目使用 `dispatchProjects`，要求当前操作人拥有该项目的派工权。
-- [ticket-store.js](../../apps/server/ticket-store.js) 维护工作空间内唯一的工单编号。普通保存只写原范围。[移动工单](../../apps/server/ticket-context.js) 核对来源和目标权限、清理原项目字段后，在一条语句中校验来源与版本并更新项目和内容。
-- [ticket-index.js](../../apps/server/ticket-index.js)、详情中的跨项目依赖和搜索共用 `visibleTicketScopes`，首个 SQL 参数绑定当前登录用户的 ID。关联工单也要单独过滤。隐藏的前置工单可阻止交付，页面仅显示受限提示。[portfolio.js](../../apps/server/portfolio.js) 负责分组、统计和待办列表。
-- [runtime-store.js](../../apps/server/runtime-store.js) 按授权绑定查询心跳和占用情况。[runtime-pool.js](../../apps/server/runtime-pool.js) 负责选择执行队列。跨项目复用一台设备时，项目只接收自己的绑定标识。
+SQLite 连接、建表、索引、查询和行解码集中在 [storage](../../apps/server/storage)。按业务对象添加读写方法，参数明确传入作用域、用户和对象标识。业务层决定操作权限、事务范围和状态变更。数据访问层可以引用同层模块、通用函数和共享协议，不能反向加载业务服务。
+
+- [data.js](../../apps/server/data.js) 只放校验、标识和时间等通用函数。[storage/records.js](../../apps/server/storage/records.js) 负责按范围读写、事务内通知和按范围与操作人隔离的幂等回执。读取记录前，调用方须先核实授权。
+- [storage/access.js](../../apps/server/storage/access.js) 查询成员、团队和当前有效授权。[access.js](../../apps/server/access.js) 合并角色并判断权限。看板批量读取项目权限，写操作在事务中单独复核。分流候选项目使用 `dispatchProjects`，要求当前操作人拥有该项目的派工权。
+- [storage/ticket.js](../../apps/server/storage/ticket.js) 维护工作空间内唯一的工单编号。普通保存只写原范围。[移动工单](../../apps/server/ticket-context.js) 核对来源和目标权限、清理原项目字段后，在一条语句中校验来源与版本并更新项目和内容。
+- [storage/ticket-index.js](../../apps/server/storage/ticket-index.js)、详情中的跨项目依赖和搜索共用 `visibleTicketScopes`，首个 SQL 参数绑定当前登录用户的 ID。关联工单也要单独过滤。隐藏的前置工单可阻止交付，页面仅显示受限提示。[portfolio.js](../../apps/server/portfolio.js) 负责分组、统计和待办列表。
+- [storage/runtime.js](../../apps/server/storage/runtime.js) 按授权绑定查询心跳和占用情况。[runtime-pool.js](../../apps/server/runtime-pool.js) 负责选择执行队列。跨项目复用一台设备时，项目只接收自己的绑定标识。
+- [storage/chat.js](../../apps/server/storage/chat.js) 读取个人对话历史时同时绑定作用域、用户和会话。项目里的智能体别名按项目和当前派工授权解析。[storage/knowledge.js](../../apps/server/storage/knowledge.js) 根据当前用户推导私人文档范围，列表只读取元数据。
+- [storage/assignment-index.js](../../apps/server/storage/assignment-index.js) 按当前授权和工单所在地读取用量。调度器的跨范围扫描只供服务端复核队列，页面查询必须使用当前用户的可见范围。
+- [storage/automation.js](../../apps/server/storage/automation.js) 和 [storage/connection.js](../../apps/server/storage/connection.js) 将配置写入限制在原项目。外部回调从已验证的绑定取得作用域，业务层再次确认配置人的权限。
+
+[智能体定义](../../apps/server/agent-definition.js) 供创建、编辑和草稿校验共用。资源解析由调用方传入，校验头像、开场建议或 MCP 工具列表无需初始化设备目录。
 
 ## Workflow Kit
 
@@ -84,6 +91,7 @@ node --test e2e/select.mjs e2e/workspace-navigation.mjs
 bun test tests/agent-kit.test.js tests/discovery.test.js tests/harness-routing.test.js tests/session-isolation.test.js tests/acp-resume.test.js
 bun test tests/channels.test.js tests/automations.test.js tests/wait-conditions.test.js
 bun test tests/server-routing.test.js tests/access.test.js tests/stream.test.js tests/assignment-queue.test.js
+bun test tests/storage-boundaries.test.js tests/access-store.test.js tests/grant-store.test.js tests/ticket-activity-store.test.js
 bun test tests/ticket-store.test.js tests/ticket-index.test.js tests/ticket-context.test.js tests/library.test.js tests/routing-policy.test.js tests/workspace-hub.test.js
 bun test tests/workflow-run-kit.test.js tests/workflow-sessions.test.js tests/manual-review.test.js
 node --test e2e/manual-review.mjs e2e/workspace-workflows.mjs e2e/workspace-dispatch.mjs

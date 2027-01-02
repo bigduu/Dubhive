@@ -1,3 +1,4 @@
+import { assignmentQueueStore } from './storage/assignment.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { canInvoke } from './bot-access.js'
 import { now } from './data.js'
@@ -21,10 +22,7 @@ export function selectAssignment(items, defaultHarnessId, { advertised, sessions
 // All updates use the request's existing SQLite transaction, including
 // expiry, permission changes and a later start rechecking the queue head.
 export function createAssignmentQueue(db, store, access, { blocked, update }) {
-  const openWork = db.query(`SELECT body FROM entities WHERE project=?1 AND kind='assignment'
-    AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')
-    AND (?2 IS NULL OR json_extract(body,'$.deviceId')=?2) ORDER BY rowid`)
-
+  const queue = assignmentQueueStore(db)
   const authorized = (p, a, device) => !device.revoked && access.allowed(a.actor, p, 'dispatch')
 
   function botAllowed(p, a) {
@@ -37,8 +35,7 @@ export function createAssignmentQueue(db, store, access, { blocked, update }) {
   // may launch an agent or bypass the current actor and device authorizations.
   function reconcile(p, deviceId = null) {
     const items = []
-    for (const { body } of openWork.all(p, deviceId)) {
-      const a = JSON.parse(body)
+    for (const a of queue.open(p, deviceId)) {
       const device = store.get(p, 'device', a.deviceId)
       const allowed = authorized(p, a, device)
       if (pending.includes(a.status)) {
@@ -71,10 +68,7 @@ export function createAssignmentQueue(db, store, access, { blocked, update }) {
   function checkReviews(projectId) {
     // A suspended handoff is still bound to the original dispatch grant.
     // Revoking it even briefly must prevent a later approval from resuming it.
-    for (const { project, body } of db.query(`SELECT project, body FROM entities
-      WHERE kind='assignment' AND json_extract(body,'$.pendingReview')=1
-      AND (?1 IS NULL OR project=?1)`).all(projectId ?? null)) {
-      const a = JSON.parse(body)
+    for (const {project, assignment:a} of queue.reviews(projectId)) {
       if (a.authorityLost || a.handoffStopped) continue
       const device = store.get(project, 'device', a.deviceId)
       const revoked = !authorized(project, a, device)
@@ -88,10 +82,7 @@ export function createAssignmentQueue(db, store, access, { blocked, update }) {
   }
 
   function reconcileAll() {
-    for (const { project } of db.query(`SELECT DISTINCT project FROM entities WHERE kind='assignment'
-      AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')`).all()) {
-      reconcile(project)
-    }
+    for (const project of queue.scopes()) reconcile(project)
   }
 
   // A claim can outlive a Bot edit. Check again before the client binds its

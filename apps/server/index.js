@@ -1,5 +1,5 @@
 import { workspaceExecution } from './workspace-execution.js'
-import { Database } from 'bun:sqlite'
+import { openDatabase } from './storage/database.js'
 import { homedir } from 'node:os'
 import { mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -10,13 +10,13 @@ import { ticketDrafts } from './ticket-drafts.js'
 import { personalPreferences } from './preferences.js'
 import { createAccess } from './access.js'
 import { check } from './data.js'
-import { records } from './records.js'
+import { records } from './storage/records.js'
 import { createLibrary } from './library.js'
 import { runtimePool } from './runtime-pool.js'
 import { createCatalog } from './catalog.js'
 import { createColumns } from './columns.js'
 import { createOrder } from './order.js'
-import { progressReader } from './progress.js'
+import { progressReader } from './storage/assignment-index.js'
 import { projectEvents } from './events.js'
 import { createWorkflows } from './workflows.js'
 import { usageIndex } from './statistics.js'
@@ -29,7 +29,7 @@ import { createArtifacts } from './artifacts.js'
 import { createNotifications } from './notifications.js'
 import { executionPolicy } from './capacity.js'
 import { createChats } from './chats.js'
-import { automationStore } from './automation-store.js'
+import { automationStore } from './storage/automation.js'
 import { repositories } from './repositories.js'
 import { createConnections } from './connections.js'
 import { createAutomations } from './automations.js'
@@ -60,8 +60,7 @@ export function createServer({
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const endpoint = clientEndpoint(home, clientUrl, clientBind)
   if (team?.port) check(![port, clientPort, endpoint?.port].includes(team.port), '团队访问需要独立端口。')
-  const db = new Database(join(home, 'space.sqlite'), { create: true })
-  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL')
+  const db = openDatabase(join(home, 'space.sqlite'))
   // Capture loss of the last access path in the same transaction as the
   // change. A quick removal and re-grant between polls must not revive work.
   const access = createAccess(db, () => {

@@ -1,3 +1,4 @@
+import { workflowReviewers } from './storage/access.js'
 import { projectAgent as bindAgent } from './project-agent.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { canInvoke, requireInvocation } from './bot-access.js'
@@ -54,10 +55,9 @@ function nameOf(value) {
 export function createWorkflows(store, db) {
   // A named human interlude requires a work product. Like an approval, only
   // a current project reviewer can release it to the next agent.
-  const reviewers = db?.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r
-    ON r.userId=u.id WHERE r.projectId=? AND (r.role IN ('owner','reviewer') OR r.projectId='${WORKSPACE_SCOPE}') ORDER BY u.name,u.id`)
+  const reviewers = db && workflowReviewers(db)
   function verifyHuman(p, key) {
-    const member = reviewers?.all(p).find(row => row.id === key)
+    const member = reviewers?.(p).find(row => row.id === key)
     check(member, '请选择当前项目中有验收权限的人工处理人。',409)
     return member
   }
@@ -113,7 +113,7 @@ export function createWorkflows(store, db) {
     const flows = listFlows(p).filter(flow=> p!==WORKSPACE_SCOPE || manage ||
       (!flow.disabled && flow.steps.every(s=>canInvoke(store.get(p,'bot',s.botId),actor))))
     return {
-      ...(p && manage && reviewers && { workflowReviewers:reviewers.all(p) }),
+      ...(p && manage && reviewers && { workflowReviewers:reviewers(p) }),
       workflowTemplates: p ? [...structuredClone(presets), ...store.all(space, 'workflow-template')] : [],
       workflows: flows,
       workflowSettings: settings(p,flows),

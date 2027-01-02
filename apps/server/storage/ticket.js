@@ -1,5 +1,5 @@
-import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
-import { check } from './data.js'
+import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../../packages/resource-wire.js'
+import { check } from '../data.js'
 
 function projectFor(scope) {
   check(typeof scope === 'string' && scope && scope !== WORKSPACE_ID, '工单范围无效。')
@@ -52,4 +52,43 @@ export function ticketStore(db) {
       return {...fields,id,number:saved.number,projectId}
     },
   }
+}
+
+export function activeAssists(db, scope) {
+  return db.query(`SELECT json_extract(body,'$.assist.ticketId') ticketId,
+    json_extract(body,'$.assist.commentId') commentId, json_extract(body,'$.status') status
+    FROM entities WHERE project=? AND kind='chat-turn' AND json_extract(body,'$.assist') IS NOT NULL
+    AND json_extract(body,'$.status') IN ('queued','running')`).all(scope)
+}
+
+export function nextGeneration(db, scope, ticketId) {
+  return db.query(`SELECT COUNT(*)+1 AS generation FROM entities
+    WHERE project=? AND kind='assignment' AND json_extract(body,'$.ticketId')=?`).get(scope, ticketId).generation
+}
+
+// Grant revocation may affect more than one project. Only return keys for cleanup.
+export function departedAssignees(db) {
+  return db.query(`SELECT scope, id FROM workspace_tickets e
+    WHERE json_extract(body,'$.assigneeId') IS NOT NULL AND json_extract(body,'$.status')!='accepted'
+      AND NOT EXISTS (SELECT 1 FROM access_ticket_dispatchers r WHERE r.projectId=e.scope
+        AND r.userId=json_extract(e.body,'$.assigneeId'))`).all()
+}
+
+export function moveReferences(db, scope) {
+  const cross = db.query(`SELECT t.id FROM workspace_tickets t WHERE t.scope=?
+    AND EXISTS(SELECT 1 FROM ticket_blockers WHERE source=t.id OR target=t.id)`)
+  const linked = db.query(`SELECT kind, json_extract(body,'$.ticketId') ticket FROM entities
+    WHERE project=? AND (kind IN ('assignment','artifact')
+      OR (kind='routing' AND json_extract(body,'$.status')='running'))`)
+  return { cross:cross.all(scope), linked:linked.all(scope) }
+}
+
+export function moveTicketHistory(db, from, to, ticket, origin) {
+  if (origin) {
+    db.query("UPDATE entities SET project=?,body=? WHERE project=? AND kind='activity' AND id=? AND json_extract(body,'$.ticketId')=?")
+      .run(to, JSON.stringify(origin), from, origin.id, ticket)
+  }
+  db.query(`DELETE FROM ticket_subscriptions WHERE ticket=? AND project=? AND actor NOT IN
+    (SELECT userId FROM access_ticket_roles WHERE projectId=?)`).run(ticket, from, to)
+  db.query('UPDATE ticket_subscriptions SET project=? WHERE ticket=? AND project=?').run(to, ticket, from)
 }

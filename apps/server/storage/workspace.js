@@ -1,5 +1,6 @@
-import { workspaceUse } from './workspace-use.js'
-import { check, id, now } from './data.js'
+import { check, id, now } from '../data.js'
+
+export const resourceRow = row => row && { ...row, body:JSON.parse(row.body) }
 
 // One database = one Workspace. No project foreign key, hidden project, or owner
 // lookup via a project. Local capability names are scoped to their runtime.
@@ -26,7 +27,7 @@ export function workspaceStore(db) {
 
   const read = key => {
     const row = typeof key === 'string' && db.query('SELECT * FROM workspace_resources WHERE id=?').get(key)
-    return row ? {...row,body:JSON.parse(row.body)} : null
+    return resourceRow(row) ?? null
   }
   function save(kind, owner, body, key = body.id) {
     const result = db.query(`INSERT INTO workspace_resources(id,kind,owner,body) VALUES(?,?,?,?)
@@ -72,13 +73,35 @@ export function workspaceStore(db) {
     const saved=save(kind,prior?.owner ?? owner,body)
     const revision=body.revision ?? 1
     if (prior) {
-      db.query('UPDATE resource_grants SET revision=?,device=? WHERE resourceId=? AND direct=1 AND revokedAt IS NULL')
-        .run(revision,device ?? '',body.id)
+      db.query('UPDATE resource_grants SET revision=?,device=? WHERE resourceId=? AND target=? AND direct=1 AND revokedAt IS NULL')
+        .run(revision,device ?? '',body.id,target)
     } else {
       link({target,actor:saved.owner,kind,resource:body.id,revision,direct:true,device:device ?? '',
         revokedAt:body.revoked ? now() : null})
     }
     return saved
   }
-  return {read, save, link, addDevice, attach, binding, use:workspaceUse(db,{read})}
+  return {read, save, link, addDevice, attach, binding}
+}
+
+export function workspaceProjections(db) {
+  const agents = `SELECT b.body,b.owner,u.name ownerName,u.disabled,c.binding,d.id device,
+      json_extract(d.body,'$.sharedProjects') isolated, json_extract(d.body,'$.revoked') revoked
+    FROM workspace_resources b JOIN access_users u ON u.id=b.owner
+    LEFT JOIN workspace_resources d ON d.id=json_extract(b.body,'$.deviceId') AND (d.owner=b.owner OR json_type(b.body,'$.useReceipts')='array') AND d.kind='runtime'
+    LEFT JOIN workspace_chat_bindings c ON c.device=d.id AND c.owner=d.owner
+    WHERE b.kind='bot'`
+  const devices = `SELECT c.binding,d.body,u.disabled
+    FROM workspace_chat_bindings c JOIN workspace_resources d ON d.id=c.device AND d.owner=c.owner AND d.kind='runtime'
+    JOIN access_users u ON u.id=d.owner`
+  const pinned = db.query("SELECT 1 FROM workspace_resources WHERE id=? AND owner=? AND kind='skill'")
+  const agent=db.query(agents+' AND b.id=?')
+  const device=db.query(devices+' WHERE c.binding=?')
+  return {
+    ownsSkill:(key,owner)=>!!pinned.get(key,owner),
+    agent:key=>resourceRow(agent.get(key)),
+    agents:()=>db.query(agents+' ORDER BY b.rowid').all().map(resourceRow),
+    device:key=>resourceRow(device.get(key)),
+    devices:()=>db.query(devices).all().map(resourceRow),
+  }
 }

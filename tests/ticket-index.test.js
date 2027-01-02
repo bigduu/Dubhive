@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { WORKSPACE_SCOPE } from '../packages/resource-wire.js'
 import { createAccess } from '../apps/server/access.js'
-import { records } from '../apps/server/records.js'
+import { records } from '../apps/server/storage/records.js'
 import { createWork } from '../apps/server/work.js'
 import { createColumns } from '../apps/server/columns.js'
-import { ticketIndex } from '../apps/server/ticket-index.js'
+import { ticketIndex } from '../apps/server/storage/ticket-index.js'
 
 function fixture() {
   const db = new Database(':memory:')

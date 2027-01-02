@@ -1,8 +1,10 @@
+import { grantStore } from './storage/grant.js'
+import { eligibleMember, memberByName } from './storage/workspace-use.js'
 import { check, current, id, now } from './data.js'
 import { isDeepStrictEqual } from 'node:util'
-import { defineBot, WORKSPACE_ID } from './catalog.js'
+import { defineBot } from './agent-definition.js'
 import { skillContent, validatePins } from './project-skills.js'
-import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { directory } from './workspace-directory.js'
 import { workspaceGrants } from './workspace-grants.js'
 
@@ -15,10 +17,9 @@ function recipe({avatar,starters,revision,updatedAt,workspaceShared,allowChat,ch
 // with zero projects; a grant consults only its destination's current policy.
 export function createLibrary(db, store, access, catalog, recheck) {
   const resources=store.resources
-  const rules=workspaceGrants(db,store,resources,recheck)
   const manager=(user,p)=>typeof p==='string' && p!==WORKSPACE_SCOPE && access.allowed(user,p,'manage')
-  const enabled=db.query('SELECT 1 FROM access_users WHERE id=? AND NOT disabled AND NOT guest')
-  const getGrant=db.query('SELECT * FROM resource_grants WHERE id=?')
+  const grants=grantStore(db)
+  const rules=workspaceGrants(db,store,grants,recheck)
 
   function own(user,key,kind) {
     const row=resources.read(key)
@@ -57,7 +58,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
     const sharingRevision=prior?.sharingRevision ?? 0
     if (prior) current(sharingRevision,data.sharingRevision ?? 0)
     const {device,receipts,skill}=resources.use.bind(user.id,data)
-    const members={allowed:key=>!!enabled.get(key)}
+    const members={allowed:key=>eligibleMember(db,key)}
     const bot=defineBot(members,{user},prior,data,device,pins=>validatePins(pins,pin=>{
       const doc=skill(pin)
       const version=doc.versions.find(v=>v.revision===pin.revision)
@@ -84,7 +85,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
     const changed=profileChanged || chatChanged || (prior && bot.workspaceShared !== (prior.workspaceShared ?? false))
     bot.sharingRevision=sharingRevision+(changed ? 1 : 0)
     if (prior) {
-      const links=rules.byResource.all(bot.id)
+      const links=grants.byResource(bot.id)
       if (isDeepStrictEqual(recipe(prior),recipe(bot))) {
         if (!changed) return prior
         bot.revision=prior.revision
@@ -106,7 +107,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
   function disable(device,event) {
     resources.save('runtime',device.owner,{...device.body,revoked:true,revokedAt:now()})
     resources.use.invalidate()
-    event.projects=rules.revokeAll(rules.byDevice.all(device.id))
+    event.projects=rules.revokeAll(grants.byDevice(device.id))
     recheck(WORKSPACE_SCOPE)
     return {ok:true}
   }
@@ -119,14 +120,13 @@ export function createLibrary(db, store, access, catalog, recheck) {
     if (action==='member') {
       const name=typeof data.name==='string' && data.name.trim().normalize('NFC')
       check(name && [...name].length<=100 && !/[\p{Cc}\p{Cs}]/u.test(name),'请输入完整的成员名称。')
-      const member=db.query('SELECT id,name FROM access_users WHERE name=? AND id<>? AND NOT guest AND NOT disabled')
-        .get(name,user.id)
+      const member=memberByName(db,name,user.id)
       return {member}
     }
     if (action==='pair') return catalog.pair(user,origin)
     const device=/^devices\/([^/]+)\/(refresh|revoke)$/.exec(action)
     const row=device && own(user,device[1],'runtime')
-    const g=action==='revoke' && typeof data.grantId==='string' && getGrant.get(data.grantId)
+    const g=action==='revoke' && typeof data.grantId==='string' && grants.get(data.grantId)
     if (action==='revoke') check(g && (manager(user.id,g.target) || resources.read(g.resourceId)?.owner===user.id),
       '不能撤销该授权。',403)
     let resource
@@ -181,9 +181,9 @@ export function createLibrary(db, store, access, catalog, recheck) {
         if (projection.revoked && device[2]==='revoke') return {ok:true}
         check(!projection.revoked,'该运行时已停用。',409)
       }
-      check(rules.byResource.all(key).some(g=>g.target===p && g.direct),'此项目找不到该资源。',404)
+      check(grants.byResource(key).some(g=>g.target===p && g.direct),'此项目找不到该资源。',404)
       check(r.owner===user.id,'请由工作空间资源所有者编辑。',403)
-      if (device?.[2]==='revoke') check(!rules.byDevice.all(key).some(g=>g.target!==p),
+      if (device?.[2]==='revoke') check(!grants.byDevice(key).some(g=>g.target!==p),
         '运行时正在跨项目使用，请在工作空间中管理授权。',409)
     }
     const prior = path==='bots' && r && store.get(p,'bot',key)
@@ -191,7 +191,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
     const saved=catalog.manage(scope,path,data,origin)
     if (path==='bots') {
       if (prior && !isDeepStrictEqual(profile(prior),profile(saved)) && isDeepStrictEqual(recipe(prior),recipe(saved))) {
-        const links=rules.byResource.all(saved.id)
+        const links=grants.byResource(saved.id)
         const changes={...profile(saved),sharingRevision:(r.body.sharingRevision ?? 0)+1}
         store.put(p,'bot',{...prior,...changes})
         resources.save('bot',user.id,{...r.body,...changes})
@@ -201,7 +201,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
       }
       resources.attach(user.id,p,'bot',saved,saved.deviceId)
       recheck(WORKSPACE_SCOPE)
-      event.projects=rules.revokeAll(rules.byResource.all(saved.id).filter(g=>!g.direct))
+      event.projects=rules.revokeAll(grants.byResource(saved.id).filter(g=>!g.direct))
     }
     if (path==='skills') {
       const latest=resources.read(saved?.id)
@@ -218,9 +218,8 @@ export function createLibrary(db, store, access, catalog, recheck) {
   }
   function invalidate() {
     resources.use.invalidate()
-    const dead=db.query(`SELECT g.* FROM resource_grants g JOIN workspace_resources r ON g.resourceId=r.id
-      JOIN access_users u ON u.id=r.owner WHERE g.revokedAt IS NULL AND u.disabled`).all()
-    const invalid=db.query('SELECT * FROM resource_grants WHERE direct=0 AND revokedAt IS NULL').all()
+    const dead=grants.revokedOwner()
+    const invalid=grants.delegated()
       .filter(g=>!manager(g.actor,g.target))
     rules.revokeAll([...dead,...invalid])
   }

@@ -1,6 +1,6 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current } from './data.js'
-import { runtimeBindings } from './runtime-store.js'
+import { runtimeBindings } from './storage/runtime.js'
 
 export function runtimePool(db, store, policy, chats) {
   const bindings = runtimeBindings(db)

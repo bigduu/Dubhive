@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite'
 import { strict as assert } from 'node:assert'
 import { WORKSPACE_SCOPE } from '../packages/resource-wire.js'
 import { createAccess } from '../apps/server/access.js'
-import { records } from '../apps/server/records.js'
+import { records } from '../apps/server/storage/records.js'
 import { createRoutingPolicy } from '../apps/server/routing-policy.js'
 import { createWorkflows } from '../apps/server/workflows.js'
 

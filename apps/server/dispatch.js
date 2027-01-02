@@ -1,3 +1,4 @@
+import { dispatchHistory } from './storage/assignment.js'
 import { planBrief, squadBlock } from './squad-autonomy.js'
 import { roster } from './collaboration.js'
 import { assignedTicket, requirements } from './ticket-assignment.js'
@@ -13,14 +14,7 @@ import { check, current, distinct, field, id, list, now } from './data.js'
 // The device never selects a successor. A workflow is authorized once, with
 // immutable inputs and an ordered list of project-local agent revisions.
 export function createDispatch(db, store, access, workflows) {
-  const attempts = db.query(`SELECT json_extract(body,'$.decision') decision, json_extract(body,'$.note') note
-    FROM entities WHERE project=? AND kind='assignment'
-    AND json_extract(body,'$.ticketId')=? ORDER BY rowid DESC`)
-  const results = db.query(`SELECT id, json_extract(body,'$.summary') summary, json_extract(body,'$.workflow.index') step,
-    json_extract(body,'$.instruction') instruction, json_extract(body,'$.note') note,
-    json_extract(body,'$.git.head') head, json_extract(body,'$.git.check') proof, json_extract(body,'$.outcome') outcome FROM entities
-    WHERE project=? AND kind='assignment' AND json_extract(body,'$.ticketId')=?
-    AND json_extract(body,'$.workflow.runId')=? ORDER BY rowid`)
+  const history = dispatchHistory(db)
 
   function binding(p, step, actor, repo) {
     const bot = requireInvocation(store.get(p, 'bot', step.botId), actor)
@@ -110,7 +104,7 @@ export function createDispatch(db, store, access, workflows) {
     }
     if (b.runAt != null) check(typeof b.runAt === 'string' && Date.parse(b.runAt) > Date.now() &&
       Date.parse(b.runAt) < 8.64e15 - 3600000, '请选择未来的预约时间。')
-    const previous = attempts.all(p, t.id)
+    const previous = history.attempts(p, t.id)
     const feedback = previous.find(a => a.decision === 'rework')?.note
     const brief = [
       scope?.autonomous ? planBrief(scope.squad,scope.gitWorkflow) : scope?.squad && roster(scope.squad),
@@ -206,7 +200,7 @@ export function createDispatch(db, store, access, workflows) {
     const instruction = field(input.instruction, '补充要求', 4000)
     const flow = latest.workflow
     if (latest.botId) check(permitted(p, latest, actor), '你没有调用原会话智能体的权限。', 403)
-    const rows = flow && results.all(p, ticket.id, flow.runId)
+    const rows = flow && history.results(p, ticket.id, flow.runId)
     const selected = continuation(p, ticket, latest, (_, index) => {
       const row = rows.findLast(item => item.step === index)
       return row && store.get(p, 'assignment', row.id)
@@ -255,7 +249,7 @@ export function createDispatch(db, store, access, workflows) {
     const { workflow } = plan
     const { index, sequence } = workflow
     const returning = plan.action === 'return'
-    const prior = results.all(p, a.ticketId, flow.runId)
+    const prior = history.results(p, a.ticketId, flow.runId)
     let target, resume
     try {
       target = frozenTarget(p, flow.steps[index], a.actor, a.git)

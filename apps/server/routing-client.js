@@ -7,11 +7,7 @@ const accepted = { ok: true }
 
 // Use the Client's ordinary ACP claim and durable receipt protocol. This
 // single-use text turn has no Git checkout, tool attachments or continuation.
-export function createRoutingClient(db, store, { inspect, refresh, finish, complete, prompt, intake }) {
-  const queue = db.query(`SELECT body FROM entities WHERE project=? AND kind='routing'
-    AND json_extract(body,'$.deviceId')=? AND json_extract(body,'$.status') IN ('queued','running')
-    ORDER BY json_extract(body,'$.status') DESC, rowid`)
-
+export function createRoutingClient(queued, store, { inspect, refresh, finish, complete, prompt, intake }) {
   function read(p, device, key) {
     const run = store.get(p, 'routing', key.id)
     check(run.deviceId === device.id, '没有此分析。', 404)
@@ -29,8 +25,7 @@ export function createRoutingClient(db, store, { inspect, refresh, finish, compl
   // Respect active work and give ready deliveries priority over new analyses.
   // A running analysis must still win over a delivery queued since its start.
   function offer(p, device, advertised, sessions, allowQueued) {
-    for (const { body } of queue.all(p, device.id)) {
-      const item = JSON.parse(body)
+    for (const item of queued(p, device.id)) {
       if (item.status === 'queued' && (!allowQueued || intake(p).paused)) break
       const run = refresh(p, item)
       if (!active(run)) continue

@@ -30,16 +30,3 @@ export function progressSnapshot(previous, data) {
   }
   return { seq, updatedAt: now(), preview, events }
 }
-
-export function progressReader(db) {
-  // Match the partial busy index so a live refresh skips the project's history.
-  const running = db.query(`SELECT id, json_extract(body,'$.ticketId') ticketId,
-    json_extract(body,'$.status') status, json_extract(body,'$.startedAt') startedAt,
-    json_extract(body,'$.progress') progress FROM entities INDEXED BY busy
-    WHERE project=? AND kind='assignment' AND json_extract(body,'$.status') IN ('running','unknown')
-    AND json_extract(body,'$.status')='running'`)
-
-  return function progress(p) {
-    return running.all(p).map(row => ({ ...row, progress: JSON.parse(row.progress) }))
-  }
-}

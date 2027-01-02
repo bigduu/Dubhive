@@ -1,18 +1,15 @@
+import { addVersion, removeVersions } from './storage/skill.js'
+import { runningForBot } from './storage/execution.js'
 import { check, current, id, now } from './data.js'
 import { describe } from './workspace-directory.js'
 
-export function workspaceGrants(db,store,resources,recheck) {
-  const active = where => db.query('SELECT * FROM resource_grants WHERE revokedAt IS NULL AND '+where)
-  const byDevice=active('device=?')
-  const byResource=active('resourceId=?')
-  const runtime=active("kind='runtime' AND target=? AND device=?")
+export function workspaceGrants(db,store,grants,recheck) {
+  const resources=store.resources
   function pin(target,ref) {
     const version=resources.read(ref.id)?.body.versions?.find(v=>v.revision===ref.revision)
     check(version,'请重新确认 Skill 版本。',409)
     const key=id()
-    db.query(`INSERT INTO project_skill_versions(project,id,revision,name,description,text,createdAt,files)
-      VALUES(?,?,?,?,?,?,?,?)`).run(target,key,ref.revision,version.name,version.description,version.text,
-      version.createdAt,JSON.stringify(version.files ?? []))
+    addVersion(db,target,key,version)
     return {id:key,revision:ref.revision}
   }
 
@@ -20,8 +17,8 @@ export function workspaceGrants(db,store,resources,recheck) {
     const row=describe(r,resources.read)
     check(row.canShare,row.problem,409)
     current(row.revision,revision)
-    check(!byResource.all(r.id).some(g=>g.target===target),'该项目已有此授权。',409)
-    const direct = row.localOnly && runtime.get(target,row.deviceId)
+    check(!grants.byResource(r.id).some(g=>g.target===target),'该项目已有此授权。',409)
+    const direct = row.localOnly && grants.runtime(target,row.deviceId)
     check(!row.localOnly || direct?.binding===row.deviceId,'当前运行时只支持已获直连授权的项目。',409)
     const key=id()
     const bot=r.kind==='bot' && {...r.body}
@@ -42,7 +39,7 @@ export function workspaceGrants(db,store,resources,recheck) {
     } else if (row.deviceId) {
       const machine=resources.read(row.deviceId).body
       const capability=['mcp','localSkill'].includes(r.kind)
-      const parent=capability && runtime.get(target,row.deviceId)
+      const parent=capability && grants.runtime(target,row.deviceId)
       check(!capability || parent,'请先授权此运行时。',409)
       binding=parent ? parent.binding : id()
       const device=parent ? store.get(target,'device',binding) : {
@@ -65,11 +62,11 @@ export function workspaceGrants(db,store,resources,recheck) {
   }
 
   function withdraw(g) {
-    if (!db.query('UPDATE resource_grants SET revokedAt=? WHERE id=? AND revokedAt IS NULL').run(now(),g.id).changes) return
     const p=g.target
-    const pins=JSON.parse(g.refs)
+    if (!grants.revoke(p,g.id,now())) return
+    const pins=[...g.refs]
     if (g.direct && g.kind==='skill') pins.push({id:g.resource})
-    for (const pin of pins) db.query('DELETE FROM project_skill_versions WHERE project=? AND id=?').run(p,pin.id)
+    for (const pin of pins) removeVersions(db,p,pin.id)
     if (g.binding) {
       const device=store.get(p,'device',g.binding)
       if (g.kind==='mcp') device.mcp=device.mcp.filter(x=>x.id!==g.resource)
@@ -77,7 +74,7 @@ export function workspaceGrants(db,store,resources,recheck) {
       if (g.kind==='runtime' || g.kind==='bot') {
         // A machine and its local tools are one execution boundary. Other
         // grants on that physical machine use independent bindings.
-        db.query('UPDATE resource_grants SET revokedAt=? WHERE binding=? AND revokedAt IS NULL').run(now(),g.binding)
+        grants.revokeBinding(p,g.binding,now())
         Object.assign(device,{revoked:true,revokedAt:now(),skills:[],mcp:[]})
       }
       store.put(p,'device',device)
@@ -88,16 +85,14 @@ export function workspaceGrants(db,store,resources,recheck) {
       const uses=g.binding && bot.deviceId===g.binding && (g.kind==='mcp' ? bot.mcp.some(m=>m.id===g.resource)
         : g.kind==='localSkill' ? bot.skills.some(s=>s.id===g.resource) : true)
       if (!removed && !uses && !bot.projectSkills?.some(s=>pins.some(pin=>pin.id===s.id))) continue
-      for (const row of db.query(`SELECT body FROM entities WHERE project=? AND kind='assignment'
-        AND json_extract(body,'$.botId')=? AND json_extract(body,'$.status')='running'`).all(p,bot.id)) {
-        const a=JSON.parse(row.body)
+      for (const a of runningForBot(db,p,bot.id)) {
         if (!a.stopRequest) store.put(p,'assignment',{...a,handoffStopped:true,
           stopRequest:{by:'工作空间',at:now(),reason:'项目授权已撤销。'}})
       }
       if (bot.shared && !removed) {
         // A legacy direct device may host a projected agent without a separate
         // runtime handle. Remove its tool pins with the affected authorization.
-        const dependent=db.query("SELECT * FROM resource_grants WHERE id=? AND target=? AND kind='bot' AND revokedAt IS NULL").get(bot.id,p)
+        const dependent=grants.dependent(p,bot.id)
         if (dependent) { withdraw(dependent); continue }
       }
       store.put(p,'bot',{...bot,revision:bot.revision+1,updatedAt:now(),
@@ -109,5 +104,5 @@ export function workspaceGrants(db,store,resources,recheck) {
     for (const row of rows) withdraw(row)
     return [...new Set(rows.map(g=>g.target))]
   }
-  return {grant,withdraw,revokeAll,byDevice,byResource}
+  return {grant,withdraw,revokeAll}
 }

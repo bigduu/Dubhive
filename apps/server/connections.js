@@ -1,26 +1,12 @@
+import { connectionStore } from './storage/connection.js'
 import { check, current, field, id, secret, now, digest, requireRole } from './data.js'
 
 // Separate credentials for event ingress, creating unassigned tickets and querying the project.
 // An integration cannot choose a dispatcher, agent, instruction or authorization scope.
 export function createConnections(db, store, access, work, layout, rules, automations, repos) {
-  db.exec(`CREATE TABLE IF NOT EXISTS project_connections (
-    id TEXT PRIMARY KEY, project TEXT NOT NULL, fingerprint TEXT, body TEXT NOT NULL
-  ) STRICT;
-  CREATE INDEX IF NOT EXISTS project_connection_list ON project_connections(project);
-  CREATE TABLE IF NOT EXISTS github_receipts(
-    connection TEXT NOT NULL, event TEXT NOT NULL, fingerprint TEXT NOT NULL, result TEXT NOT NULL,
-    PRIMARY KEY(connection,event)
-  ) STRICT`)
-  const all = db.query('SELECT body FROM project_connections WHERE project=? ORDER BY rowid DESC')
-  const get = db.query('SELECT body FROM project_connections WHERE project=? AND id=?')
-  const authenticate = db.query('SELECT project,body FROM project_connections WHERE id=? AND fingerprint=?')
-  const save = db.query(`INSERT INTO project_connections VALUES(?,?,?,?)
-    ON CONFLICT(id) DO UPDATE SET fingerprint=excluded.fingerprint,body=excluded.body`)
-  const history = db.query('SELECT * FROM github_receipts WHERE connection=? AND event=?')
-  const record = db.query('INSERT INTO github_receipts VALUES(?,?,?,?)')
-  const list = p => all.all(p).map(r=>JSON.parse(r.body))
+  const connections = connectionStore(db)
   function snapshot({ projectId:p, permissions }) {
-    return { connections:p ? list(p).filter(c=>!c.disabled && (permissions.includes('manage') ||
+    return { connections:p ? connections.list(p).filter(c=>!c.disabled && (permissions.includes('manage') ||
       c.kind === 'github' && permissions.includes('dispatch'))) : [],
       pulls:p ? store.all(p,'pull') : [] }
   }
@@ -31,7 +17,7 @@ export function createConnections(db, store, access, work, layout, rules, automa
       let c
       if (input.action === 'create') {
         check(['github','read','intake'].includes(input.kind),'请选择连接类型。')
-        const active=list(p).filter(item=>!item.disabled)
+        const active=connections.list(p).filter(item=>!item.disabled)
         check(active.length<40,'项目连接已达上限。',409)
         c={ id:id(), kind:input.kind, name:field(input.name,'连接名称',80), actor:user.id, actorName:user.name,
           revision:1, createdAt:now() }
@@ -48,9 +34,8 @@ export function createConnections(db, store, access, work, layout, rules, automa
           Object.assign(c,{repo,workflow,alias,prefix})
         }
       } else {
-        const row=get.get(p,field(input.id,'连接编号'))
-        check(row,'找不到该项目连接。',404)
-        c=JSON.parse(row.body)
+        c=connections.get(p,field(input.id,'连接编号'))
+        check(c,'找不到该项目连接。',404)
         current(c.revision,input.revision)
         check(!c.disabled && ['revoke','rotate'].includes(input.action),'连接已停用或操作不支持。',409)
         c.revision++
@@ -59,7 +44,7 @@ export function createConnections(db, store, access, work, layout, rules, automa
         } else Object.assign(c,{actor:user.id,actorName:user.name})
       }
       if(!c.disabled) token=secret()
-      save.run(c.id,p,token?digest(token):null,JSON.stringify(c))
+      connections.save(p,c,token?digest(token):null)
       return {id:c.id}
     })
     return token?{...result,token}:result
@@ -73,16 +58,15 @@ export function createConnections(db, store, access, work, layout, rules, automa
     }
   }
   function recheck(){
-    for(const row of db.query('SELECT project,body FROM project_connections WHERE fingerprint IS NOT NULL').all()){
-      const c=JSON.parse(row.body)
-      if(access.allowed(c.actor,row.project,'manage')) continue
-      disable(row.project,c)
+    for (const {project, connection:c} of connections.enabled()) {
+      if (access.allowed(c.actor,project,'manage')) continue
+      disable(project,c)
       c.revision++
-      save.run(c.id,row.project,null,JSON.stringify(c))
+      connections.save(project,c,null)
     }
   }
   function bind(p,r,connectionId,publishRevision) {
-    const c=list(p).find(item=>item.id===connectionId && item.kind==='github' && !item.disabled)
+    const c=connections.list(p).find(item=>item.id===connectionId && item.kind==='github' && !item.disabled)
     const a=store.get(p,'assignment',r.assignmentId)
     check(c && a.git?.repository===c.alias && a.git.mode==='write' && a.git.head===r.sha,
       '交付仓库与项目连接不匹配。',409)
@@ -93,11 +77,11 @@ export function createConnections(db, store, access, work, layout, rules, automa
   function github(p,c,b) {
     current(c.repo,b.repo)
     check(typeof b.eventId==='string' && /^[\w.:-]{1,140}$/.test(b.eventId),'缺少事件编号。')
-    const previous=history.get(c.id,b.eventId)
+    const previous=connections.receipt(c.id,b.eventId)
     const hash=digest(JSON.stringify(b))
     if(previous){
       current(previous.fingerprint,hash)
-      return {...JSON.parse(previous.result),duplicate:true}
+      return {...previous.result,duplicate:true}
     }
     const pull=b.type==='pull_request'
     if(!pull) current(c.workflow,b.workflow)
@@ -123,14 +107,14 @@ export function createConnections(db, store, access, work, layout, rules, automa
       result=automations.signal(p,rule,{ eventId:b.eventId,sha:b.sha,status:b.status,
         runUrl:'https://github.com/'+c.repo+'/actions/runs/'+run[1] })
     }
-    record.run(c.id,b.eventId,hash,JSON.stringify(result))
+    connections.record(c.id,b.eventId,hash,result)
     return result
   }
   const receive=db.transaction((key,auth,b)=>{
     const token=/^Bearer ([\w-]{43})$/.exec(auth)?.[1]
-    const row=token && authenticate.get(key,digest(token))
+    const row=token && connections.authenticate(key,digest(token))
     check(row,'连接未授权。',401)
-    const p=row.project,c=JSON.parse(row.body)
+    const {project:p, connection:c}=row
     check(access.allowed(c.actor,p,'manage'),'连接已失效。',403)
     if(c.kind==='github') return {project:p,result:github(p,c,b)}
     if(c.kind==='read'){

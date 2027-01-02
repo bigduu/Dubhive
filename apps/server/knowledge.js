@@ -1,26 +1,18 @@
+import { knowledgeStore } from './storage/knowledge.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { createKnowledgeComments } from './knowledge-comments.js'
 import { check, current, field, id, now, requireRole } from './data.js'
 
 // Store the latest revision in the board and every revision in its own scope.
 export function createKnowledge(db,store) {
-  db.exec(`CREATE TABLE IF NOT EXISTS knowledge_versions (
-    project TEXT NOT NULL, document TEXT NOT NULL, revision INTEGER NOT NULL,
-    body TEXT NOT NULL, PRIMARY KEY(project,document,revision)
-  ) STRICT`)
+  const notes = knowledgeStore(db)
   const comments = createKnowledgeComments(db,store)
-  const append = db.query('INSERT INTO knowledge_versions VALUES (?,?,?,?)')
-  const version = db.query('SELECT body FROM knowledge_versions WHERE project=? AND document=? AND revision=?')
-  const versions = db.query(`SELECT revision,json_extract(body,'$.updatedAt') updatedAt,
-    json_extract(body,'$.title') title,json_extract(body,'$.editor') editor,
-    json_extract(body,'$.restoredFrom') restoredFrom FROM knowledge_versions
-    WHERE project=? AND document=? ORDER BY revision DESC`)
 
   function read(p,key,revision) {
     check(Number.isSafeInteger(revision) && revision>0,'请指定知识版本。')
-    const row = version.get(p,key,revision)
+    const row = notes.revision(p,key,revision)
     check(row,'该版本不存在。',404)
-    return JSON.parse(row.body)
+    return row
   }
 
   function save(p,user,path,data) {
@@ -56,7 +48,7 @@ export function createKnowledge(db,store) {
       check([...value.content].length<=12000,'知识正文最多 12000 个字符。')
       row.content = value.content
       if (restoring) row.restoredFrom = data.from
-      append.run(p,key,row.revision,JSON.stringify(row))
+      notes.append(p,row)
     }
     return store.put(p,kind,row)
   }
@@ -67,7 +59,7 @@ export function createKnowledge(db,store) {
     if (path === 'knowledge/history') {
       requireRole(permissions,'view')
       const note = store.get(p,'knowledge',data.id)
-      return data.revision == null ? {versions:versions.all(p,note.id)} : read(p,note.id,data.revision)
+      return data.revision == null ? {versions:notes.versions(p,note.id)} : read(p,note.id,data.revision)
     }
     requireRole(permissions,'manage')
     check(['knowledge','knowledge/restore','knowledge/folders'].includes(path),'此操作不存在。',404)
@@ -87,14 +79,13 @@ export function createKnowledge(db,store) {
       return save(WORKSPACE_SCOPE,user,'knowledge',{title:note.title,content:note.content,folderId:data.folderId})
     })
   }
-  function matches(scope,user,data) {
+  function matches(user,data) {
     const term=field(data.term,'关键词',256).toLocaleLowerCase()
-    const rows=data.personal===true
-      ? db.query("SELECT id,body FROM entities WHERE kind='knowledge' AND project=?").all(scope)
-      : db.query(`SELECT id,body FROM entities WHERE kind='knowledge' AND
-        (project=? OR project IN (SELECT projectId FROM access_effective_roles WHERE userId=?))`)
-        .all(WORKSPACE_SCOPE,user.id)
-    return {ids:rows.filter(r=>JSON.parse(r.body).content.toLocaleLowerCase().includes(term)).map(r=>r.id)}
+    const ids = []
+    for (const {id,content} of notes.contents(user, data.personal === true)) {
+      if (content.toLocaleLowerCase().includes(term)) ids.push(id)
+    }
+    return {ids}
   }
   return {command,publish,matches,activity:comments.activity}
 }

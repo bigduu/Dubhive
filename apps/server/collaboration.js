@@ -1,14 +1,11 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { activeAssists } from './storage/ticket.js'
 import { rosterMember, sharedSquads } from './workspace-squads.js'
 import { check, current, distinct, field, id, list, now, requireRole } from './data.js'
 
 // An assistance request owns a fresh native thread. It never inherits a private
 // chat or enters the ticket's primary assignment / review state machine.
 export function createCollaboration(db, store, work, target, send) {
-  const live = db.query(`SELECT json_extract(body,'$.assist.ticketId') ticketId,
-    json_extract(body,'$.assist.commentId') commentId, json_extract(body,'$.status') status
-    FROM entities WHERE project=? AND kind='chat-turn' AND json_extract(body,'$.assist') IS NOT NULL
-    AND json_extract(body,'$.status') IN ('queued','running')`)
   const visible = (action, actor) => action.visibility === 'project' || action.ownerId === actor
   function snapshot({projectId:p, user, permissions}) {
     const dispatch = permissions.includes('dispatch')
@@ -16,7 +13,7 @@ export function createCollaboration(db, store, work, target, send) {
     if (dispatch) squads.push(...sharedSquads(db,store,p,user))
     return { squads,
       quickActions:dispatch ? store.all(p,'quick-action').filter(a=>visible(a,user.id)) : [],
-      assists:live.all(p) }
+      assists:activeAssists(db, p) }
   }
   function member(p,actor,input) {
     if (p===WORKSPACE_SCOPE) return rosterMember(store,p,actor,input)

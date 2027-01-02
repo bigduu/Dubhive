@@ -54,7 +54,7 @@ export function handoff(flow, rows, resume) {
     step: flow.steps[row.step].name, agent: flow.steps[row.step].botName, delivery: row.summary,
     ...(row.note && flow.steps[row.step].humanStep && { humanStep: flow.steps[row.step].humanStep.name }),
     ...(row.instruction && { instruction: row.instruction }), ...(row.note && { feedback: row.note }),
-    outcome: row.outcome, ...(row.head && { head: row.head }), ...(row.proof && { check: JSON.parse(row.proof) }),
+    outcome: row.outcome, ...(row.head && { head: row.head }), ...(row.proof && { check: row.proof }),
   })))
 }
 
@@ -64,6 +64,6 @@ export function receiptHandoff(a, prior, resume) {
   if (a.decision === 'return' && resume?.id === a.id)
     return JSON.stringify({ feedback: a.note, head: a.git?.head })
   const row = { id: a.id, step: a.workflow.index, outcome: a.outcome, summary: a.summary,
-    instruction: a.instruction, note: a.note, head: a.git?.head, proof: JSON.stringify(a.git?.check) }
+    instruction: a.instruction, note: a.note, head: a.git?.head, proof: a.git?.check }
   return handoff(a.workflow, [...prior.slice(0, -1), row], resume)
 }

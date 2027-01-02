@@ -1,3 +1,5 @@
+import { repositoryStore } from './storage/git-pool.js'
+import { hasPendingWork, runningForDevice } from './storage/execution.js'
 import { check, current, distinct, id, list, now } from './data.js'
 import { registration } from './git.js'
 
@@ -16,48 +18,22 @@ function manifest(input) {
 }
 
 export function gitPool(db,store) {
-  db.exec(`CREATE TABLE IF NOT EXISTS client_repositories (
-    device TEXT PRIMARY KEY, manifest TEXT NOT NULL CHECK(json_valid(manifest))
-  ) STRICT`)
-  const lookup=db.query('SELECT manifest FROM client_repositories WHERE device=?')
-  const bindings=db.query(`SELECT g.device,g.target,g.binding,e.body
-    FROM resource_grants g JOIN entities e ON e.project=g.target AND e.kind='device' AND e.id=g.binding
-    WHERE g.revokedAt IS NULL AND g.kind IN ('runtime','bot') AND g.binding<>g.device
-      AND (?1 IS NULL OR g.device=?1) AND (?2 IS NULL OR g.target=?2)`)
-  const busy=db.query(`SELECT 1 FROM entities WHERE project=? AND kind IN ('assignment','routing','chat-turn')
-    AND json_extract(body,'$.deviceId')=? AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown') LIMIT 1`)
-  const latest=(home)=>lookup.get(home)?.manifest ?? '[]'
-  function options(project) {
-    const rows=[]
-    for(const g of bindings.all(null,project)) {
-      const d=JSON.parse(g.body)
-      if(d.revoked) continue
-      for (const item of JSON.parse(latest(g.device))) {
-        if(item.projectId===project) rows.push({deviceId:d.id,key:item.key,git:item.git})
-      }
-    }
-    return rows
-  }
+  const repositories=repositoryStore(db)
+  const {options}=repositories
 
   // Changes to local approval fail closed. Even a brief disappearance fences
   // the current mapping. Restoring the path requires a fresh project choice.
   function refresh(home,input) {
     const items=input===undefined ? [] : manifest(input)
-    const encoded=JSON.stringify(items)
-    if(encoded===latest(home)) return []
-    db.query(`INSERT INTO client_repositories VALUES(?,?)
-      ON CONFLICT(device) DO UPDATE SET manifest=excluded.manifest`).run(home,encoded)
+    if (!repositories.replace(home,items)) return []
     const projects=new Set()
-    for (const g of bindings.all(home,null)) {
-      projects.add(g.target)
-      const d=JSON.parse(g.body)
-      if (!d.repositoryKey || d.repositoryUnavailable || items.some(item=>item.projectId===g.target &&
+    for (const {project,device:d} of repositories.byDevice(home)) {
+      projects.add(project)
+      if (!d.repositoryKey || d.repositoryUnavailable || items.some(item=>item.projectId===project &&
         item.key===d.repositoryKey && JSON.stringify(d.git)===JSON.stringify(item.git))) continue
-      store.put(g.target,'device',{...d,repositoryUnavailable:true})
-      for(const row of db.query(`SELECT body FROM entities WHERE project=? AND kind='assignment'
-          AND json_extract(body,'$.deviceId')=? AND json_extract(body,'$.status')='running'`).all(g.target,d.id)) {
-        const a=JSON.parse(row.body)
-        if (!a.stopRequest) store.put(g.target,'assignment',{...a,handoffStopped:true,
+      store.put(project,'device',{...d,repositoryUnavailable:true})
+      for (const a of runningForDevice(db,project,d.id)) {
+        if (!a.stopRequest) store.put(project,'assignment',{...a,handoffStopped:true,
           stopRequest:{at:now(),by:'Client',reason:'本机仓库授权已变化。'}})
       }
     }
@@ -70,7 +46,7 @@ export function gitPool(db,store) {
       Object.keys(keys).every(key=>selected.has(key) && uuid(keys[key])),'请重新确认本机仓库授权。')
     const available=options(project)
     function idle(d) {
-      check(!busy.get(project,d.id),'请先结束或取消该运行时上的任务，再更改仓库。',409)
+      check(!hasPendingWork(db,project,d.id),'请先结束或取消该运行时上的任务，再更改仓库。',409)
     }
     for (const key of previous?.deviceIds ?? []) {
       if (selected.has(key)) continue
@@ -98,10 +74,9 @@ export function gitPool(db,store) {
   }
 
   function publishers(home) {
-    return bindings.all(home,null).flatMap(g=>{
-      const device=JSON.parse(g.body)
+    return repositories.byDevice(home).flatMap(({project,device})=>{
       return device.repositoryKey && !device.repositoryUnavailable && !device.revoked && device.git?.publish
-        ? [{project:g.target,device}] : []
+        ? [{project,device}] : []
     })
   }
   return {options,refresh,configure,publishers}

@@ -1,6 +1,7 @@
+import { createAccountStore } from "./storage/account.js";
 import { WORKSPACE_SCOPE } from "../../packages/resource-wire.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createAccessStore, publicUser } from "./access-store.js";
+import { createAccessStore, publicUser } from "./storage/access.js";
 import { createProjectProfiles } from "./projects.js";
 import { createMembership } from "./membership.js";
 
@@ -58,8 +59,11 @@ function sessionResponse(request, body, token = "") {
 export function createAccess(db, onPermissionsChanged = () => {}) {
   const store = createAccessStore(db);
   const projectProfiles = createProjectProfiles(db);
+  const accounts = createAccountStore(db);
+  const { record } = store;
+  const { needsSetup } = accounts;
   const membership = createMembership(db, {
-    allowed, requireUser, grant, signIn, sessionResponse, record, permissionsChanged, nameOf, validatePassword, passwordOptions,
+    accounts, members:store, allowed, requireUser, grant, signIn, sessionResponse, record, permissionsChanged, nameOf, validatePassword, passwordOptions,
   });
 
   function permissionsChanged() {
@@ -68,21 +72,9 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     onPermissionsChanged();
   }
 
-  function record(user, action, targetId, details = {}) {
-    db.query("INSERT INTO access_changes(at,actorId,action,targetId,details) VALUES(?,?,?,?,?)")
-      .run(new Date().toISOString(), user.id, action, targetId, JSON.stringify(details));
-  }
-
-  function needsSetup() {
-    return !db.query("SELECT 1 FROM access_users LIMIT 1").get();
-  }
-
   function current(request) {
     const key = cookieKey(request);
-    if (!key) return null;
-    const row = db.query(`SELECT u.id,u.name,u.admin,u.guest,u.workspaceOwner FROM access_sessions s
-      JOIN access_users u ON u.id=s.userId WHERE s.digest=? AND s.expiresAt>? AND NOT u.disabled`).get(key, Date.now());
-    return row && publicUser(row);
+    return key ? accounts.currentSession(key, Date.now()) : null;
   }
 
   function requireUser(request, admin = false) {
@@ -95,8 +87,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
   function signIn(request, user) {
     const now = Date.now();
     const token = randomBytes(32).toString("hex");
-    db.query("DELETE FROM access_sessions WHERE digest=? OR expiresAt<=?").run(cookieKey(request), now);
-    db.query("INSERT INTO access_sessions VALUES(?,?,?)").run(sessionDigest(request, token), user.id, now + lifetime * 1000);
+    accounts.startSession(cookieKey(request), sessionDigest(request, token), user.id, now, now + lifetime * 1000);
     return sessionResponse(request, user, token);
   }
 
@@ -115,12 +106,11 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     const { password } = data;
     validatePassword(password);
     if (path === "/api/login") {
-      const row = db.query("SELECT * FROM access_users WHERE name=? AND NOT disabled AND passwordHash<>''").get(name);
+      const row = accounts.login(name);
       if (!row) await Bun.password.hash(password, passwordOptions);
       if (!row || !await Bun.password.verify(password, row.passwordHash)) fail(401, "用户名或口令错误");
       return db.transaction(() => {
-        if (!db.query("SELECT 1 FROM access_users WHERE id=? AND authRevision=? AND NOT disabled")
-          .get(row.id, row.authRevision)) fail(401, "登录信息已变更，请重新登录");
+        if (!accounts.stillActive(row.id, row.authRevision)) fail(401, "登录信息已变更，请重新登录");
         return signIn(request, publicUser(row));
       }).immediate();
     }
@@ -133,9 +123,8 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       const actor = setup ? user : requireUser(request, true);
       if (setup && data.guest) fail(400, "初始化账号必须是空间管理员");
       if (!setup && membership.guestProject(actor, data)) user.guest = true;
-      if (db.query("SELECT 1 FROM access_users WHERE name=?").get(name)) fail(409, "用户名已存在");
-      db.query("INSERT INTO access_users(id,name,passwordHash,admin,guest,workspaceOwner) VALUES(?,?,?,?,?,?)")
-        .run(user.id, name, hash, Number(setup), user.guest ? 1 : 0, Number(setup));
+      if (accounts.nameTaken(name)) fail(409, "用户名已存在");
+      accounts.create(user, hash);
       if (user.guest) grant(actor, data.projectId, { subjectType: "user", subjectId: user.id, role: "viewer" });
       record(actor, "user.created", user.id);
       return setup ? signIn(request, user) : Response.json(user);
@@ -241,7 +230,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     if (!route && !routes.has(path)) return membership.handle(request, path, data, origin);
     if (!data || typeof data !== "object" || Array.isArray(data)) fail(400, "请提交 JSON 对象");
     if (path === "/api/logout") {
-      db.query("DELETE FROM access_sessions WHERE digest=?").run(cookieKey(request));
+      accounts.endSession(cookieKey(request));
       return sessionResponse(request, { ok: true });
     }
     if (["/api/setup", "/api/login", "/api/users"].includes(path)) return account(request, path, data);
@@ -252,7 +241,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
       if (path === "/api/projects") {
         const id = randomUUID();
         const name = nameOf(data.name);
-        db.query("INSERT INTO access_projects VALUES(?,?)").run(id, name);
+        store.createProject(id, name);
         projectProfiles.create(id, user.id, data);
         grant(user, id, { subjectType: "user", subjectId: user.id, role: "owner" });
         return Response.json({ id, name });
@@ -269,7 +258,7 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
         return Response.json({ id, revision });
       }
       const name = nameOf(data.name);
-      db.query("UPDATE access_projects SET name=? WHERE id=?").run(name, id);
+      store.renameProject(id, name);
       if (action === "profile") {
         const revision = projectProfiles.replace(id, data);
         record(user, "project.updated", id, { revision });

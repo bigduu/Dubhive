@@ -1,8 +1,8 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { laneOf } from './order.js'
 import { personalFlags } from './subscriptions.js'
-import { runtimeOnline, runtimeSeen } from './runtime-store.js'
-import { ticketIndex } from './ticket-index.js'
+import { runtimeOnline, runtimeSeen } from './storage/runtime.js'
+import { ticketIndex } from './storage/ticket-index.js'
 import { needsTriage } from './ticket-assignment.js'
 
 // Derive direct-child progress from this project's rows only. A child
@@ -56,7 +56,7 @@ export function createPortfolio(db, { store, access, columns, rules, routingProj
         if (duplicate) counts.total--
         const columnId = duplicate ? 'duplicate' : laneOf(row, boardColumns)
         const classification = { columnId, columnName: duplicate ? '重复' : boardColumns.find(c => c.id === columnId)?.name,
-          priority: row.priority ?? 'none', labels: row.labels ? JSON.parse(row.labels) : [] }
+          priority: row.priority ?? 'none', labels: row.labels }
         const item = { projectId: context?.id ?? null, id: row.id, number: row.number, title: row.title, status: row.status,
           updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
         if (row.workflowRun && rules.gated(id,row.id,row.workflowRun)) ciBlocked[row.id] = true
@@ -68,7 +68,7 @@ export function createPortfolio(db, { store, access, columns, rules, routingProj
         }
         const human = kind === 'human' ? { kind } : row.pendingReview ? { pendingReview: true } : {}
         // Derive from the pinned plan so editing a workflow never moves an existing run.
-        const step = row.workflowStep && JSON.parse(row.workflowStep)
+        const step = row.workflowStep
         const handler = row.pendingReview && step?.humanStep
         const interrupted = row.stopped || row.authorityLost
         if (step) Object.assign(item, { workflowStage:step.boardStage || step.name, stepNumber:row.stepNumber,
@@ -83,7 +83,7 @@ export function createPortfolio(db, { store, access, columns, rules, routingProj
         }
         if (id === projectId) Object.assign(ticketActions[row.id], personal)
         if (commonFields.length && row.attributes) {
-          const values = JSON.parse(row.attributes)
+          const values = row.attributes
           const shared = commonFields.filter(k=>values[k]).map(k=>[k,values[k]])
           if (shared.length) item.attributes=Object.fromEntries(shared)
         }

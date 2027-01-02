@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { openJournal } from '../apps/cli/journal.js'
 import { execute, setup } from '../apps/cli/service.js'
 import { createServer } from '../apps/server/index.js'
-import { progressReader } from '../apps/server/progress.js'
+import { progressReader } from '../apps/server/storage/assignment-index.js'
 import { connection } from './http.js'
 
 function workspace() {

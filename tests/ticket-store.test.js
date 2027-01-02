@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
-import { records } from '../apps/server/records.js'
+import { records } from '../apps/server/storage/records.js'
 import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../packages/resource-wire.js'
 
 test('ordinary ticket writes cannot relocate a ticket or infer a missing scope', () => {

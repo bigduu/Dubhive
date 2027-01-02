@@ -1,5 +1,5 @@
 import { check, current, field, now } from './data.js'
-import { runtimeOnline, runtimeSeen } from './runtime-store.js'
+import { runtimeOnline, runtimeSeen } from './storage/runtime.js'
 
 const audit = (user, input) => ({
   byId: user.id, by: user.name, at: now(), reason: field(input.reason, '操作原因', 2000),

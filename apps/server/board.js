@@ -39,7 +39,7 @@ export function createBoard(db, {
     }
     // These extra projections use only the server's current membership list.
     // Fetch them on their own pages, never on unrelated board polls.
-    if (hub === 'statistics') state.statistics = statistics(state.projects)
+    if (hub === 'statistics') state.statistics = statistics(state.user.id)
     if (hub === 'rules') state.ruleDirectory = automations.directory(state)
     if (hub === 'personal') state.personal = chats.personalIndex(state, portfolio.projectActions)
     if (hub === 'documents') {

@@ -1,3 +1,4 @@
+import { chatQueue } from './storage/chat.js'
 import { check, current, field, now } from './data.js'
 import { publishAssistance } from './collaboration.js'
 import { bindSession } from './threads.js'
@@ -10,17 +11,7 @@ const live = turn => ['queued','running'].includes(turn.status)
 // The Client sees an ordinary private ACP thread. It cannot claim a chat
 // while a ticket or Triage owns the device, or a ticket while chatting.
 export function createChatClient(db, store, work, access, { authorized, paused }) {
-  db.exec(`CREATE INDEX IF NOT EXISTS chat_queue ON entities(project,json_extract(body,'$.deviceId'))
-    WHERE kind='chat-turn' AND json_extract(body,'$.status') IN ('queued','running')`)
-  const active = db.query(`SELECT project, body FROM entities WHERE kind='chat-turn'
-    AND json_extract(body,'$.status') IN ('queued','running')
-    AND (?1 IS NULL OR project=?1) AND (?2 IS NULL OR json_extract(body,'$.actor')=?2)`)
-  const queue = db.query(`SELECT body FROM entities WHERE kind='chat-turn'
-    AND json_extract(body,'$.status') IN ('queued','running')
-    AND project=? AND json_extract(body,'$.deviceId')=? ORDER BY json_extract(body,'$.status') DESC, rowid`)
-  const busy = db.query(`SELECT 1 FROM entities WHERE project=? AND json_extract(body,'$.deviceId')=? AND
-    ((kind='assignment' AND json_extract(body,'$.status') IN ('running','unknown')) OR
-      (kind='routing' AND json_extract(body,'$.status')='running')) LIMIT 1`)
+  const queue = chatQueue(db)
 
   function save(p, turn, status, notice) {
     if (status) turn.status = status
@@ -51,7 +42,7 @@ export function createChatClient(db, store, work, access, { authorized, paused }
     }
   }
   function recheck(project = null, actor = null) {
-    for (const row of active.all(project, actor)) refresh(row.project, JSON.parse(row.body))
+    for (const item of queue.active(project, actor)) refresh(item.project, item.turn)
   }
 
   function poll(auth, b) {
@@ -60,14 +51,13 @@ export function createChatClient(db, store, work, access, { authorized, paused }
     if (b.executing && !privateId(b.executing.id)) return ordinary()
     const ready = b.sessions === true && b.nativeSessions === true
     let first
-    for (const row of queue.all(p,device.id)) {
-      const t = JSON.parse(row.body)
+    for (const t of queue.queued(p,device.id)) {
       refresh(p, t)
       if (live(t)) { first = t; break }
     }
     if (!first?.claimId) {
       const normal = ordinary()
-      if (normal.job || !first || !ready || paused(p) || busy.get(p,device.id)) return normal
+      if (normal.job || !first || !ready || paused(p) || queue.busy(p,device.id)) return normal
     }
     const t = first
     if (!ready || (t.harnessId && !b.harnesses && t.harnessId !== device.defaultHarnessId)) return { job:null }
@@ -81,7 +71,7 @@ export function createChatClient(db, store, work, access, { authorized, paused }
     const { project:p, device } = auth
     if (operation === 'poll') return poll(auth, b)
     if (!privateId(b.id)) {
-      if (operation === 'start') check(!queue.all(p,device.id).some(row => JSON.parse(row.body).claimId),
+      if (operation === 'start') check(!queue.queued(p,device.id).some(turn => turn.claimId),
         '此设备正在处理其他请求。',409)
       return work.client(operation, auth, b)
     }

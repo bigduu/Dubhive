@@ -1,5 +1,5 @@
-import { check, digest, field } from './data.js'
-import { ticketStore } from './ticket-store.js'
+import { check, digest, field } from '../data.js'
+import { ticketStore } from './ticket.js'
 
 // Ticket identity is global. Reads and command receipts are confined to an access scope.
 // A device can derive a project only from a server-issued credential.

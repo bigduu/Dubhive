@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, field, id, list, now } from './data.js'
+import { artifactStore } from './storage/artifact.js'
 
 const maxBytes = 1024 * 1024
 const maxFiles = 64
@@ -56,17 +57,7 @@ function delivery(a, kind) {
 }
 
 export function createArtifacts(db, store, access) {
-  // Store content separately. Board refreshes, notifications and operation
-  // receipts carry metadata only. Both writes share the command transaction.
-  db.exec(`CREATE TABLE IF NOT EXISTS artifact_bytes (
-    project TEXT NOT NULL, id TEXT NOT NULL, bytes BLOB NOT NULL,
-    PRIMARY KEY(project,id)
-  ) STRICT`)
-  const save = db.query('INSERT INTO artifact_bytes VALUES (?,?,?)')
-  const read = db.query('SELECT bytes FROM artifact_bytes WHERE project=? AND id=?')
-  const versions = db.query(`SELECT count(*) total,
-    count(*) FILTER (WHERE json_extract(body,'$.name')=?) sameName FROM entities
-    WHERE project=? AND kind='artifact' AND json_extract(body,'$.ticketId')=?`)
+  const storage = artifactStore(db)
 
   function upload({ projectId: project, user, permissions }, ticketId, input) {
     check(permissions.includes('dispatch') || permissions.includes('review'), '缺少上传附件的权限。', 403)
@@ -80,10 +71,10 @@ export function createArtifacts(db, store, access) {
   }
 
   function persist(project,user,ticketId,{name,bytes,preview},a) {
-    const counts = versions.get(name, project, ticketId)
+    const counts = storage.counts(project, ticketId, name)
     check(counts.total < maxFiles, '每张工单最多上传 64 个文件，含历史版本。', 409)
     const key = id()
-    save.run(project, key, bytes)
+    storage.save(project, key, bytes)
     return store.put(project, 'artifact', {
       id: key, kind: 'upload', ticketId, assignmentId: a?.id ?? null, generation: a?.generation,
       head: a?.git?.head, actorId: user.id, actorName: user.name, createdAt: now(),
@@ -144,7 +135,7 @@ export function createArtifacts(db, store, access) {
       const file = store.get(project, 'artifact', fileId)
       check(file.ticketId === ticketId, '未找到附件。', 404)
       name = file.name
-      content = read.get(project, fileId)?.bytes
+      content = storage.content(project, fileId)
       check(content, '未找到附件内容。', 404)
     }
     const filename = encodeURIComponent(name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16))

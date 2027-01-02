@@ -1,5 +1,5 @@
-import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
-import { check, digest, id, now, secret } from './data.js'
+import { WORKSPACE_SCOPE } from '../../../packages/resource-wire.js'
+import { check, digest, now, secret } from '../data.js'
 
 // Public snapshots, command receipts and the event log never contain hook credentials.
 // The hook receipt and every effect of the event commit in the same transaction.
@@ -30,11 +30,14 @@ export function automationStore(db) {
     AND (json_extract(body,'$.nextAt')<=?1 OR json_extract(body,'$.deadline')<=?1)`)
   const projects = db.query("SELECT DISTINCT project FROM automation_rules WHERE json_extract(body,'$.status')='waiting'")
   const write = db.query(`INSERT INTO automation_rules(project,id,body) VALUES(?,?,?)
-    ON CONFLICT(id) DO UPDATE SET body=excluded.body`)
-  const key = db.query('UPDATE automation_rules SET fingerprint=? WHERE id=?')
+    ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE project=excluded.project`)
+  const key = db.query('UPDATE automation_rules SET fingerprint=? WHERE project=? AND id=?')
   const hook = db.query('SELECT project,body FROM automation_rules WHERE id=? AND fingerprint=?')
   const receipt = db.query('SELECT fingerprint,result FROM automation_events WHERE rule=? AND event=?')
   const record = db.query('INSERT INTO automation_events VALUES(?,?,?,?)')
+  function setKey(project, rule, fingerprint) {
+    check(key.run(fingerprint,project,rule.id).changes, '当前项目没有这条自动化。',404)
+  }
   const parse = row => JSON.parse(row.body)
   return {
     gated: (p,ticket,run) => !!run && ['waiting','attention'].includes(gate.get(p,ticket,run)?.status),
@@ -49,16 +52,16 @@ export function automationStore(db) {
     due: () => clock.all(now()).map(r => r.project),
     projects: () => projects.all().map(r => r.project),
     save(p, rule) {
-      rule.updatedAt = now()
-      rule.revision++
-      write.run(p,rule.id,JSON.stringify(rule))
+      const next = { ...rule, updatedAt:now(), revision:rule.revision+1 }
+      check(write.run(p,rule.id,JSON.stringify(next)).changes, '当前项目没有这条自动化。',404)
+      Object.assign(rule, next)
     },
-    rotate(rule) {
+    rotate(project, rule) {
       const token = secret()
-      key.run(digest(token),rule.id)
+      setKey(project, rule, digest(token))
       return token
     },
-    revoke: rule => key.run(null,rule.id),
+    revoke: (project, rule) => setKey(project, rule, null),
     lookup(ruleId, auth) {
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(auth)?.[1]
       const row = token && hook.get(ruleId,digest(token))
@@ -79,12 +82,4 @@ export function automationStore(db) {
       return result
     },
   }
-}
-
-export function appendRun(rule, status, reason, ticketId, eventId, runUrl) {
-  const run = { id:id(), at:now(), status, reason, ticketId, eventId, ...(runUrl && {runUrl, ciStatus:rule.ciStatus}), ...(rule.sha && {sha:rule.sha}) }
-  rule.runs = [run, ...rule.runs.slice(0,19)]
-  rule.lastRunAt = run.at
-  rule.reason = reason
-  return run
 }

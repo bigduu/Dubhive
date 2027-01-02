@@ -1,10 +1,18 @@
+import { waitMembers } from './storage/access.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, field, id, now, requireRole } from './data.js'
-import { appendRun } from './automation-store.js'
 import { createWaitConditions } from './wait-conditions.js'
 import { repair, bufferResult, configureRepair, nextDelivery, assertRepairBudget } from './ci-repair.js'
 
 import { CronExpressionParser } from 'cron-parser'
+
+function appendRun(rule, status, reason, ticketId, eventId, runUrl) {
+  const run = { id:id(), at:now(), status, reason, ticketId, eventId, ...(runUrl && {runUrl, ciStatus:rule.ciStatus}), ...(rule.sha && {sha:rule.sha}) }
+  rule.runs = [run, ...rule.runs.slice(0,19)]
+  rule.lastRunAt = run.at
+  rule.reason = reason
+  return run
+}
 
 function nextCron(rule) {
   try {
@@ -38,8 +46,7 @@ function advance(rule) {
 
 export function createAutomations(db, store, access, work, layout, rules) {
   const waits = createWaitConditions(db,store,access,work.continuation)
-  const members = db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r
-    ON u.id=r.userId WHERE r.projectId=? AND r.role IN ('owner','dispatcher','reviewer') ORDER BY u.name,u.id`)
+  const members = waitMembers(db)
   // List only summaries and run outcomes. Templates and target bindings remain
   // in the selected context and are loaded with a fresh access check.
   function directory({user}) {
@@ -51,7 +58,7 @@ export function createAutomations(db, store, access, work, layout, rules) {
   }
   const paused = p => !!store.all(p,'intake')[0]?.paused
   function snapshot({projectId:p,permissions}) {
-    const waitMembers = p && p!==WORKSPACE_SCOPE && permissions.includes('dispatch') ? members.all(p) : []
+    const waitMembers = p && p!==WORKSPACE_SCOPE && permissions.includes('dispatch') ? members(p) : []
     const automations = p ? rules.list(p).map(({ commentCursor,childRevision,waitActor,...rule }) => rule) : []
     return { automations,waitMembers }
   }
@@ -138,7 +145,7 @@ export function createAutomations(db, store, access, work, layout, rules) {
           bind(p,rule,input.connectionId,input.publishRevision)
         }
         rules.save(p,rule)
-        if (hookKind(rule) && !rule.connectionId) token = rules.rotate(rule)
+        if (hookKind(rule) && !rule.connectionId) token = rules.rotate(p,rule)
         return { id:rule.id }
       }
       const match = /^automations\/([^/]+)\/(pause|resume|cancel|rotate|edit|run)$/.exec(route)
@@ -165,10 +172,10 @@ export function createAutomations(db, store, access, work, layout, rules) {
       } else if (action === 'cancel') {
         rule.status = 'cancelled'
         rule.reason = '已取消'
-        rules.revoke(rule)
+        rules.revoke(p,rule)
       } else if (action === 'rotate') {
         check(!rule.connectionId && hookKind(rule) && (recurring(rule) || rule.status === 'waiting'),'此规则没有可用的 Webhook。',409)
-        token = rules.rotate(rule)
+        token = rules.rotate(p,rule)
       } else {
         check(recurring(rule),'等待条件不支持暂停或恢复。')
         if (action === 'pause') {

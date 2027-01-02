@@ -1,4 +1,4 @@
-import { visibleTicketScopes } from './access-store.js'
+import { visibleTicketScopes } from './access.js'
 
 // Fetch only the current actor's tickets. A duplicate target or dependency
 // can belong to an entirely different audience. Filter both before projection.
@@ -39,5 +39,15 @@ export function ticketIndex(db) {
     LEFT JOIN ticket_subscriptions f ON f.actor=?1 AND f.project=t.scope AND f.ticket=t.id
     WHERE t.scope IN visible ORDER BY t.number`)
 
-  return actorId => Map.groupBy(indexed.iterate(actorId), row => row.scope)
+  return actorId => {
+    const scopes = new Map()
+    for (const row of indexed.iterate(actorId)) {
+      if (!scopes.has(row.scope)) scopes.set(row.scope, [])
+      row.labels = row.labels ? JSON.parse(row.labels) : []
+      if (row.attributes) row.attributes = JSON.parse(row.attributes)
+      if (row.workflowStep) row.workflowStep = JSON.parse(row.workflowStep)
+      scopes.get(row.scope).push(row)
+    }
+    return scopes
+  }
 }

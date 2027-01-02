@@ -1,3 +1,4 @@
+import { addVersion, hasSkill, projectVersion, projectVersions, workspaceVersion } from './storage/skill.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, distinct, field, id, list, now } from './data.js'
 
@@ -21,12 +22,6 @@ function references(files = []) {
   return distinct(entries,'参考文件',f=>f.path.toLowerCase())
 }
 const fileSize = files => files.reduce((n,f)=>n+[...f.path].length+[...f.text].length,0)
-function decode(row) {
-  const files = JSON.parse(row.files)
-  if (files.length) row.files = files
-  else delete row.files
-  return row
-}
 
 export function skillContent(data, inherited = data.files) {
   const name = field(data.name, 'Skill 名称')
@@ -44,20 +39,13 @@ export function skillContent(data, inherited = data.files) {
 // A revision is an immutable project document. Editing a Skill never edits a
 // Bot binding, an earlier prompt or the content available to a later step.
 export function createProjectSkills(db, store) {
-  db.exec(`CREATE TABLE IF NOT EXISTS project_skill_versions (
-    project TEXT NOT NULL REFERENCES access_projects, id TEXT NOT NULL, revision INTEGER NOT NULL,
-    name TEXT NOT NULL, description TEXT NOT NULL, text TEXT NOT NULL, createdAt TEXT NOT NULL,
-    files TEXT NOT NULL DEFAULT '[]', PRIMARY KEY(project,id,revision)
-  ) STRICT`)
-  const select = 'SELECT id,revision,name,description,text,files,createdAt FROM project_skill_versions WHERE project=?'
-  const all = db.query(select + ' ORDER BY rowid')
-  const history = db.query(select + ' AND id=? AND revision<=? ORDER BY revision')
+  const history = projectVersions(db)
 
   function documents(rows) {
     const items = new Map()
     for (const { id, ...version } of rows) {
       const versions = items.get(id)?.versions ?? []
-      versions.push(decode(version))
+      versions.push(version)
       const { revision, name, description, text } = version
       items.set(id, { id, revision, name, description, text, versions, ...(version.files && {files:version.files}) })
     }
@@ -69,21 +57,14 @@ export function createProjectSkills(db, store) {
     const creating = data.id === undefined
     check(creating ? data.revision === undefined : validId(data.id) && validRevision(data.revision),
       '请核对项目 Skill 编号和版本。')
+    const latest = !creating && history.latest(project,data.id)
     if (!creating) {
-      const latest = db.query('SELECT MAX(revision) AS revision FROM project_skill_versions WHERE project=? AND id=?')
-        .get(project, data.id)
-      check(latest.revision, '当前项目中找不到该 Skill。', 404)
+      check(latest, '当前项目中找不到该 Skill。', 404)
       current(latest.revision, data.revision)
     }
     const key = data.id ?? id(), revision = (data.revision ?? 0) + 1
-    // Old single-file editors do not know about references. Preserve them on
-    // edits unless the caller explicitly supplies a replacement array.
-    const inherited = !creating && data.files === undefined
-      ? JSON.parse(db.query('SELECT files FROM project_skill_versions WHERE project=? AND id=? AND revision=?')
-        .get(project,key,data.revision).files) : data.files
-    const {name,description,text,files}=skillContent(data,inherited)
-    db.query('INSERT INTO project_skill_versions(project,id,revision,name,description,text,createdAt,files) VALUES(?,?,?,?,?,?,?,?)')
-      .run(project, key, revision, name, description, text, now(), JSON.stringify(files))
+    const inherited = latest && data.files === undefined ? latest.files : data.files
+    addVersion(db,project,key,{...skillContent(data,inherited),revision,createdAt:now()})
     return { id: key, revision }
   }
 
@@ -94,31 +75,26 @@ export function createProjectSkills(db, store) {
       return append(project, data)
     }
     const ref = data.operationId === undefined ? write() : store.once(project, user.id, 'skills', data, write)
-    return documents(history.all(project, ref.id, ref.revision))[0]
+    return documents(history.through(project,ref))[0]
   }
 
-  return { snapshot: project => project ? documents(all.all(project)) : [], save }
+  return { snapshot: project => project ? documents(history.all(project)) : [], save }
 }
 
 export function resolveProjectSkills(db, project, pins = [], owner) {
   if (project === WORKSPACE_SCOPE) return validatePins(pins, pin => {
-    const row = owner && db.query(`SELECT body FROM workspace_resources WHERE id=? AND kind='skill' AND
-      (owner=? OR EXISTS (SELECT 1 FROM workspace_use WHERE resource=workspace_resources.id AND member=? AND revision=?))`)
-      .get(pin.id,owner,owner,pin.revision)
-    const doc = row && JSON.parse(row.body)
-    const version = doc && !doc.revoked && doc.versions.find(v=>v.revision===pin.revision)
+    const version = owner && workspaceVersion(db,owner,pin)
     check(version,'已绑定的工作空间 Skill 版本不可用。',409)
-    return {id:doc.id,...version}
+    return {id:pin.id,...version}
   })
   return validatePins(pins, pin => {
-    const row = db.query('SELECT id,revision,name,text,files FROM project_skill_versions WHERE project=? AND id=? AND revision=?')
-      .get(project, pin.id, pin.revision)
+    const row = projectVersion(db,project,pin)
     if (!row) {
-      check(db.query('SELECT 1 FROM project_skill_versions WHERE project=? AND id=?').get(project, pin.id),
+      check(hasSkill(db,project,pin.id),
         '当前项目中找不到该 Skill。', 404)
       check(false, '找不到指定的项目 Skill 版本。', 409)
     }
-    return decode(row)
+    return row
   })
 }
 

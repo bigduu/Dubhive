@@ -1,5 +1,7 @@
 import { assignedTicket, needsTriage, requirements } from './ticket-assignment.js'
 import { ticketBlockers } from './ticket-blockers.js'
+import { parentChain } from './storage/ticket-relation.js'
+import { departedAssignees, nextGeneration } from './storage/ticket.js'
 import { check, distinct, field, id, list, now } from './data.js'
 import { moveEligibility } from './ticket-context.js'
 import { ticketFields } from './ticket-fields.js'
@@ -27,20 +29,12 @@ function titleFromDescription(description) {
 
 export function createTickets(db, store, rules, access) {
   const blockers = ticketBlockers(db,access)
-  // Follow the proposed parent chain in the write transaction. UNION terminates
-  // even on an existing cycle. CROSS JOIN keeps the next lookup keyed by
-  // the workspace UUID instead of scanning the entire project at each step.
-  const ancestry = db.query(`WITH RECURSIVE chain(id,parentId) AS (
-    SELECT id,json_extract(body,'$.parentId') FROM workspace_tickets WHERE scope=?1 AND id=?2
-    UNION
-    SELECT t.id,json_extract(t.body,'$.parentId') FROM chain c CROSS JOIN workspace_tickets t
-      WHERE t.scope=?1 AND t.id=c.parentId
-  ) SELECT MAX(id=?3) AS includesSelf,MAX(parentId IS NULL) AS rooted FROM chain`)
+  const ancestry = parentChain(db)
 
   function validateParent(project, ticketId, parentId) {
     if (parentId === null) return
     check(field(parentId, '父工单', 160) === parentId, '请选择有效的父工单。')
-    const { includesSelf, rooted } = ancestry.get(project, parentId, ticketId)
+    const { includesSelf, rooted } = ancestry(project, parentId, ticketId)
     check(includesSelf !== null, '当前项目中找不到该父工单。', 404)
     check(store.get(project,'ticket',parentId).status !== 'duplicate','重复工单不能作为父工单。',409)
     check(!includesSelf && rooted, '父子工单不能形成循环，请重新选择。', 409)
@@ -159,8 +153,7 @@ export function createTickets(db, store, rules, access) {
     check(ticket.status === 'backlog', '请先完成本轮执行或验收。', 409)
     check(!ticket.assigneeId || ticket.assigneeId === user.id, '只有当前负责人可以提交人工交付。', 403)
     ready(p, ticket)
-    const { generation } = db.query(`SELECT COUNT(*)+1 AS generation FROM entities
-      WHERE project=? AND kind='assignment' AND json_extract(body,'$.ticketId')=?`).get(p, ticket.id)
+    const generation = nextGeneration(db, p, ticket.id)
     const time = now()
     const assignment = store.put(p, 'assignment', {
       id: id(), kind: 'human', ticketId: ticket.id, generation, submitterId: user.id, submitterName: user.name,
@@ -175,10 +168,7 @@ export function createTickets(db, store, rules, access) {
   // A former assignee must not regain an open ticket just because they
   // later rejoin the team. Completed rounds keep their original attribution.
   function clearDeparted() {
-    const rows = db.query(`SELECT scope, id FROM workspace_tickets e WHERE json_extract(body,'$.assigneeId') IS NOT NULL AND json_extract(body,'$.status')!='accepted'
-      AND NOT EXISTS (SELECT 1 FROM access_ticket_dispatchers r WHERE r.projectId=e.scope
-        AND r.userId=json_extract(e.body,'$.assigneeId'))`).all()
-    for (const { scope:project, id } of rows) {
+    for (const { scope:project, id } of departedAssignees(db)) {
       const old = store.get(project,'ticket',id)
       const ticket = store.put(project, 'ticket', { ...old, assigneeId: null, assigneeName: null,
         version: old.version + 1, updatedAt: now() })

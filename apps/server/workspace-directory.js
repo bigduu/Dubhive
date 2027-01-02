@@ -1,5 +1,6 @@
+import { agentActivity, ownedResources, listedMember, visibleGrants, skillSummary } from './storage/workspace-directory.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
-import { runtimeOnline, runtimePresence, runtimeSeen } from './runtime-store.js'
+import { runtimeOnline, runtimePresence, runtimeSeen } from './storage/runtime.js'
 import { canInvoke, canChat } from './bot-access.js'
 
 export function describe(resource, read) {
@@ -53,16 +54,7 @@ function sharedAgents(db,store,user) {
 function activity(db,item) {
   const bindings = item.grants.map(g=>[g.projectId,g.targetResourceId])
   if (!item.imported && (item.canEdit || item.canInvoke)) bindings.push([WORKSPACE_SCOPE,item.id])
-  return db.query(`SELECT NULLIF(a.project,?1) projectId, a.id,
-      a.body->>'$.ticketId' ticketId, a.body->>'$.generation' generation,
-      a.body->>'$.status' status, a.body->>'$.outcome' outcome,
-      a.body->>'$.thread.id' threadId, a.body->>'$.createdAt' createdAt,
-      a.body->>'$.startedAt' startedAt, a.body->>'$.completedAt' completedAt,
-      a.body->>'$.updatedAt' updatedAt
-    FROM json_each(?2) b JOIN entities a ON a.project=b.value->>0 AND a.kind='assignment'
-      AND a.body->>'$.botId'=b.value->>1
-    JOIN workspace_tickets t ON t.id=a.body->>'$.ticketId' AND t.scope=a.project
-    ORDER BY a.rowid DESC`).all(WORKSPACE_SCOPE,JSON.stringify(bindings))
+  return agentActivity(db,bindings)
 }
 
 export function directory(db,store,access,{projects,user,users},agent) {
@@ -70,19 +62,17 @@ export function directory(db,store,access,{projects,user,users},agent) {
   const permissions=access.projectPermissions(user.id)
   const visible=projects.filter(p=>permissions.has(p.id)).map(p=>p.id)
   const managers=visible.filter(id=>permissions.get(id).includes('manage'))
-  const mine=db.query(`SELECT r.*,d.seen FROM workspace_resources r LEFT JOIN devices d ON d.device=r.id
-    WHERE r.owner=? ORDER BY r.rowid`).all(user.id)
   const resources=new Map()
   const result={managers,items:[],devices:[],bots:[],projectSkills:[],canCreate:true}
-  for (const row of mine) {
-    const body=JSON.parse(row.body)
+  for (const row of ownedResources(db,user.id)) {
+    const body=row.body
     if (body.revoked) continue
     if (row.kind==='runtime') {
       Object.assign(body,runtimePresence(row.seen))
       result.devices.push(body)
     } else if (row.kind==='skill') result.projectSkills.push(body)
     else if (row.kind==='bot') result.bots.push(body)
-    resources.set(row.id,{...row,body})
+    resources.set(row.id,row)
   }
   for (const [key,r] of store.resources.use.forMember(user.id)) {
     resources.set(key,r)
@@ -93,10 +83,9 @@ export function directory(db,store,access,{projects,user,users},agent) {
   // of unrelated people. Resolve only existing allowlist entries and the
   // accounts already visible to this user.
   const members=new Map(users.filter(u=>!u.guest).map(u=>[u.id,u]))
-  const member=db.query('SELECT id,name,disabled FROM access_users WHERE id=? AND NOT guest')
   for (const bot of result.bots) for (const id of bot.access?.memberIds ?? []) {
     if (members.has(id)) continue
-    const u=member.get(id)
+    const u=listedMember(db,id)
     if (u) members.set(id,{id,name:u.name,disabled:!!u.disabled})
   }
   result.members=[...members.values()]
@@ -116,11 +105,9 @@ export function directory(db,store,access,{projects,user,users},agent) {
   }
   // Combine grants only when the underlying resource is visible in its own
   // right. Project-only access never reveals the workspace identity.
-  const grants=db.query(`SELECT g.*,d.seen FROM resource_grants g LEFT JOIN devices d ON d.device=g.device
-    WHERE g.revokedAt IS NULL AND g.target IN (SELECT value FROM json_each(?)) ORDER BY g.rowid`)
-  for (const g of grants.all(JSON.stringify(visible))) {
+  for (const g of visibleGrants(db,visible)) {
     const key=g.direct ? g.resource : g.kind==='bot' ? g.id : g.kind==='runtime' ? g.binding :
-      g.kind==='skill' ? JSON.parse(g.refs)[0].id : g.resource
+      g.kind==='skill' ? g.refs[0].id : g.resource
     const grant={id:g.id,projectId:g.target,revision:g.revision,canRevoke:managers.includes(g.target),
       targetDeviceId:g.binding || g.device || null,targetResourceId:key}
     const visibleRow=rows.get(g.resourceId)
@@ -131,8 +118,7 @@ export function directory(db,store,access,{projects,user,users},agent) {
     const item={id:key,resourceId:g.id,kind:g.kind,projectId:null,canShare:false,canEdit:false,imported:true,
       grants:[grant],revision:g.revision,problem:'只有资源所有者可以编辑或授权。'}
     if (g.kind==='skill') {
-      const doc=db.query('SELECT name,description FROM project_skill_versions WHERE project=? AND id=? AND revision=?')
-        .get(g.target,key,g.revision)
+      const doc=skillSummary(db,g.target,key,g.revision)
       if (!doc) continue
       Object.assign(item,doc)
     } else {
