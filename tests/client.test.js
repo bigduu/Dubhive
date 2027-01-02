@@ -113,6 +113,8 @@ test('compiled CLI registers Bamboo, enforces one daemon, and replays only the u
   assert.equal(statSync(join(home, 'client.sqlite')).mode & 0o077, 0);
   assert.deepEqual(byAction('register'), [{
     name: 'Mac', code: options.code, workspace: '项目', harness: 'Bamboo ACP', supportsMcp: false, mcp: [],
+    defaultHarnessId: 'bamboo', harnesses: [{ id:'bamboo', name:'Bamboo ACP', status:'ready', supportsMcp:false,
+      capabilities:{ model:true, nativeProject:'none', resume:false } }],
     skills: [{ id: 'text', name: '格式', version: 'v1' }],
   }]);
   const alias = join(root, 'alias');

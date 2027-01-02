@@ -110,6 +110,8 @@ export function openJournal(home, readonly = false) {
             '共享授权与原项目不一致，已停止本次执行。');
         }
         const fingerprint = createHash('sha256').update(JSON.stringify([projectId, generation, prompt, skills, mcp, ...(job.git ? [job.git] : []), ...(job.repositoryKey ? [job.repositoryKey] : []), ...(job.harnessId !== undefined ? [job.harnessId] : []),
+          ...(job.pluginRevision !== undefined ? [{pluginRevision:job.pluginRevision}] : []),
+          ...(job.pluginVersion !== undefined ? [{pluginVersion:job.pluginVersion}] : []),
           ...(job.nativeProjectKey !== undefined ? [{nativeProjectKey:job.nativeProjectKey}] : []),
           ...(job.thread ? [job.thread, job.instruction] : []), ...(job.nativeSessions ? [true] : [])])).digest('hex');
         const row = db.query('SELECT * FROM assignments WHERE id=?').get(id);

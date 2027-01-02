@@ -2,7 +2,7 @@ import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, s
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { probeAcp } from '../../packages/acp/index.js';
-import { providers, supportsSessionMcp } from '../../packages/acp/providers.js';
+import { isolationFor, providers, supportsSessionMcp } from '../../packages/acp/providers.js';
 
 // Keep explicit and legacy single-harness profiles narrow. Recognize the
 // user-selected launcher (including npm's .bin link) before resolving it.
@@ -97,7 +97,7 @@ function locations(workspace, options) {
     return linux && !options.systemDirs && file(linux);
   }
   const temp = [real(tmpdir()), home].find(dir => dir && !unsafe(dir));
-  return { find, desktop, temp, searchPath: [...paths].join(delimiter) };
+  return { find, file, desktop, temp, searchPath: [...paths].join(delimiter) };
 }
 
 async function initialize(temp, client, options) {
@@ -117,23 +117,26 @@ export async function scanLocations(workspace, options = {}) {
   return { searchPath: paths.searchPath, rows: await discover(paths, options) };
 }
 
-async function discover({ find, desktop, temp, searchPath }, options) {
+async function discover({ find, file, desktop, temp, searchPath }, options) {
   const skip = new Set(options.skipIds ?? []);
   const timeoutMs = Number.isSafeInteger(options.timeoutMs) ? Math.min(10000, Math.max(100, options.timeoutMs)) : 5000;
-  return Promise.all(providers.filter(item => !skip.has(item.id)).map(async plugin => {
-    const { id, name, commands, args = [], raw } = plugin;
-    const inactive = status => ({ id, name, status, supportsMcp: false });
-    const command = find(commands);
+  const candidates = options.externalOnly ? [] : providers.filter(item => !skip.has(item.id));
+  return Promise.all(candidates.concat(options.plugins ?? []).map(async plugin => {
+    const { id, name, commands, args = [], raw, pluginVersion } = plugin;
+    const descriptor = { id, name, ...(pluginVersion && { pluginVersion }) };
+    const inactive = status => ({ ...descriptor, status, supportsMcp: false });
+    const command = pluginVersion ? plugin.command && file(plugin.command) : find(commands);
+    if (pluginVersion && !command) return inactive('unavailable');
     if (!command) return inactive(raw && (find([raw]) || desktop(plugin)) ? 'missing_adapter' : 'missing');
     if (!temp) return inactive('unavailable');
     try {
-      const adapter = plugin.launcher?.(find);
-      const { capabilities, ...agent } = await initialize(temp, { command, args, id, ...adapter }, { timeoutMs, searchPath, verifySession: options.verifyId === id });
+      const client = pluginVersion ? plugin : { command, args:[...args], id, ...plugin.launcher?.(find) };
+      const { capabilities, ...agent } = await initialize(temp, client, { timeoutMs, searchPath, verifySession: options.verifyId === id });
       if (!/^[\p{L}\p{N}_. -]{1,100}$/u.test(agent.name)) agent.name = name;
       if (!/^v?\d+(?:\.\d+){0,5}(?:[-+][\w.-]+){0,2}$/.test(agent.version)) agent.version = '';
       return {
-        id, name, status: 'ready', capabilities, supportsMcp: supportsSessionMcp(id, agent.name),
-        ...(agent.version && { version: agent.version }), command, args: [...args], agent, searchPath, ...adapter,
+        ...client, name, status: 'ready', capabilities, supportsMcp: supportsSessionMcp(isolationFor(client), agent.name),
+        ...(agent.version && { version: agent.version }), agent, searchPath,
       };
     } catch (error) {
       return inactive(error?.code === 'ACP_AUTH' ? 'login_required' : 'unavailable');

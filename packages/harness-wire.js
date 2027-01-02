@@ -1,10 +1,13 @@
 import { agentPlugins } from './agent-plugins/catalog.js'
+import { isExternalPlugin, isPluginVersion } from './agent-plugins/sdk.js'
 
 // "custom" is explicit only and must never be auto-discovered.
 export const HARNESS_IDS = Object.freeze([...agentPlugins.map(plugin => plugin.id), 'custom'])
+export const MAX_HARNESSES = HARNESS_IDS.length + 32
+export const isHarnessId = id => HARNESS_IDS.includes(id) || isExternalPlugin(id)
 
 const statuses = ['ready', 'login_required', 'missing_adapter', 'unavailable', 'missing']
-const fields = ['id', 'name', 'status', 'version', 'supportsMcp', 'capabilities']
+const fields = ['id', 'name', 'status', 'version', 'supportsMcp', 'capabilities', 'pluginVersion']
 
 function validCapabilities(value) {
   return typeof value?.resume === 'boolean' && typeof value.model === 'boolean' &&
@@ -12,8 +15,9 @@ function validCapabilities(value) {
 }
 
 // Project explicit fields only. Never spread a local launcher, even on errors.
-export function publicHarness({ id, name, status, supportsMcp, version, capabilities }) {
+export function publicHarness({ id, name, status, supportsMcp, version, capabilities, pluginVersion }) {
   const row = { id, name, status, supportsMcp, ...(version && { version }) }
+  if (isExternalPlugin(id) && isPluginVersion(pluginVersion)) row.pluginVersion = pluginVersion
   if (validCapabilities(capabilities)) {
     const { resume, model, nativeProject } = capabilities
     row.capabilities = { resume, model, nativeProject }
@@ -24,7 +28,8 @@ export function publicHarness({ id, name, status, supportsMcp, version, capabili
 // The receiver rejects additional fields instead of silently dropping them.
 // Its field validators also enforce display name and version limits.
 export function isHarnessEntry(item) {
-  return HARNESS_IDS.includes(item?.id) && statuses.includes(item.status) &&
+  return isHarnessId(item?.id) && statuses.includes(item.status) &&
+    (isExternalPlugin(item.id) ? isPluginVersion(item.pluginVersion) : !Object.hasOwn(item, 'pluginVersion')) &&
     typeof item.supportsMcp === 'boolean' && Object.keys(item).every(key => fields.includes(key)) &&
     (item.capabilities === undefined || validCapabilities(item.capabilities) && Object.keys(item.capabilities).length === 3)
 }

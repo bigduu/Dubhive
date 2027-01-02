@@ -58,7 +58,7 @@ function showHarnesses(entries) {
     const caps = row.capabilities;
     const features = [caps?.model && '模型选择', caps?.resume && '原生续接', row.supportsMcp && 'MCP',
       { optional:'原生项目可选', required:'需要原生项目' }[caps?.nativeProject]];
-    console.log(' ', row.name, '(' + row.id + ')', names[row.status], row.version ?? '', features.filter(Boolean).join(' · '));
+    console.log(' ', row.name, '(' + row.id + (row.pluginVersion ? '@' + row.pluginVersion : '') + ')', names[row.status], row.version ?? '', features.filter(Boolean).join(' · '));
   }
 }
 

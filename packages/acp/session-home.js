@@ -1,7 +1,7 @@
 import { access, lstat, mkdir, mkdtemp, readlink, realpath, rm, symlink, unlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { providers } from './providers.js';
+import { isolationFor, providers } from './providers.js';
 
 export async function privateDirectory(path) {
   const info = await lstat(path, { bigint: true });
@@ -33,7 +33,8 @@ async function settings(original, dest, files, links) {
 }
 
 export async function sessionHome(client, searchPath, storage) {
-  const { id, args } = client;
+  const { args } = client;
+  const id = isolationFor(client);
   const root = storage ?? await mkdtemp(join(await realpath(tmpdir()), 'dubhive-acp-'));
   const identity = await privateDirectory(root);
   const links = [];
@@ -53,9 +54,18 @@ export async function sessionHome(client, searchPath, storage) {
   try {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
       !/^(DUBHIVE_|CODEX_(?:THREAD_ID|SESSION_ID|SQLITE_HOME|LOG_DIR|SHELL|INTERNAL_)|CLAUDE_CODE_(?:SESSION_ID|EXECUTABLE)|CLAUDECODE$|BAMBOO_SESSION_ID|KIMI_SESSION_ID|NODE_OPTIONS$|BUN_OPTIONS$|PYTHONPATH$)/i.test(key)));
+    // External launchers start with process essentials. Account-specific
+    // variables require explicit local consent to a provider profile.
+    if (client.pluginVersion) {
+      const prefixes = providers.find(p => p.id === id)?.prefixes ?? [];
+      for (const key of Object.keys(env)) {
+        if (!/^(PATH|LANG|LC_\w+|TZ|TERM|SYSTEMROOT|WINDIR|PATHEXT|COMSPEC)$/i.test(key) &&
+            !prefixes.some(prefix => key.startsWith(prefix))) delete env[key];
+      }
+    }
     // A shared service can serve several providers. Do not pass a vendor's
     // shell login to unrelated built-in launchers.
-    if (id && id !== 'custom') {
+    if (!client.pluginVersion && id && id !== 'custom') {
       const excluded = providers.filter(provider => provider.id !== id).flatMap(provider => provider.prefixes);
       for (const key of Object.keys(env)) {
         if (excluded.some(prefix => key.startsWith(prefix))) delete env[key];

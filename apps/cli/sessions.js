@@ -1,4 +1,4 @@
-import { provider } from '../../packages/acp/providers.js';
+import { provider, isolationFor } from '../../packages/acp/providers.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, realpath, rm } from 'node:fs/promises';
 import { join, sep } from 'node:path';
@@ -22,6 +22,8 @@ export function threadBinding(journal, profile, job, { harness, mcpServers }) {
     profile.projectId, profile.deviceId, profile.workspace, ticketId, botId, botRevision, runId, step,
     harness.id, harness.command, harness.args, harness.cli?.real, job.skills, job.mcp, mcpServers,
     profile.git?.repository, profile.git?.base, job.git?.mode, profile.git?.files,
+    ...(job.pluginRevision !== undefined ? [{ pluginRevision:job.pluginRevision }] : []),
+    ...(harness.pluginVersion ? [{ version:harness.pluginVersion, isolation:isolationFor(harness) }] : []),
     ...(job.repositoryKey ? [job.bindingId, job.repositoryKey] : []),
     ...(job.nativeProjectKey ? [{ key:job.nativeProjectKey, project:harness.nativeProjectId }] : []),
   ])).digest('hex');
@@ -75,7 +77,7 @@ export async function nativeProfile(home, turn, workspace, kind) {
 }
 
 export function nativeLauncher(client, dir) {
-  const args = dir && provider(client.id)?.sessionArgs?.(client.args, dir, check);
+  const args = dir && provider(isolationFor(client))?.sessionArgs?.(client.args, dir, check);
   return args ? { ...client, args } : client;
 }
 

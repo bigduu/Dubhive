@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process';
 import { basename, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { provider, supportsSessionMcp } from './providers.js';
+import { isolationFor, provider, supportsSessionMcp } from './providers.js';
 import { sessionHome } from './session-home.js';
 import { toolActivity } from './progress.js';
 
@@ -151,7 +151,8 @@ function progress(turn, update) {
 // conversation owns one process, one private home and one ACP session, even
 // when its peer disconnects between prompts. It never reconnects implicitly.
 export function acpConversation(client, workspace, { mcpServers = [], searchPath, storage, resumeId, modelId } = {}) {
-  const { command, args = [], id: kind, nativeProjectId } = client;
+  const { command, args = [], nativeProjectId } = client;
+  const kind = isolationFor(client);
   const persistent = storage !== undefined;
   let resumable = false;
   let home, child, closed, closing, pending, sessionId, turn;

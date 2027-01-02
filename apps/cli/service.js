@@ -2,7 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { endpoint, transport } from './endpoint.js';
-import { provider } from '../../packages/acp/providers.js';
+import { provider, isolationFor } from '../../packages/acp/providers.js';
 import { acpConversation } from '../../packages/acp/index.js';
 import { disposeSession, nativeLauncher, nativeProfile, sessionPool, threadBinding } from './sessions.js';
 import { check, configFile, configure, inventory, label, metadata, nativeHarness, preflight, scan } from './local.js';
@@ -107,7 +107,9 @@ export async function execute(journal, registration, job, signal, sessions, inte
   // Retry a lost start acknowledgement with the same durable claim. An HTTP
   // failure here must not be treated as an ACP failure or release the job.
   await post(profile, 'start', { ...key, ...protocol, ...(job.modelId && {modelId:job.modelId}),
-    ...(job.harnessId && { harnessId: job.harnessId }), ...(job.nativeProjectKey && { nativeProjectKey:job.nativeProjectKey }) }, signal);
+    ...(job.harnessId && { harnessId: job.harnessId }),
+    ...(job.pluginVersion && { pluginVersion:job.pluginVersion, pluginRevision:job.pluginRevision }),
+    ...(job.nativeProjectKey && { nativeProjectKey:job.nativeProjectKey }) }, signal);
   // Interrupt only this turn. Its receipt must still use the daemon's live connection.
   const runSignal = interrupt && signal ? AbortSignal.any([signal, interrupt]) : interrupt ?? signal;
   let sessionId, checkout, proof, outcome, checking, refused = false;
@@ -118,7 +120,7 @@ export async function execute(journal, registration, job, signal, sessions, inte
     preflight(profile, job, journal);
     if (turn) {
       entry = await sessions?.acquire(turn) ?? {};
-      if (job.nativeSessions) turn.native = await nativeProfile(journal.home, turn, profile.workspace.real, selected.harness.id);
+      if (job.nativeSessions) turn.native = await nativeProfile(journal.home, turn, profile.workspace.real, isolationFor(selected.harness));
     }
     if (job.git) {
       checkout = await checkoutGit(profile.git, profile.workspace.real, job, journal.home, entry.directory, turn?.native?.checkout, authorize);
@@ -192,12 +194,12 @@ export async function execute(journal, registration, job, signal, sessions, inte
   } catch (error) {
     if (error.code === 'ACP_AUTH' && profile.harnesses) {
       const harnesses = profile.harnesses.map(item => item.id === selected.harness.id
-        ? { id: item.id, name: item.name, status: 'login_required', supportsMcp: false } : item);
+        ? { id: item.id, name: item.name, ...(item.pluginVersion && { pluginVersion:item.pluginVersion }), status: 'login_required', supportsMcp: false } : item);
       const harness = harnesses.find(item => item.id === profile.defaultHarnessId);
       journal.updateHarnesses(registration, { harnesses, harness, agent: harness.agent ?? {}, supportsMcp: harness.supportsMcp });
     }
     const notice = (!sessionId && turn?.native?.sessionDir && ['ACP_START', 'ACP_DISCONNECTED'].includes(error.code)
-      ? provider(selected.harness.id)?.startFailure : null) ?? error.notice ?? '本机或服务端回执不完整，请核对执行状态。';
+      ? provider(isolationFor(selected.harness))?.startFailure : null) ?? error.notice ?? '本机或服务端回执不完整，请核对执行状态。';
     outcome = refused ? { status: 'not_started', notice: '服务端拒绝绑定执行会话，任务尚未发送。' }
       : sessionId ? { sessionId, status: 'unknown', notice } : { status: 'not_started', notice };
     if (error.code === 'ACP_STOP') {

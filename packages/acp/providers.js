@@ -68,6 +68,10 @@ export const providers = Object.freeze(agentPlugins.map(descriptor =>
   Object.freeze({ sessionMcp:true, ...descriptor, ...plugins[descriptor.id] })));
 export const provider = id => providers.find(plugin => plugin.id === id);
 
+// The public plugin ID selects a job, never an account. An external
+// launcher can opt into a built-in's profile only in local configuration.
+export const isolationFor = client => client.isolation ?? (client.pluginVersion ? 'custom' : client.id);
+
 export function supportsSessionMcp(id, agentName) {
   if (typeof agentName === 'string' && agentName.toLowerCase() === 'bamboo') return false;
   return id == null || id === 'custom' || provider(id)?.sessionMcp === true;

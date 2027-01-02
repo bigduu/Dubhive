@@ -4,7 +4,8 @@ import { basename, isAbsolute } from 'node:path';
 import { identifyLauncher, scanLocations } from './discovery.js';
 import { configureGit } from './git.js';
 import { provider, supportsSessionMcp } from '../../packages/acp/providers.js';
-import { HARNESS_IDS, publicHarness, readyHarness } from '../../packages/harness-wire.js';
+import { definePlugin } from '../../packages/agent-plugins/sdk.js';
+import { HARNESS_IDS, MAX_HARNESSES, publicHarness, readyHarness } from '../../packages/harness-wire.js';
 import { probeAcp } from '../../packages/acp/index.js';
 
 export function check(ok, notice) {
@@ -68,7 +69,7 @@ export function configFile(path) {
     if (stat && stat.isFile() && stat.size <= 1048576) {
       const config = JSON.parse(readFileSync(path, 'utf8'));
       if (config && typeof config === 'object' && !Array.isArray(config) &&
-          Object.keys(config).every(k => ['harness', 'skills', 'mcp', 'git', 'machine', 'repositories'].includes(k))) return config;
+          Object.keys(config).every(k => ['harness', 'plugins', 'skills', 'mcp', 'git', 'machine', 'repositories'].includes(k))) return config;
     }
   } catch {}
   check(false, '请用 --config 指定有效的本机 JSON 配置文件绝对路径，最大 1 MiB。');
@@ -100,6 +101,21 @@ export async function gitConfiguration(config, workspace) {
   return git;
 }
 
+function externalLauncher(entry) {
+  check(entry && Object.keys(entry).every(k => ['manifest','command','args','isolation'].includes(k)),
+    '外部插件只允许指定清单、本机命令、参数和隔离配置。');
+  let manifest;
+  try { manifest = definePlugin(entry.manifest); }
+  catch (error) { check(false, error.message); }
+  const { id, name, version:pluginVersion } = manifest;
+  const { isolation } = entry;
+  const local = program(entry);
+  check(isolation === undefined || (provider(isolation) && identifyLauncher(local) === isolation),
+    '隔离配置必须匹配本机内置执行端的命令。');
+  const args = provider(isolation)?.explicitArgs?.(local.args, check) ?? local.args;
+  return { id, name, pluginVersion, ...local, args, ...(isolation && { isolation }) };
+}
+
 export async function configure(options) {
   const config = options.settings ?? configFile(options.config);
   const workspace = file(options.workspace, true);
@@ -117,6 +133,19 @@ export async function configure(options) {
   });
   const git = config.git === undefined ? undefined : await gitConfiguration(config.git, workspace);
   const profile = { name, ...(machine && { machine }), workspace, skills, mcp, ...(git && { git }) };
+  const externalOnly = config.harness?.manifest !== undefined;
+  if (externalOnly || config.plugins !== undefined) {
+    check(config.plugins === undefined || (!options.bamboo && config.harness === undefined),
+      'plugins 与单一执行端配置不能同时使用。');
+    const entries = externalOnly ? [config.harness] : config.plugins;
+    check(Array.isArray(entries) && entries.length > 0 && entries.length <= MAX_HARNESSES - HARNESS_IDS.length,
+      '请在 plugins 中配置 1–32 个本机插件。');
+    profile.plugins = unique(entries.map(externalLauncher), item => item.id, '外部插件 ID 不能重复。');
+    profile.externalOnly = externalOnly;
+    const changes = await scan(profile);
+    check(!externalOnly || changes.harness.status === 'ready', '外部插件不可用，请检查本机程序、工作目录和 ACP 初始化。');
+    return { ...profile, ...changes };
+  }
   // An explicit launcher is a narrow authorization. Do not add other
   // programs to these profiles when the daemon restarts.
   if (config.harness === undefined && options.bamboo === undefined) {
@@ -144,6 +173,12 @@ function explicit(harness) {
 export async function scan(profile, options) {
   const { rows, searchPath } = await scanLocations(profile.workspace.real, {
     ...options, previousPath: profile.searchPath, gitRoot: profile.git?.root,
+    externalOnly:profile.externalOnly,
+    plugins:profile.plugins?.map(plugin => {
+      // A server-triggered refresh may reprobe only the registered executable.
+      try { verify(plugin.executable, false); return plugin; }
+      catch { return { id:plugin.id, name:plugin.name, pluginVersion:plugin.pluginVersion }; }
+    }),
   });
   const harnesses = rows.map(row => {
     if (row.id === profile.defaultHarnessId) row.name = profile.harness.name;
@@ -154,6 +189,7 @@ export async function scan(profile, options) {
     if (previous?.status === 'login_required' && options?.verifyId !== '' && options?.verifyId !== row.id) {
       return previous;
     }
+    if (row.pluginVersion) return { ...row, supportsMcp:profile.mcp.length > 0 && row.supportsMcp };
     try {
       const executable = provider(row.id)?.executable?.(row);
       return { ...row, ...program(row), supportsMcp: profile.mcp.length > 0 && row.supportsMcp,
@@ -180,13 +216,14 @@ export async function enableDiscovery(profile, options) {
 
 const supportsNative = harness => ['optional', 'required'].includes(harness?.capabilities?.nativeProject);
 
-// Keep the default explicit entrypoint out of discovery. Advertise only
-// negotiated differences from its default model-only, single-launcher contract.
-const hasOverrides = harness => supportsNative(harness) || harness?.capabilities?.resume || harness?.capabilities?.model === false;
+// Named built-ins always carry their ID so Workspace policy applies even
+// when the device explicitly authorizes just this one executable.
+const advertises = harness => !!provider(harness?.id) || supportsNative(harness) ||
+  harness?.capabilities?.resume || harness?.capabilities?.model === false;
 function available(profile, id) {
   if (profile.harnesses) return readyHarness(profile, id);
   const harness = explicit(profile.harness);
-  return id === undefined || (hasOverrides(harness) && harness.id === id) ? harness : undefined;
+  return id === undefined || (advertises(harness) && harness.id === id) ? harness : undefined;
 }
 
 export function nativeHarness(profile, id) {
@@ -199,7 +236,7 @@ export function inventory(profile) {
     defaultHarnessId: profile.defaultHarnessId,
     harnesses: profile.harnesses.map(publicHarness),
   };
-  if (!hasOverrides(profile.harness)) return {};
+  if (!advertises(profile.harness)) return {};
   const entry = publicHarness({ ...profile.harness, status:'ready', supportsMcp:profile.supportsMcp });
   return { defaultHarnessId:entry.id, harnesses:[entry] };
 }
@@ -235,6 +272,9 @@ export function preflight(profile, job, journal) {
   verify(profile.workspace, true);
   let harness = available(profile, job.harnessId);
   check(harness, '本机未授权或无法启动指定的执行端。');
+  check(job.pluginVersion === harness.pluginVersion && (!harness.pluginVersion || job.harnessId === harness.id)
+    && (job.pluginRevision === undefined || (Number.isSafeInteger(job.pluginRevision) && job.pluginRevision > 0)),
+    '派工插件与本机授权的版本不一致。');
   check(!job.modelId || harness.capabilities?.model !== false, '此执行端不支持指定模型。');
   check(job.nativeProjectId === undefined, '服务端不能指定原生项目 ID。');
   if (job.nativeProjectKey !== undefined) {
