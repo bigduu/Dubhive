@@ -37,9 +37,31 @@ console.log(JSON.stringify(plugin, null, 2))
 
 清单仅接受上述字段。请勿在名称、说明或其他公开内容中填写凭据、目录和原生项目 ID。工具能力由 Client 初始化 ACP 时探测，详情见 [Agent Kit](../../docs/design/kits.md#agent-kit)。
 
+## 让社区插件出现在 npm 目录
+
+参考 [package.json 示例](../../examples/npm-plugin/package.json)。将包名、插件 ID 和展示名称改为自己的标识，并按以下步骤检查。
+
+1. 在 npm 包的 [`keywords`](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#keywords) 数组中加入完整的小写关键词 `dubhive-plugin`。可同时保留其他关键词。
+2. 将上述插件清单完整放入 `package.json` 的 `dubhive` 字段。`dubhive.version` 必须等于 npm 包的 `version`。包名可带作用域，如 `@example/dubhive-review`。名称各段以小写字母或数字开头，其余字符允许小写字母、数字、点、短横线及下划线，总长不超过 214 个字符。
+3. 在 DubHive 仓库根目录运行本地检查。传入自己的 `package.json` 路径即可验证待发布的包。也可在构建脚本中调用 `defineNpmPlugin(pkg)`，它仅返回校验后的插件清单。
+
+```sh
+bun packages/agent-plugins/sdk.js check-npm examples/npm-plugin/package.json
+```
+
+4. 公开发布后，目录按关键词发现包，再检查 [`latest` 指向的版本](https://docs.npmjs.com/cli/v11/commands/npm-dist-tag/)。`dubhive-plugin` 用于搜索，`latest` 用于选取版本。单独创建名为 `dubhive-plugin` 的 dist-tag 无法加入目录。新包需要等 npm 搜索索引更新后才可发现。
+
+### 来源与权限
+
+目录仅展示未标记废弃、带有 SHA-512 完整性标识的合规版本。安装前服务端重新核对包名、版本、完整性标识和清单。如有变化，请刷新目录并重新确认。
+
+DubHive 只读取 npm 元数据。安装时仅保存公开清单和来源记录，无须运行 `npm install`，也不会执行包内脚本。社区插件由 Workspace 管理员检查来源并启用。安装后仍需设备所有者另行核实并配置本机程序。
+
+**Official** 标记由 DubHive 随版本维护的内置插件和官方清单决定。社区发布者不能自填 `official` 或占用官方插件的 ID 和名称。此标记不验证本机程序、模型服务或依赖项。
+
 ## 安装与登记
 
-1. Workspace 管理员打开「团队管理 → 插件管理」（`/?view=plugins`），点击「安装插件」，选择 `plugin.json` 或粘贴清单。第三方插件初始停用，默认允许模型选择，关闭 MCP 和原生项目绑定。按需调整并启用。插件策略只能缩小设备提供的能力范围。
+1. Workspace 管理员打开「团队管理 → 插件管理」（`/?view=plugins`），从目录选择插件，或点击「安装插件」选择 `plugin.json` 或粘贴清单。新安装的插件初始停用，默认允许模型选择，关闭 MCP 和原生项目绑定。按需调整并启用。插件策略只能缩小设备提供的能力范围。
 2. 设备所有者先在本机安装并核实 OpenCode。执行 `command -v opencode` 查找绝对路径，执行 `opencode acp --help` 确认支持 ACP。
 3. 将下面的示例保存为本机的 `client.json`。替换程序路径，保持 `manifest` 与已安装的清单一致。仅在专用的 Client 配置中登记此插件。
 

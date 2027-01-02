@@ -1,0 +1,12 @@
+{
+  "name": "@example/dubhive-review",
+  "version": "1.0.0",
+  "keywords": ["dubhive-plugin", "acp"],
+  "dubhive": {
+    "apiVersion": 1,
+    "id": "x-example-review",
+    "name": "Example Review",
+    "version": "1.0.0",
+    "description": "通过本机 ACP 程序审查代码。"
+  }
+}

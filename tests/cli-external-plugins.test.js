@@ -87,5 +87,7 @@ test('plugin configuration requires a unique identity, explicit consent and an e
     {harness:{...harness,command:'external'}}, {harness:{...harness,command:local}},
     {harness:{...harness,isolation:'codex'}}, {harness:{...harness,env:{}}},
     {harness:{...harness,manifest:{...harness.manifest,id:'codex'}}},
+    {harness:{...harness,manifest:{...harness.manifest,id:'x-opencode'}}},
+    {harness:{...harness,manifest:{...harness.manifest,name:'Bamboo'}}},
   ]) await expect(configure({workspace,settings})).rejects.toThrow();
 });
