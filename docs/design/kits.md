@@ -55,7 +55,7 @@ repositories: project("Git 仓库","git",{permission:"manage"}),
 
 ## Agent Kit
 
-第三方 ACP 执行端请使用[声明式插件 SDK](../../packages/agent-plugins/README.md)。管理员在工作空间安装插件清单，Client 所有者在设备上登记程序。工作空间允许的能力和 Client 实际提供的能力取交集，项目内还要检查智能体授权和原生项目绑定。
+第三方 ACP 执行端请使用[声明式插件 SDK](../../packages/agent-plugins/README.md)。管理员在工作空间安装插件清单，设备所有者可手动登记程序。管理本人 Workspace 设备的管理员也可通过「接入 Client」请求检测，在确认后按 Client 内置的固定版本安装受支持的程序。工作空间允许的能力和 Client 实际提供的能力取交集，项目内还要检查智能体授权和原生项目绑定。
 
 内置插件覆盖 Bamboo、Codex、Claude Code、Qoder、ZCode 和 Kimi Code。`custom` 只接受 Client 所有者的显式配置。
 

@@ -21,7 +21,7 @@ import { projectForm } from "./project-form.js"
 import { workspaceTicket } from "./ticket-entry.js"
 import { automationEditor } from "./automations.js"
 import { showWorkspaceAgent } from "./library.js"
-import { libraryCreate, libraryOpen } from "./library-actions.js"
+import { libraryCreate, libraryOpen, pluginAgent } from "./library-actions.js"
 
 const $ = selector => document.querySelector(selector)
 const modal = $("#modal")
@@ -174,6 +174,7 @@ function context() {
     closeModal, openAutomation, redraw:display, toast,
     filters, newProject, newTicket, menu, toggleMenu, refresh, preference, toggleTheme, busyEditing, guardEditor,
     libraryCreate: (kind,item,focus) => libraryCreate(context(),kind,item,focus),
+    pluginAgent: (deviceId,plugin) => !dialogs.current && pluginAgent(context(),board.user.id,deviceId,plugin),
     libraryOpen: item => libraryOpen(context(),item,context),
     openDocument: doc => {
       if (guardEditor()) return

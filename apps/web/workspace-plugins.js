@@ -2,6 +2,7 @@ import { receipt } from "./command.js"
 import { formError, message } from "./form-kit.js"
 import { copyButton } from "./guide-kit.js"
 import { pluginBrowser, pluginSource, sourceDetails } from "./plugin-browser.js"
+import { clientSetup } from "./plugin-setup.js"
 import { button, choice, h, hint, submit, warning } from "./ui.js"
 
 const permissions = [
@@ -128,11 +129,16 @@ function configure(ctx, plugin, enabled = plugin.enabled) {
       const enabled = form.has("enabled")
       const config = Object.fromEntries(permissions.map(([key])=>[key,form.has(key)]))
       return { ...send("/plugins",{action:"update",id,revision,enabled,config}),
+        reopen:enabled && !plugin.enabled ? next => connect(next,next.board.plugins?.find(p=>p.id===id)) : undefined,
         success:plugin.enabled === enabled ? "已保存插件配置" : (enabled ? "已启用 " : "已停用 ")+name }
     },
   })
 }
 
+function connect(ctx,plugin) {
+  if (plugin?.enabled && authorized(ctx.board)) clientSetup(ctx,plugin,!plugin.builtin && localGuide(plugin))
+}
+
 export function workspacePlugins(ctx,bar) {
-  return pluginBrowser(ctx,bar,{install,review,configure,permissions})
+  return pluginBrowser(ctx,bar,{install,review,configure,permissions,connect:plugin=>connect(ctx,plugin)})
 }

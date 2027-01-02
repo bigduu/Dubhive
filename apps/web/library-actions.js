@@ -74,6 +74,20 @@ function workspaceEditor(ctx) {
   }
 }
 
+// The plugins page has no library or grant snapshot. Recheck the exact pair
+// against the owner's freshly loaded workspace before opening a blank editor.
+export function pluginAgent(ctx,actor,deviceId,{id:harnessId,revision,builtin}) {
+  const {board,tab} = ctx
+  if (tab!=="agents" || board?.user?.id!==actor || !board.user.admin ||
+      board.scope!=="workspace" || board.projectId!==null || !board.library?.canCreate)
+    return ctx.toast("使用范围或权限已变化，请重新选择。")
+  const device = board.library.devices.find(d=>d.id===deviceId && !d.borrowed && !d.botOnly && !d.revoked)
+  const harness = device?.harnesses?.find(h=>h.id===harnessId)
+  if (!device?.online || harness?.status!=="ready" || (harness.pluginRevision ?? (builtin ? 1 : null))!==revision)
+    return ctx.toast("Client 或插件已变化，请回到插件管理重新检测。")
+  return agentForm(workspaceEditor(ctx),{deviceId,harnessId,fromLibrary:true})
+}
+
 export function libraryCreate(ctx,kind,item,focus) {
   const {library}=ctx.board
   if (!library?.canCreate) return

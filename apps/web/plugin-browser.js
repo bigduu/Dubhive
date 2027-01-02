@@ -29,7 +29,7 @@ function identity(item,open) {
   return open ? button(label,null,open,"lib-open") : label
 }
 
-function installedTable(items,configure,permissions) {
+function installedTable(items,configure,permissions,connect) {
   const rows = items.map(item=>{
     const {id,name,enabled,version,config} = item
     const open = () => configure(item)
@@ -42,7 +42,8 @@ function installedTable(items,configure,permissions) {
       h("td","",h("span","lib-origin",pluginSource(item),h("small","","v"+version))),
       h("td",{title:allowed},allowed),
       h("td","",h("span",{className:"lib-state","data-online":enabled},enabled ? "已启用" : "已停用")),
-      h("td","lib-action",h("div","row",edit,status)))
+      h("td","lib-action",h("div","row",
+        enabled && button("接入 Client",null,()=>connect(item),"light"),edit,status)))
   })
   return h("table",{className:"lib-table","data-resource":"plugin","aria-label":"工作空间插件"},
     h("thead","",h("tr","",["插件","来源与版本","允许的能力","状态","操作"].map(name=>h("th",{scope:"col"},name)))),
@@ -66,7 +67,7 @@ function discoveryList(ctx,items,review) {
   }))
 }
 
-export function pluginBrowser(ctx,bar,{install,review,configure,permissions}) {
+export function pluginBrowser(ctx,bar,{install,review,configure,permissions,connect}) {
   const {filters,board} = ctx
   const npm = filters.pluginNpm ??= {items:[],next:0}
   const search = h("input",{type:"search",id:"library-search",name:"pluginSearch",value:filters.pluginSearch || "",
@@ -107,7 +108,7 @@ export function pluginBrowser(ctx,bar,{install,review,configure,permissions}) {
     reload.hidden = !community
     reload.disabled = !!npm.pending
     choices.forEach((el,i)=>el.setAttribute("aria-pressed",tabs[i][0]===tab))
-    note.textContent = installed ? "启用后仍需设备接入和项目授权。" :
+    note.textContent = installed ? "启用插件后，选择 Client 检测执行端并创建智能体。项目需单独授权。" :
       community ? "仅展示带 dubhive-plugin 关键词且清单合规的包。社区插件未经官方审核。" : officialNote
     if (community && !npm.pending && npm.next===0 && npm.retry==null) return fetchPage(0)
     const items = installed ? board.plugins : community ? npm.items : board.officialPlugins
@@ -117,7 +118,7 @@ export function pluginBrowser(ctx,bar,{install,review,configure,permissions}) {
     content.replaceChildren()
     if (matches.length) {
       const edit = (item,enabled)=>configure(ctx,item,enabled)
-      content.append(installed ? installedTable(matches,edit,permissions) : discoveryList(ctx,matches,review))
+      content.append(installed ? installedTable(matches,edit,permissions,connect) : discoveryList(ctx,matches,review))
     } else if (!community || (!npm.pending && npm.retry==null)) {
       content.append(h("div","lib-empty",icon(query ? "search" : "cube"),
         hint(query ? "没有匹配的插件" : npm.next!=null ? "本页暂无符合条件的插件" : "暂无符合条件的社区插件"),

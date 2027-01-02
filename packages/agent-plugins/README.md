@@ -1,6 +1,6 @@
 # DubHive Agent 插件 SDK
 
-使用这个 SDK 可以将提供 ACP 标准输入输出接口的 Agent 接入 DubHive。开发者发布公开的 JSON 清单，Workspace 管理员安装并启用插件。执行程序和启动参数由设备所有者在 Client 上配置。Server 和浏览器只处理数据。
+使用这个 SDK 可以将提供 ACP 标准输入输出接口的 Agent 接入 DubHive。开发者发布公开的 JSON 清单，Workspace 管理员安装并启用插件。启动程序和参数始终由 Client 控制。Server 和浏览器只处理数据。
 
 需要绑定具体代码项目时，可参考 [OpenCode 原生项目接入](../../examples/opencode-project/README.md)。普通 OpenCode 插件继续支持无项目任务。
 
@@ -61,11 +61,21 @@ DUBHIVE_TEST_QWEN="$(command -v qwen)" bun test tests/qwen-plugin.test.js
 
 目录仅展示未标记废弃、带有 SHA-512 完整性标识的合规版本。安装前服务端重新核对包名、版本、完整性标识和清单。如有变化，请刷新目录并重新确认。
 
-DubHive 只读取 npm 元数据。安装时仅保存公开清单和来源记录，无须运行 `npm install`，也不会执行包内脚本。社区插件由 Workspace 管理员检查来源并启用。安装后仍需设备所有者另行核实并配置本机程序。
+DubHive 只读取 npm 元数据。安装时仅保存公开清单和来源记录，无须运行 `npm install`，也不会执行包内脚本。社区插件由 Workspace 管理员检查来源并启用。已启用的插件可在「接入 Client」检查设备上的程序。
 
 **Official** 标记由 DubHive 随版本维护的内置插件和官方清单决定。社区发布者不能自填 `official` 或占用官方插件的 ID 和名称。此标记不验证本机程序、模型服务或依赖项。
 
-## 安装与登记
+## 在页面接入 Client
+
+新配对的 Workspace 自动发现型 Client 默认开放此能力。配对时加 `--no-agent-setup` 可关闭。已有自动发现型 Client 升级后，先停止服务，在设备上运行一次 `dubhive harnesses --agent-setup`，再启动。可用 `dubhive harnesses --no-agent-setup` 撤回许可。指定单个执行端或从项目配对的 Client 不开放远程安装。
+
+1. 在「插件管理」启用插件，选择「接入 Client」。仅 Workspace 管理员可操作本人配对的 Workspace 设备。选择在线设备后，Client 会在空闲时检测，执行中的工单保持原会话。
+2. 检测到可用程序后直接创建智能体。如果未安装，只有 Client 内置了对应安装方式且插件来源匹配，页面才提供确认安装。请核对目标设备、程序版本及模型要求。任务有效期为三分钟，关闭弹窗后仍会继续。
+3. 创建时会预选 Client 和执行端。保存后选择「指派首张工单」。智能体默认不共享，派往项目需另行授权。项目使用权不含安装权限。
+
+当前支持自动安装 npm 社区插件 `dubhive-plugin-qwen-code@1.0.0` 对应的 [Qwen Code 0.36.1](../../plugins/qwen-code/README.md)。Client 使用固定的下载地址、包和文件校验值，在专用目录解包，不执行 npm 生命周期脚本。清单不能添加安装方式，也不能传入程序路径、参数或环境变量。手工导入相同清单不可启用自动安装。
+
+## 手动安装与登记
 
 1. Workspace 管理员打开「团队管理 → 插件管理」（`/?view=plugins`），从目录选择插件，或点击「安装插件」选择 `plugin.json` 或粘贴清单。新安装的插件初始停用，默认允许模型选择，关闭 MCP 和原生项目绑定。按需调整并启用。插件策略只能缩小设备提供的能力范围。
 2. 设备所有者先在本机安装并核实 OpenCode。执行 `command -v opencode` 查找绝对路径，执行 `opencode acp --help` 确认支持 ACP。
