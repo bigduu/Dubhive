@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from '../apps/server/index.js'
+import example from '../examples/npm-plugin/package.json'
 import manifest from '../examples/opencode/plugin.json'
 import { connection } from './http.js'
 
@@ -13,9 +14,9 @@ const entry = {id,name,pluginVersion,status:'ready',supportsMcp:true,
 const permissions = {allowMcp:true,allowModel:true,allowNativeProjects:true}
 const offer = (h=entry) => ({harnesses:[h],defaultHarnessId:h.id,sharedProjects:true,sessions:true,nativeSessions:true})
 
-async function fixture() {
+async function fixture(npmFetch) {
   const home = mkdtempSync(join(tmpdir(),'dubhive-plugins-'))
-  const start = () => createServer({home,port:0})
+  const start = () => createServer({home,port:0,npmFetch})
   let server = start()
   const endpoint = {get url(){return server.url}}
   const owner = connection(endpoint)
@@ -139,4 +140,113 @@ test('built-in policy masks capabilities and disabling a Workspace plugin fences
   await f.set(true,2,{...permissions,allowModel:false},'codex')
   await submit()
   expect(await poll()).toMatchObject({harnessId:'codex',pluginRevision:3})
+})
+
+test('only shipped manifests receive Official, including after updates and server restart', async () => {
+  await using f = await fixture()
+  const {plugins,officialPlugins} = await f.owner.request(f.page)
+  expect(plugins.every(p=>p.builtin && p.official)).toBe(true)
+  expect(officialPlugins).toHaveLength(2)
+  expect(officialPlugins).toContainEqual({...manifest,official:true})
+  for (const edit of [{official:true},{builtin:true},{description:'not shipped'},{version:'1.0.1'},
+    {id:'x-other'},{id:'x-other',name:'CODEX'}]) {
+    await f.post('plugins',{action:'install',manifest:{...manifest,...edit}},400)
+  }
+  await f.install()
+  await f.set(true,1)
+  await f.post('plugins',{action:'install',manifest:example.dubhive})
+  await f.restart()
+  const saved = await f.list()
+  expect(saved.find(p=>p.id===id)).toMatchObject({official:true,builtin:false,enabled:true})
+  expect(saved.find(p=>p.id===example.dubhive.id)).toMatchObject({official:false,builtin:false,enabled:false})
+})
+
+test('npm is Workspace admin only, verifies fresh metadata and persists only the reviewed source', async () => {
+  const calls = []
+  const integrity = 'sha512-'+Buffer.alloc(64,5).toString('base64')
+  const pkg = {...example,dist:{integrity},scripts:{install:'never-forward-this'}}
+  const path = 'plugins/npm?offset=0'
+  const npm = {name:pkg.name, version:pkg.version, integrity}
+  const install = {action:'installNpm',manifest:pkg.dubhive,npm}
+  await using f = await fixture(async (url,options) => {
+    calls.push(url)
+    expect(options.redirect).toBe('error')
+    expect(options.headers).toEqual({accept:'application/json'})
+    if (url.includes('/-/v1/search?')) return Response.json({objects:[{package:{name:pkg.name}}],total:1})
+    expect(url).toBe('https://registry.npmjs.org/%40example%2Fdubhive-review/latest')
+    return Response.json(pkg)
+  })
+  const credentials = {name:'Project owner',password:uid()}
+  const user = await f.post('users',credentials)
+  const project = await f.post('projects',{name:'A'})
+  await f.post('projects/'+project.id+'/grants',{role:'owner',subjectType:'user',subjectId:user.id})
+  const other = connection(f.endpoint)
+  await other.request(path,undefined,401)
+  await other.request('login',credentials)
+  await other.request(path,undefined,403)
+  await other.request('plugins',install,403)
+  await f.owner.request(path+'&project='+project.id,undefined,400)
+  await f.post('plugins',{...install,npm:{...npm,name:'../not-a-package'}},400)
+  await f.post('plugins',{...install,official:true},400)
+  expect(calls).toHaveLength(0)
+  const page = await f.owner.request(path)
+  expect(page).toEqual({plugins:[{...pkg.dubhive,npm,official:false}],nextOffset:null})
+  expect(calls).toHaveLength(2)
+  await f.post('plugins',{...install,manifest:{...pkg.dubhive,name:'changed'}},409)
+  pkg.dist.integrity = 'sha512-'+Buffer.alloc(64,6).toString('base64')
+  await f.post('plugins',install,409)
+  expect(await f.list()).toHaveLength(6)
+  pkg.dist.integrity = integrity
+  await f.post('plugins',install)
+  await f.restart()
+  const row = (await f.list()).find(p=>p.id===pkg.dubhive.id)
+  expect(row).toMatchObject({...pkg.dubhive,npm,official:false,enabled:false,builtin:false})
+  expect(JSON.stringify(row)).not.toContain('never-forward')
+  await f.set(true,1,permissions,row.id)
+  expect((await f.list()).find(p=>p.id===row.id)).toMatchObject({enabled:true,official:false,npm})
+  await f.post('plugins',{action:'update',id:row.id,revision:2,enabled:false,config:permissions,official:true},400)
+})
+
+test('the directory filters registry metadata per package, preserving pagination and distinct publishers', async () => {
+  const changes = {
+    missing:{keywords:[]}, deprecated:{deprecated:'outdated'}, private:{private:true},
+    official:{dubhive:manifest}, mismatch:{version:'2.0.0'}, incomplete:{dist:{}},
+    unsafe:{dubhive:{...example.dubhive,command:'not a manifest'}},
+    first:{}, second:{},
+  }
+  const names = [...Object.keys(changes),'unavailable','first','../invalid']
+  const calls = []
+  await using f = await fixture(async url => {
+    const {pathname,searchParams} = new URL(url)
+    if (pathname==='/-/v1/search') {
+      expect(searchParams.get('text')).toBe('keywords:dubhive-plugin')
+      expect(searchParams.get('from')).toBe('20')
+      return Response.json({objects:names.map(name=>({package:{name}})),total:50})
+    }
+    const name = pathname.split('/')[1]
+    calls.push(name)
+    if (name==='unavailable') return new Response(null,{status:503})
+    return Response.json({...example,name,dist:{integrity:'sha512-'+Buffer.alloc(64).toString('base64')},...changes[name]})
+  })
+  const page = await f.owner.request('plugins/npm?offset=20')
+  expect(page.partial).toBe(true)
+  expect(page.nextOffset).toBe(20+names.length)
+  expect(page.plugins.map(p=>p.npm.name)).toEqual(['first','second'])
+  expect(calls).toEqual(names.slice(0,-2))
+})
+
+test('revoking the admin session while npm is loading prevents the install from committing', async () => {
+  const integrity = 'sha512-'+Buffer.alloc(64).toString('base64')
+  const started = Promise.withResolvers(), reply = Promise.withResolvers()
+  await using f = await fixture(async () => {
+    started.resolve()
+    await reply.promise
+    return Response.json({...example,dist:{integrity}})
+  })
+  const pending = f.post('plugins',{action:'installNpm',manifest:example.dubhive,
+    npm:{name:example.name,version:example.version,integrity}},401)
+  await started.promise
+  try { await f.post('logout',{}) }
+  finally { reply.resolve() }
+  await pending
 })

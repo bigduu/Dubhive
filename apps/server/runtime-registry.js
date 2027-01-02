@@ -14,9 +14,9 @@ function key(value) {
 }
 
 // Registration identifies the physical Client. Only the runtime pool selects a job's scope.
-export function runtimeRegistry(db, store, allowed) {
+export function runtimeRegistry(db, store, allowed, npmFetch) {
   const clients = clientRegistry(db)
-  const plugins = workspacePlugins(db)
+  const plugins = workspacePlugins(db,npmFetch)
 
   function canPair(owner, project) {
     return project === WORKSPACE_ID

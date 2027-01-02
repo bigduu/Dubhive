@@ -41,11 +41,11 @@ function requestTarget(req, server, surface, addresses) {
   return { path, origin, params: url.searchParams, hook, link, action, teamRequest }
 }
 
-export function httpListeners({ access, tickets, artifacts, board, events, links, automations,
+export function httpListeners({ access, plugins, configurePlugins, tickets, artifacts, board, events, links, automations,
   execute, member, client, addresses, web, manager, cli }) {
   const signIn = teamSignInGuard()
   const get = httpReads({
-    current: access.current, locate: tickets.location, download: artifacts.download,
+    current: access.current, discoverPlugins:plugins.discover, locate: tickets.location, download: artifacts.download,
     snapshot: board, subscribe: events.subscribe, addresses, web, manager, cli,
   })
 
@@ -77,6 +77,11 @@ export function httpListeners({ access, tickets, artifacts, board, events, links
       const edit = /^\/api\/projects\/([^/]+)\/profile-field$/.exec(path)
       if (edit) events.notify(edit[1], 'profile-field')
       return handled
+    }
+    if (path === '/api/plugins') {
+      // Resolve npm outside the SQLite transaction, then recheck the actor in it.
+      const release = body.action === 'installNpm' ? await plugins.verify(access.current(req),body) : null
+      return Response.json(execute(event => configurePlugins(access.current(req),body,event,release)))
     }
     return Response.json(execute(event => member(req, path, body, teamRequest ? addresses.local : origin, event)))
   }

@@ -1,12 +1,30 @@
 import { agentPlugins } from '../../packages/agent-plugins/catalog.js'
 import { definePlugin } from '../../packages/agent-plugins/sdk.js'
+import { officialExtension, officialExtensions } from '../../packages/agent-plugins/official.js'
+import { npmDirectory } from './npm-plugins.js'
 import { check, current } from './data.js'
 import { pluginStorage } from './storage/plugins.js'
 
 const defaults = {allowMcp:true,allowModel:true,allowNativeProjects:true}
 const builtins = agentPlugins.map(p => ({...p,version:'1.0.0',builtin:true,enabled:true,revision:1,config:defaults}))
 const keys = (data, names) => data && Object.keys(data).every(k => names.includes(k))
-const admin = user => check(user.admin && !user.guest,'仅工作空间管理员可管理插件。',403)
+function admin(user) {
+  check(user,'请先登录。',401)
+  check(user.admin && !user.guest,'仅工作空间管理员可管理插件。',403)
+}
+
+function official(plugin) {
+  if (plugin.npm) return false
+  if (!plugin.builtin) return !!officialExtension(plugin)
+  return builtins.some(p => p.id === plugin.id && p.name === plugin.name && p.version === plugin.version)
+}
+
+function view(catalog) {
+  return {
+    plugins:[...catalog.values()].map(p => ({...p,official:official(p)})),
+    officialPlugins:officialExtensions.map(p => ({...p,official:true})),
+  }
+}
 
 function blocked(plugin, entry) {
   if (!plugin) return '插件未安装'
@@ -36,15 +54,20 @@ function project(catalog, offer) {
   return { ...offer,harnesses,supportsMcp:harnesses.find(h => h.id === offer.defaultHarnessId).supportsMcp }
 }
 
-function update(input, catalog) {
-  if (input.action === 'install') {
-    check(keys(input,['action','operationId','manifest']),'请仅提交插件清单。')
+function update(input, catalog, release) {
+  if (input.action === 'install' || input.action === 'installNpm') {
     let manifest
-    try { manifest = definePlugin(input.manifest) }
-    catch { check(false,'无效的插件清单，请使用 SDK 校验格式。') }
+    if (input.action === 'installNpm') {
+      check(release,'请先核对 npm 插件。')
+      manifest = release.manifest
+    } else {
+      check(keys(input,['action','operationId','manifest']),'请仅提交插件清单。')
+      try { manifest = definePlugin(input.manifest) }
+      catch (error) { check(false,error.message) }
+    }
     check(!catalog.has(manifest.id),'插件已安装。',409)
     check(catalog.size < builtins.length + 32,'工作空间最多安装 32 个第三方插件。')
-    return {...manifest,builtin:false,enabled:false,revision:1,
+    return {...manifest,...(release && {npm:release.npm}),builtin:false,enabled:false,revision:1,
       config:{...defaults,allowMcp:false,allowNativeProjects:false}}
   }
   const { id,revision,enabled,config } = input
@@ -58,22 +81,32 @@ function update(input, catalog) {
   return { ...plugin, enabled, config, revision:revision+1 }
 }
 
-export function workspacePlugins(db) {
+export function workspacePlugins(db, npmFetch) {
+  const directory = npmDirectory(npmFetch)
   const storage = pluginStorage(db)
   const catalog = () => new Map([...builtins,...storage.all()].map(p => [p.id,p]))
   function list(user) {
     admin(user)
-    return {plugins:[...catalog().values()]}
+    return view(catalog())
+  }
+  async function discover(user, params) {
+    admin(user)
+    return directory.list(params)
+  }
+  async function verify(user, input) {
+    admin(user)
+    check(keys(input,['action','operationId','manifest','npm']),'请仅提交 npm 来源与清单。')
+    return directory.verify(input)
   }
   function inventory(deviceId, offer) {
     if (!offer) return null
     storage.record(deviceId,offer)
     return project(catalog(),offer)
   }
-  function command(user, input, refresh, invalidate) {
+  function command(user, input, refresh, invalidate, release) {
     admin(user)
     const entries = catalog()
-    const changed = update(input,entries)
+    const changed = update(input,entries,release)
     if (changed) {
       storage.put(changed)
       entries.set(changed.id,changed)
@@ -82,7 +115,7 @@ export function workspacePlugins(db) {
       }
       invalidate()
     }
-    return {plugins:[...entries.values()]}
+    return view(entries)
   }
-  return {list,inventory,command}
+  return {list,inventory,command,discover,verify}
 }

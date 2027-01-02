@@ -52,6 +52,7 @@ export function createServer({
   teamBind = process.env.DUBHIVE_TEAM_BIND ?? '0.0.0.0',
   teamCert = process.env.DUBHIVE_TEAM_CERT,
   teamKey = process.env.DUBHIVE_TEAM_KEY,
+  npmFetch,
   web = join(root, 'apps/web'),
   cli = join(root, 'dist/dubhive'),
   manager = join(root, 'dist/dubhive-manage'),
@@ -79,7 +80,7 @@ export function createServer({
   const { store, snapshot:executionSnapshot } = workspaceExecution(db,records(db))
   const drafts = ticketDrafts(db, access, store)
   const personalAgents = agentDrafts(db, access, store)
-  const registry = runtimeRegistry(db, store, access.allowed)
+  const registry = runtimeRegistry(db, store, access.allowed, npmFetch)
   const skills = createProjectSkills(db, store)
   const catalog = createCatalog(db, store, access, skills.snapshot)
   const { snapshot:workflowSnapshot, command:workflowCommand, ...workflows } = createWorkflows(store, db, access.authorize)
@@ -119,20 +120,20 @@ export function createServer({
   const scoped = scopedCommands({ chatCommand:chats.command, projectDocument:catalog.projectDocument,
     repos, recheck, links, automations, configureCapacity, artifacts, workflowCommand, store, layout, order,
     ticketCommand:work.command, recheckWork:work.recheck, projectResource:library.projectCommand, addresses })
-  function configurePlugins(user, input, event) {
+  function configurePlugins(user, input, event, release) {
     return registry.plugins.command(user,input,device => {
       registry.saveCapabilities(device)
       pool.sync(device,undefined,true)
     }, () => {
       recheck()
       event.refresh = true
-    })
+    }, release)
   }
-  const member = memberCommands({ configurePlugins, access, search, personalAgents, drafts, preferences, tickets,
+  const member = memberCommands({ access, search, personalAgents, drafts, preferences, tickets,
     resourceCommand:library.command, catalog, addresses, editTicket:work.editTicket, subscription:work.subscription, store, notifications, views, scoped })
   const client = clientCommands({ registry, registered:library.registered, pool, repos, tick:automations.tick, recheck })
   const execute = commandTransaction(db, automations, events)
-  const listen = httpListeners({ access, tickets, artifacts, board, events, links, automations,
+  const listen = httpListeners({ access, plugins:registry.plugins, configurePlugins, tickets, artifacts, board, events, links, automations,
     execute, member, client, addresses, web, manager, cli })
   let server, devices, direct, teamServer
   try {

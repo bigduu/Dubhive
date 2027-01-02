@@ -23,7 +23,7 @@ function boardResponse(state, view, teamRequest, teamUrl) {
   })
 }
 
-export function httpReads({ snapshot, locate, download, subscribe, current, addresses, web, manager, cli }) {
+export function httpReads({ snapshot, locate, download, subscribe, current, discoverPlugins, addresses, web, manager, cli }) {
   return async function get(req, server, { path, params, teamRequest }) {
     if (path === '/api/board') {
       const view = params.get('view')
@@ -32,6 +32,10 @@ export function httpReads({ snapshot, locate, download, subscribe, current, addr
         hub: params.get('hub'), agent: params.get('agent'),
       })
       return boardResponse(state, view, teamRequest, addresses.teamUrl)
+    }
+    if (path === '/api/plugins/npm') {
+      const result = await discoverPlugins(current(req),params)
+      return Response.json(result)
     }
     if (path === '/api/events') {
       const project = readContext(params)
