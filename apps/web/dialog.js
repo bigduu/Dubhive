@@ -32,14 +32,15 @@ export function createDialogs(modal, { context, mutate, blocked, saving }) {
   function dialog(config) {
     if (saving() || blocked()) return
     const { board } = context()
-    if (!board?.user) return
+    if (!board?.user || (config.authorized && !config.authorized(board))) return
     const { watch, drawer, wide, className, onSubmit, init } = config
     const { form, fieldset, fail } = dialogForm(config, cancelDialog)
     // Bind to the opening page. A destination chosen inside a form stays local
     // to that form and never changes which page can submit it.
     const { id } = board.user
     const { projectId, scope } = board
-    const owns = next => next?.user?.id === id && next.projectId === projectId && next.scope === scope
+    const owns = next => next?.user?.id === id && next.projectId === projectId && next.scope === scope &&
+      (!config.authorized || config.authorized(next))
     const entry = { ...config, key:watch && JSON.stringify(watch(board)), owns, fieldset, fail }
     current?.dispose?.()
     current = entry

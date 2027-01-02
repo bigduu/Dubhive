@@ -90,7 +90,7 @@ export function viewState(ctx) {
 export function openSaved(ctx,row) {
   dismiss()
   ctx.menu(false)
-  if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
+  if (ctx.guardEditor()) return
   ctx.filters.openSaved = true
   ctx.visit(link(row))
   ctx.activate(row.projectId ?? null,row.scope,false)

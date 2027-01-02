@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { bindCommandForm } from '../apps/web/form-kit.js'
+import { bindCommandForm, bindDateRange } from '../apps/web/form-kit.js'
 import { createDialogs } from '../apps/web/dialog.js'
 
 test('a closed or disabled form cannot validate or submit commands', () => {
@@ -40,4 +40,27 @@ test('a deferred dialog request cannot mount after its session is cleared', () =
   host.dialog({title:'项目设置'})
   host.watchDialog()
   expect(host.current).toBeNull()
+})
+
+test('a delayed editor must still have access to its secondary project before mounting', () => {
+  const board = { user:{ id:'member' }, projectId:'source', projects:[{ id:'source' }] }
+  const host = createDialogs({}, {
+    context:() => ({ board }), blocked:() => false, saving:() => false,
+  })
+  host.dialog({ authorized:next => next.projects.some(p => p.id === 'other') })
+  expect(host.current).toBeNull()
+})
+
+test('project and ticket ranges use the mounted values and clear bounds together', () => {
+  const start = Object.assign(new EventTarget(), { value:'2027-03-01' })
+  const end = Object.assign(new EventTarget(), { value:'2027-03-20' })
+  bindDateRange(start,end)
+  expect(start.max).toBe(end.value)
+  expect(end.min).toBe(start.value)
+  start.value = ''
+  start.dispatchEvent(new Event('input'))
+  expect(end.min).toBe('')
+  end.value = '2027-02-28'
+  end.dispatchEvent(new Event('input'))
+  expect(start.max).toBe(end.value)
 })

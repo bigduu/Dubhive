@@ -11,7 +11,7 @@ export function inlineText(ctx, { key, id, label, value, heading, empty, placeho
   const read = h(heading || "p", title ? "" : value ? "prose" : "hint", trigger || text)
   box.append(read)
   function edit() {
-    if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
+    if (ctx.guardEditor()) return
     const input = h(title ? "input" : "textarea", { name: key, value, "aria-label": label,
       maxLength, placeholder: placeholder || label, rows: title ? null : 4 })
     const notice = h("small", "", title ? "回车保存" : "⌘ / Ctrl + Enter 保存")
