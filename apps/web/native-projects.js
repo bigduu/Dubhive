@@ -46,14 +46,17 @@ function editor(ctx, row) {
   }
   select.onchange = sync
   sync()
+  const git = plugin.capabilities?.projectSource === "git"
   const cli = "dubhive native-projects add --project " + ctx.board.projectId +
-    " --plugin " + plugin.id + " --native ID --name LABEL"
+    " --plugin " + plugin.id + (git ? " --repo /absolute/path/to/repo" : " --native ID") + " --name LABEL"
   ctx.dialog({
     title:"绑定原生项目", eyebrow:plugin.name,
     fields:[
       previousKey && !current && hint("原绑定不可用。请重新选择或解除绑定。"),
       options.length > 0 ? select : hint("执行设备尚未提供可选项目。"),
-      field && command("在执行设备上将 ID 和 LABEL 换为原生项目编号和显示名称。", cli),
+      field && command(git ? "在执行设备上填写本地 Git 仓库的绝对路径，将 LABEL 换为公开名称。"
+        : "在执行设备上将 ID 和 LABEL 换为原生项目编号和显示名称。", cli),
+      field && git && hint("授权锁定仓库的当前提交。Client 用该提交及其历史创建独立的会话副本，发送任务前核对 OpenCode 的原生项目 ID。"),
       hint("绑定仅适用于当前项目中的这项执行授权。更换或解除绑定后，旧会话无法继续。"),
     ],
     actions: options.length || previousKey ? [save] : [button("完成",null,ctx.closeModal,"light")],
@@ -61,6 +64,7 @@ function editor(ctx, row) {
       if (board.projectId !== ctx.board.projectId) return false
       const device = board.devices.find(d => d.id === deviceId)
       return device && projectPlugins(board,device).some(next => next.plugin.id === plugin.id &&
+        next.plugin.capabilities?.projectSource === plugin.capabilities?.projectSource &&
         next.previousKey === previousKey && JSON.stringify(next.options) === JSON.stringify(options))
     },
     onSubmit: data => {
@@ -79,7 +83,7 @@ export function nativeProjects(ctx, device) {
     .flatMap(d => projectPlugins(ctx.board,d))
   if (!rows.length) return null
   return h("section","native-projects",h("h3","","原生项目"),
-    hint("由设备所有者提供可选项目。绑定独立于 Git 仓库和工作目录。"),
+    hint("由设备所有者提供可选项目。绑定不会授予 Git 发布权限。"),
     rows.map(row => {
       const { plugin, options, previousKey, names } = row
       const current = options.find(item => item.key === previousKey)

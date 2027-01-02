@@ -67,10 +67,14 @@ function install(ctx) {
 
 function localGuide({id,name,version,description}) {
   const manifest = {apiVersion:1,id,name,version,...(description && {description})}
-  const config = {harness:{manifest,command:"/absolute/path/to/agent",args:["acp"]}}
+  const project = id === "x-opencode-project"
+  const config = {harness:project
+    ? {manifest,command:"/absolute/path/to/opencode",args:["acp","--pure"],projectAdapter:"opencode"}
+    : {manifest,command:"/absolute/path/to/agent",args:["acp"]}}
   const sample = h("pre","",JSON.stringify(config,null,2))
   return h("details","plugin-local",h("summary","","在执行设备上接入"),
     hint("请设备所有者核实程序来源，按实际安装位置和 ACP 参数修改下方示例。在 Client 登记时用 --config 指定本机配置文件。"),
+    project && hint("请允许「原生项目」，再到项目的「执行设备」详情中登记并绑定本地 Git 仓库。"),
     h("div","row",h("strong","grow","Client 配置示例"),copyButton("复制配置示例",sample)),sample)
 }
 
