@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
+import { enableOfficial } from "./helpers/official.mjs"
 
 test("pair one device, select a harness, rebind MCP safely and preserve dispatched steps", { timeout: 90000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-harness-ui-"))
@@ -34,6 +35,7 @@ test("pair one device, select a harness, rebind MCP safely and preserve dispatch
     return response.json()
   }
   await post("setup", { name: "Owner", password: crypto.randomUUID() })
+  await enableOfficial(post,"codex","claude","kimi","qoder","zcode")
   const project = await post("projects", { name: "研发交付" })
   const base = "projects/" + project.id + "/"
   const route = url + "/?project=" + project.id
@@ -48,7 +50,7 @@ test("pair one device, select a harness, rebind MCP safely and preserve dispatch
     { id: "codex", name: "Codex", status: "ready", supportsMcp: true, version: "2.0" },
     { id: "claude", name: "Claude Code", status: "login_required", supportsMcp: false },
     { id: "kimi", name: "Kimi", status: "missing_adapter", supportsMcp: false },
-    { id: "qoder", name: "Qoder", status: "unavailable", supportsMcp: false },
+    { id: "qoder", name: "Qoder CLI", status: "unavailable", supportsMcp: false },
     { id: "zcode", name: "ZCode", status: "missing", supportsMcp: false },
   ]
   const { token, deviceId } = await post("client/register", {

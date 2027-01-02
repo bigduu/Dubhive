@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
+import { enableOfficial } from "./helpers/official.mjs"
 
 test("choose an execution environment, recover a personal draft, create, duplicate and edit an agent", { timeout: 90000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-studio-"))
@@ -33,6 +34,7 @@ test("choose an execution environment, recover a personal draft, create, duplica
     return response.json()
   }
   await post("setup", { name: "赵然", password: crypto.randomUUID() })
+  await enableOfficial(post,"codex","claude")
   const project = await post("projects", { name: "发布工作组" })
   const other = await post("projects", { name: "用户调研" })
   const base = "projects/" + project.id + "/"

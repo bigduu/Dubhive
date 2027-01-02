@@ -70,10 +70,25 @@ DubHive 只读取 npm 元数据。安装时仅保存公开清单和来源记录�
 新配对的 Workspace 自动发现型 Client 默认开放此能力。配对时加 `--no-agent-setup` 可关闭。已有自动发现型 Client 升级后，先停止服务，在设备上运行一次 `dubhive harnesses --agent-setup`，再启动。可用 `dubhive harnesses --no-agent-setup` 撤回许可。指定单个执行端或从项目配对的 Client 不开放远程安装。
 
 1. 在「插件管理」启用插件，选择「接入 Client」。仅 Workspace 管理员可操作本人配对的 Workspace 设备。选择在线设备后，Client 会在空闲时检测，执行中的工单保持原会话。
-2. 检测到可用程序后直接创建智能体。如果未安装，只有 Client 内置了对应安装方式且插件来源匹配，页面才提供确认安装。请核对目标设备、程序版本及模型要求。任务有效期为三分钟，关闭弹窗后仍会继续。
+2. 检测到可用程序后直接创建智能体。如果未安装，只有 Client 内置了对应安装方式且插件来源匹配，页面才提供确认安装。请核对目标设备、程序版本及模型要求。检测有效期为三分钟，安装有效期为六分钟，关闭弹窗后仍会继续。
 3. 创建时会预选 Client 和执行端。保存后选择「指派首张工单」。智能体默认不共享，派往项目需另行授权。项目使用权不含安装权限。
 
-当前支持自动安装 npm 社区插件 `dubhive-plugin-qwen-code@1.0.0` 对应的 [Qwen Code 0.36.1](../../plugins/qwen-code/README.md)。Client 使用固定的下载地址、包和文件校验值，在专用目录解包，不执行 npm 生命周期脚本。清单不能添加安装方式，也不能传入程序路径、参数或环境变量。手工导入相同清单不可启用自动安装。
+Workspace 默认安装并启用官方 Bamboo 插件。新配对的自动发现型 Workspace 设备运行 `connect` 时，若未发现可用的 Bamboo，会先尝试预装专用版本。单独运行 `setup` 仅登记设备。其余官方插件从「官方插件」按需选择。
+
+| 插件 | 安装内容 | 本机授权 |
+| --- | --- | --- |
+| Bamboo | @bigduu/bamboo-agent 2027.1.1 的原生程序 | `bamboo init`，自定义端点需同时给出模型 ID |
+| Codex | @openai/codex 与 @agentclientprotocol/codex-acp | `codex login` |
+| Claude Code | Claude Code 与 @agentclientprotocol/claude-agent-acp | `claude auth login` |
+| Qoder CLI | @qoder-ai/qodercli 和平台依赖 | `qodercli login` |
+| ZCode | 从官方 4.2.4 发行包提取 CLI 0.18.4，另装[社区 ACP 桥](https://github.com/william0wang/zcode-acp) | `zcode login --no-browser` |
+| Kimi Code | Kimi Code 2.12.0 独立程序 | `kimi login` |
+
+页面提供可复制的 `dubhive harnesses --login <插件 ID>`。在所选 Client 的终端执行，使用独立配置时加 `--profile` 和原配置名。示例为 `dubhive harnesses --login bamboo --base-url http://127.0.0.1:45987/v1 --model qwen-native`。服务地址来自设备所有者，密钥只在设备上输入。授权完成后点「重新检测」。可从 ACP 返回的模型中选择，或留空使用默认模型。
+
+托管安装支持 Linux x64、arm64 与 macOS arm64，除 Bamboo 外也支持 macOS x64。Codex、Claude Code、Qoder 和 ZCode 请准备 Node.js 24。ZCode 还需 macOS 的 unzip 或 Linux 的 tar 与 xz。ZCode 的社区桥使用 plan 模式，可读取专用 ZCode 账号配置。Official 只标记 DubHive 维护的插件，未替第三方程序背书。仅接入可信设备，程序仍有操作系统用户的权限。
+
+另外支持自动安装 npm 社区插件 `dubhive-plugin-qwen-code@1.0.0` 对应的 [Qwen Code 0.36.1](../../plugins/qwen-code/README.md)。Client 使用固定的下载地址、包和文件校验值，在专用目录解包，不执行 npm 生命周期脚本。清单不能添加安装方式，也不能传入程序路径、参数或环境变量。手工导入相同清单不可启用自动安装。
 
 ## 手动安装与登记
 

@@ -174,7 +174,7 @@ function context() {
     closeModal, openAutomation, redraw:display, toast,
     filters, newProject, newTicket, menu, toggleMenu, refresh, preference, toggleTheme, busyEditing, guardEditor,
     libraryCreate: (kind,item,focus) => libraryCreate(context(),kind,item,focus),
-    pluginAgent: (deviceId,plugin) => !dialogs.current && pluginAgent(context(),board.user.id,deviceId,plugin),
+    pluginAgent: selection => !dialogs.current && pluginAgent(context(),board.user.id,selection),
     libraryOpen: item => libraryOpen(context(),item,context),
     openDocument: doc => {
       if (guardEditor()) return

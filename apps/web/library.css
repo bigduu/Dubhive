@@ -179,6 +179,11 @@
 .plugin-client:focus-visible { outline-offset: -2px; }
 .plugin-client > .icon { color: var(--muted); width: 15px; height: 15px; }
 .plugin-progress code { width: fit-content; padding: 3px 7px; background: var(--layer); border-radius: var(--radius-option); overflow-wrap: anywhere; }
+.plugin-progress .field { margin-top: 6px; }
+#plugin-login { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
+#plugin-login summary { color: var(--copy); }
+#plugin-login .guide-command { border: 0; padding: 0; }
+#plugin-login .hint { margin-top: 5px; }
 .plugin-editor .dialog-foot .actions > .quiet { margin-right: auto; }
 @container library (max-width: 855px) {
   .lib-table[data-resource=bot] :is(td,th):is(:nth-child(5),:nth-child(3)) { display: none; }

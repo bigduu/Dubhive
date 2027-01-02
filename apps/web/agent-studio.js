@@ -53,7 +53,7 @@ function completed(ctx, id, connect, open) {
   })
 }
 
-export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary, after, proposal, projectSkill, deviceSkill, focus }, connect) {
+export function agentStudio(ctx, { bot, source, deviceId, harnessId, initialModel, fromLibrary, after, proposal, projectSkill, deviceSkill, focus }, connect) {
   if (!ctx.can("manage") || bot?.canEdit===false || bot?.shared) return
   const project = ctx.workspace ? "工作空间 · 智能体" : ctx.board.projects.find(p => p.id === ctx.board.projectId).name
   const title = bot ? "编辑智能体" : source ? "复制智能体" : "新建智能体"
@@ -62,6 +62,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
   const editor = agentFormState(ctx.board, { bot, source, proposal, projectSkill, deviceSkill, deviceId })
   const {pins, grants} = editor
   const models = new Map()
+  if (initialModel) models.set(JSON.stringify([deviceId,harnessId]),initialModel)
   function selectRuntime(current, state) {
     chooseRuntime(current, { title, project, state, configure, editing: !!bot, connect: (fresh, back) => connect(fresh, bot?.id, back),
       resume: !bot && !source && !proposal && !hasIdentity(editor.text) &&

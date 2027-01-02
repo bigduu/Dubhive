@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
+import { enableOfficial } from "./helpers/official.mjs"
 
 test("workspace resources open without a project, allow scoped grants and honor revocation", { timeout: 90000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-library-"))
@@ -33,6 +34,7 @@ test("workspace resources open without a project, allow scoped grants and honor 
     return response.json()
   }
   await post("setup", { name:"团队管理员", password:crypto.randomUUID() })
+  await enableOfficial(post,"codex")
   const modal = page.locator("#modal")
   const row = kind => page.locator('.library-item[data-kind="'+kind+'"]')
   const library = async ()=>(await (await page.request.get(url+"/api/board?library=1")).json()).library

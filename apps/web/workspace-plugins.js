@@ -24,26 +24,29 @@ function manifest(text) {
   return data
 }
 
-function installCommand(ctx,send,manifest,npm) {
-  const data = npm ? {action:"installNpm",manifest,npm} : {action:"install",manifest}
-  return { ...send("/plugins",data), success:"已安装 "+manifest.name,
+function installCommand(ctx,send,item) {
+  const {id,name,version,npm} = item
+  const manifest = item.official || npm ? publicManifest(item) : item
+  const data = item.official && item.builtin ? {action:"installOfficial",id,version}
+    : npm ? {action:"installNpm",manifest,npm} : {action:"install",manifest}
+  return { ...send("/plugins",data), success:"已安装 "+name,
     after:()=>{ ctx.filters.pluginSearch = ""; ctx.filters.pluginTab = "installed" },
     reopen(next) {
-      const plugin = next.board.plugins?.find(p => p.id === manifest.id)
+      const plugin = next.board.plugins?.find(p => p.id === id)
       if (plugin) configure(next,plugin)
     } }
 }
 
 function review(ctx,item) {
   const send = receipt()
-  const {name,version,id,description,npm} = item
+  const {name,version,id,description} = item
   ctx.dialog({
     title:name,eyebrow:[pluginSource(item),id,"v"+version].join("  /  "),authorized,className:"plugin-editor",
     watch:b=>b.plugins.some(p=>p.id===id),
     fields:[sourceDetails(item),description && hint(description),
-      hint("工作空间只保存清单，不下载或运行程序。安装后默认停用，启用前请核对权限。")],
+      hint("插件安装后默认停用。下一步请核对权限并启用，再选择 Client 检测设备上的程序。")],
     actions:[submit("确认安装","download")],
-    onSubmit:()=>installCommand(ctx,send,publicManifest(item),npm),
+    onSubmit:()=>installCommand(ctx,send,item),
   })
 }
 

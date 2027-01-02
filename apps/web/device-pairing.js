@@ -90,7 +90,7 @@ function connectionGuide(ctx, pending, watch, live, back) {
           : hint("粘贴并运行命令，即可在后台接单并自动重连。"),
         h("div", "command", code),
         h("div", "connect-expiry", icon("clock"), clock, "仅用一次，请勿转发"),
-        ctx.workspace && !legacy && hint("自动发现模式默认允许工作空间管理员在插件页为自己的 Client 检测并确认安装受支持的 Agent。可在命令末尾加 --no-agent-setup 关闭。"),
+        ctx.workspace && !legacy && hint("自动发现模式下，若设备缺少可用的 Bamboo，Client 会下载到自己的私有目录。工作空间管理员还可在插件页为自己的设备确认安装其他 Agent。命令末尾加 --no-agent-setup 可关闭。"),
         h("details", "connect-options", h("summary", "", "高级选项与连接帮助"),
           !legacy && hint("默认在 DUBHIVE_CLIENT_HOME 下创建独立工作区，自动检测本机执行端。后台自启状态请查看终端提示。"),
           !legacy && hint("macOS 与 Linux 用户服务在登录后启动。局域网连接如有系统提示，请允许 DubHive 访问本地网络。"),

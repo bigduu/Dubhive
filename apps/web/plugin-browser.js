@@ -1,10 +1,10 @@
 import { button, h, hint, icon, tool } from "./ui.js"
 
-const tabs = [["installed","已安装"],["official","官方扩展"],["npm","npm 社区"]]
+const tabs = [["installed","已安装"],["official","官方插件"],["npm","npm 社区"]]
 const officialNote = "Official 表示此适配清单由 DubHive 维护并随版本发布。请单独核实设备上的程序来源。"
 
 export function pluginSource(item) {
-  if (item.official) return item.builtin ? "内置" : "官方扩展"
+  if (item.official) return item.preinstalled ? "官方预装" : "官方插件"
   return item.npm ? "npm 社区" : "手动导入"
 }
 
@@ -24,7 +24,7 @@ export function sourceDetails(item) {
 }
 
 function identity(item,open) {
-  const label = h("span","lib-identity",h("span","lib-icon",icon(item.builtin ? "cube" : "terminal")),
+  const label = h("span","lib-identity",h("span","lib-icon",icon(item.preinstalled ? "cube" : "terminal")),
     h("strong",{className:"truncate",title:item.name},item.name),item.official && badge())
   return open ? button(label,null,open,"lib-open") : label
 }
@@ -61,8 +61,9 @@ function discoveryList(ctx,items,review) {
     const action = button(label,installed ? null : "download",open,"light")
     action.disabled = !!installed
     return h("li",{"data-listing":npm?.name ?? id},
-      h("div","grow",h("div","row",identity(item,open),h("span","plugin-version","v"+version)),
-        h("div","plugin-meta",npm && h("span","",npm.name),h("span","",id)),
+      h("div","grow",h("div","row",identity(item,open),h("span","plugin-version","v"+version),
+        item.official && h("span","plugin-version",item.builtin ? "支持自动安装" : "手动接入")),
+        npm ? h("div","plugin-meta",h("span","",npm.name),h("span","",id)) : null,
         description && hint(description)),action)
   }))
 }
@@ -108,7 +109,7 @@ export function pluginBrowser(ctx,bar,{install,review,configure,permissions,conn
     reload.hidden = !community
     reload.disabled = !!npm.pending
     choices.forEach((el,i)=>el.setAttribute("aria-pressed",tabs[i][0]===tab))
-    note.textContent = installed ? "启用插件后，选择 Client 检测执行端并创建智能体。项目需单独授权。" :
+    note.textContent = installed ? "已预装 Bamboo 插件。在「官方插件」添加其他 Agent，再选择 Client 接入。" :
       community ? "仅展示带 dubhive-plugin 关键词且清单合规的包。社区插件未经官方审核。" : officialNote
     if (community && !npm.pending && npm.next===0 && npm.retry==null) return fetchPage(0)
     const items = installed ? board.plugins : community ? npm.items : board.officialPlugins

@@ -9,11 +9,13 @@ Use Dubhive to manage private projects, goals and tickets in the browser. Connec
 Use Bun 1.3.14 or later. Run these commands from the repository root. Install the locked dependencies before starting the server. The independent [management CLI and channel guide](docs/project-tools.zh-CN.md) covers ticket access, MCP, Git publication and message intake.
 
 ```sh
-npm ci --ignore-scripts
+NO_PROXY="${NO_PROXY:-${no_proxy:-}},registry.npmmirror.com,cdn.npmmirror.com" bun install --frozen-lockfile --ignore-scripts
 bun run build:cli
 bun run build:manage
 bun run start
 ```
+
+The command exempts the two mirror hosts from the proxy for this install only. On macOS and Linux, `node scripts/install-bun.mjs` uses Node.js 24 to install a digest-checked Bun 1.3.14 into `dist/bun`. Add it with `export PATH="$PWD/dist:$PATH"`. Project dependency installation uses npmmirror and the frozen Bun lock. To override it, pass `--registry https://registry.npmjs.org` to `bun install`. The bootstrap script and Client separately prefer npmmirror for pinned npm archives, with origin fallback on network errors or missing releases. Set `DUBHIVE_NPM_MIRROR=only` to require the mirror, or `off` for the origin. Neither setting disables integrity checks.
 
 The build produces `dist/dubhive` for the current platform and enables the browser download. Skip the build if you only need project management. The compiled CLI runs without a separate Bun installation.
 
@@ -235,7 +237,7 @@ The project lead is a planning field and grants no permissions. Marking a projec
 
 Only connect trusted projects and workspaces. A job can modify files, use tools, and incur model charges under your local account. The workspace sets the working directory. It does not confine the agent's access.
 
-1. Install and sign in to the harnesses you want to use. Run `./dubhive harnesses` to inspect this machine. By default a trusted project can use the harnesses discovered at registration and service startup. To limit a registration to one launcher, specify `--bamboo` or a [local harness](#local-configuration).
+1. Bamboo is the preinstalled official Workspace plugin. A new auto-discovery Workspace Client provisions a private Bamboo release on connect if needed. Pass `--no-agent-setup` to opt out. Install other official plugins from **插件管理 → 官方插件**, enable each and choose **接入 Client**. Sign in at the selected device using `dubhive harnesses --login <id>` and recheck availability before creating an agent. Project access still requires a separate grant. To limit a registration to one launcher, specify `--bamboo` or a [local harness](#local-configuration).
 2. In **执行设备 → 注册设备**, download the CLI and select **生成连接命令**. Run the entire copied line in the worker's download directory. Keep the single-use code private. It expires after 10 minutes. To read the code from standard input, replace `--code=…` with `--code-stdin`.
 3. `connect` creates `$DUBHIVE_CLIENT_HOME/workspace`. For Git or an existing workspace, append `--workspace` with its authorized absolute path. Override the default hostname with `--name`. The CLI installs a stable copy in the device directory and confirms two successive heartbeats before reporting readiness.
 4. A macOS LaunchAgent or Linux systemd user service normally starts at login after reboot. The OS restarts a crashed service. macOS may ask for local network access. Keep the client directory under the user's home so it is available at login. To run temporarily without installing a service, append `--foreground`.
@@ -271,7 +273,7 @@ Open **执行设备** to see the inventory. In the agent editor, select a device
 | ZCode | `zcode-acp`. A desktop installation alone does not supply this adapter. |
 | Kimi Code | `kimi acp` |
 
-Discovery checks the local installation directories, eligible `PATH` entries, `~/.local/share/dubhive/bin` and `~/.local/share/dubhive/adapters/node_modules/.bin`. A probe performs an ACP handshake without opening a session or sending a prompt. Jobs still require authorization and quota. After installing an adapter or logging in, run `./dubhive harnesses --refresh` using the same client home. The daemon rescans when idle and updates the project. Check `./dubhive status` for the registered inventory. If an adapter defers authentication to session creation, `./dubhive harnesses --verify kimi` requests one temporary Kimi session without a prompt. Substitute any listed ID.
+Discovery checks the local installation directories, eligible `PATH` entries, `~/.local/share/dubhive/bin` and `~/.local/share/dubhive/adapters/node_modules/.bin`. Discovery performs an ACP handshake. Managed installations and explicit verification can open a disposable session to check authorization and model options without sending a prompt. Jobs still require authorization and quota. After installing an adapter or logging in, run `./dubhive harnesses --refresh` using the same client home. The daemon rescans when idle and updates the project. Check `./dubhive status` for the registered inventory. If an adapter defers authentication to session creation, `./dubhive harnesses --verify kimi` requests one temporary Kimi session without a prompt. Substitute any listed ID.
 
 To connect several projects from one machine, generate a separate pairing command for each and append a name such as `--profile qa`. Each name uses `$DUBHIVE_CLIENT_HOME/profiles/<name>` for its registration, default workspace, session records and login service. Omitting the flag preserves the original directory. Check with `./dubhive --profile qa status` and `./dubhive --profile qa service status`. Use separate directories when specifying workspaces. Harness logins and filesystem permissions remain shared under the same OS account.
 

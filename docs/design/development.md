@@ -40,7 +40,7 @@ tests/
 
 - Dubhive 高速开发期用小步直接提交，不要求为每次改动建立 MR。仓库自己的自动化检查继续保留。Bamboo 和 Lotus Next 本期没有配套改动要求。
 - 运行时选择 Bun 的 HTTP 与 [SQLite 接口](https://bun.sh/docs/runtime/sqlite)。Server 持有业务库，CLI 在独立配置目录持有自己的设备身份和执行记录。两个进程通过协议交换信息。
-- CLI 采用 [Bun 单文件编译](https://bun.sh/docs/compiler/executables)。按目标系统和架构分别构建。正式下载需要提供版本、平台、完整性信息、安装说明、升级和回退方式。第三方 Harness 的安装与登录仍由设备所有者管理。
+- CLI 采用 [Bun 单文件编译](https://bun.sh/docs/compiler/executables)。按目标系统和架构分别构建。正式下载需要提供版本、平台、完整性信息、安装说明、升级和回退方式。设备所有者可在插件页确认安装受支持的 Harness，通过设备端的授权助手完成登录。
 - 服务端与 Client 单独升级，握手时交换协议版本和具体能力。不能可靠降级的功能明确不可用，不影响其他项目的管理。
 
 ## 已验证的最小范围

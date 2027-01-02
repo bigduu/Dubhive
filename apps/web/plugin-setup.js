@@ -1,8 +1,33 @@
-import { button, h, hint, icon, tool, warning } from "./ui.js"
+import { button, field, h, hint, icon, select, tool, warning } from "./ui.js"
+import { command } from "./guide-kit.js"
 import { harnessState } from "./harnesses.js"
 
 const pending = task => ["pending","running"].includes(task?.status)
 const path = "/plugins/clients"
+
+// Commands come from the product, never from a registry description, hostname
+// or Client response. Authentication runs on the selected machine.
+const signIn = {
+  bamboo:"在 Bamboo 终端配置服务商、模型和密钥。输入密钥时终端可能显示明文，请勿共享屏幕。",
+  codex:"按终端提示在浏览器中登录 Codex 并授权。",
+  claude:"按终端提示在浏览器中登录 Claude Code 并授权。",
+  qoder:"在 Qoder CLI 中登录并确认账号授权。",
+  zcode:"在 ZCode 中完成账号授权和模型配置。ZCode 通过社区 ACP 桥接入。",
+  kimi:"按 Kimi Code 的提示登录并选择模型。",
+}
+
+function loginGuide(plugin,client,label,required) {
+  if (!plugin.builtin || !plugin.official || !Object.hasOwn(signIn,plugin.id) || (!required && !client.canLogin)) return
+  const steps = [
+    client.canLogin && command("在「"+label+"」的终端执行", "dubhive harnesses --login "+plugin.id),
+    client.canLogin && hint("使用独立配置时，在命令末尾加 --profile 和配对时的配置名。"),
+    client.canLogin && plugin.id==="bamboo" && hint("自定义端点需同时追加 --base-url 服务地址 和 --model 模型ID。"),
+    hint(signIn[plugin.id]+"密钥和登录信息请保留在设备上。"),
+    hint(client.managed ? "完成后点击「重新检测」。" : "完成后在设备上刷新执行端，再点击「刷新状态」。"),
+  ]
+  if (required) return h("section",{id:"plugin-login"},h("strong","",plugin.name+" · 需要授权或配置模型"),steps)
+  return h("details",{id:"plugin-login"},h("summary","","登录与授权"),steps)
+}
 
 export function clientSetup(ctx,plugin,guide) {
   const {id:pluginId,revision,name} = plugin
@@ -15,8 +40,11 @@ export function clientSetup(ctx,plugin,guide) {
   const detect = button("重新检测","refresh",()=>load("detect"),"quiet")
   const install = button("确认安装","download",()=>load("install"),"primary","plugin-install-agent")
   const create = button("创建智能体","plus",async () => {
+    const input = detail.querySelector("#plugin-model")
+    if (input && !input.reportValidity()) return
+    const selection = {deviceId,plugin,modelId:input?.value.trim()}
     await ctx.navigate("agents")
-    ctx.pluginAgent(deviceId,plugin)
+    ctx.pluginAgent(selection)
   },"primary","plugin-create-agent")
   let deviceId, timer, controller
 
@@ -67,28 +95,45 @@ export function clientSetup(ctx,plugin,guide) {
     }
     if (!online) return detail.replaceChildren(hint("Client 已离线。请启动设备上的 Client 后刷新，或选择其他设备。"))
     if (managed && action==="select") return load("detect")
-    if (managed) actions.append(detect)
+    actions.append(managed ? detect : button("刷新状态","refresh",()=>load(),"quiet"))
+    const login = task?.code==="login_required" || (!task && status==="login_required")
+    const account = loginGuide(plugin,client,label(client),login)
+    if (login && account) return detail.replaceChildren(account)
     if (managed && ["failed","expired"].includes(task?.status)) {
       const reason = task.status==="expired" ? "任务已过期" : "接入失败"
       return detail.replaceChildren(warning(reason+"。"+(task.message || "请检查 Client 后重新检测。")))
     }
     if (status==="ready" && (!managed || task?.status==="ready")) {
+      const choices = client.models?.length && select("ACP 模型","setupModelId",
+        [["","使用执行端默认模型"],...client.models.map(id=>[id,id])],"",false)
+      if (choices) choices.querySelector("select").id = "plugin-model"
+      const model = client.model && plugin.config.allowModel && (choices || field("ACP 模型 ID","setupModelId",{
+        id:"plugin-model",optional:true,maxLength:120,autocomplete:"off",spellcheck:false,
+        pattern:"\\S+",title:"模型 ID 请勿包含空白字符",placeholder:"留空使用执行端默认模型",
+      }))
       detail.replaceChildren(h("strong","",[name,version,"已就绪"].filter(Boolean).join(" · ")),
-        hint("将在工作空间创建智能体。项目使用需单独授权。"))
+        hint("将在工作空间创建智能体。项目使用需单独授权。"),
+        ...[model,choices ? hint("模型列表由当前 Client 提供，创建时仍可修改。") : hint(model ? "仅填写此账号可用的模型 ID，请勿填写密钥。创建时仍可修改。" : "模型由执行端配置。"),
+          account].filter(Boolean))
       actions.append(create)
       return
     }
-    if (managed && recipe && task?.action==="detect" && task.status==="missing" && status==="missing") {
-      detail.replaceChildren(h("strong","","未检测到 "+name),
+    if (managed && recipe && client.installable!==false && task?.action==="detect" && task.status==="missing" &&
+        (["missing","missing_adapter"].includes(status) || pluginId==="bamboo" && status==="unavailable")) {
+      const reason = status==="missing_adapter" ? name+" 缺少 ACP 适配器" :
+        status==="unavailable" ? name+" 当前版本不可用" : "未检测到 "+name
+      detail.replaceChildren(h("strong","",reason),
         h("code","",recipe.package+"@"+recipe.version),
         hint("确认后将在「"+label(client)+"」上安装并重新检测。"+(recipe.note || "")))
+      if (pluginId==="zcode") detail.append(warning("社区 ACP 桥会读取 DubHive 专用的 ZCode 账号配置，并启用 plan 模式。系统中的个人配置保持独立。"))
       actions.append(install)
       return
     }
     const help = status==="unknown" ? "暂未检测到执行端。" : harnessState(client)[1]
     detail.replaceChildren(hint(help),
       hint(!managed ? "仅支持手动接入。旧版自动发现 Client 升级后，可停机运行 dubhive harnesses --agent-setup 再启动。"
-        : !recipe ? "此插件仅支持检测，请先在设备上手动配置。" : "完成后请重新检测。"))
+        : !recipe ? "此插件仅支持检测，请先在设备上手动配置。"
+        : client.installable===false ? "当前 Client 版本或平台不支持此程序的自动安装。请升级 Client 或在本机配置。" : "完成后请重新检测。"))
   }
 
   async function load(action,taskId) {

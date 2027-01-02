@@ -3,6 +3,7 @@ import { workspaceGuide } from "./device-guide.js"
 import { editor } from "./skills.js"
 import { openAgent, personalChat, showResource } from "./library.js"
 import { receipt } from "./command.js"
+import { modelField } from "./plugin-config.js"
 
 const pageFor = {bot:"bots",skill:"skills",localSkill:"skills",runtime:"devices",mcp:"devices"}
 
@@ -76,16 +77,17 @@ function workspaceEditor(ctx) {
 
 // The plugins page has no library or grant snapshot. Recheck the exact pair
 // against the owner's freshly loaded workspace before opening a blank editor.
-export function pluginAgent(ctx,actor,deviceId,{id:harnessId,revision,builtin}) {
+export function pluginAgent(ctx,actor,{deviceId,plugin:{id:harnessId,revision,preinstalled},modelId}) {
   const {board,tab} = ctx
   if (tab!=="agents" || board?.user?.id!==actor || !board.user.admin ||
       board.scope!=="workspace" || board.projectId!==null || !board.library?.canCreate)
     return ctx.toast("使用范围或权限已变化，请重新选择。")
   const device = board.library.devices.find(d=>d.id===deviceId && !d.borrowed && !d.botOnly && !d.revoked)
   const harness = device?.harnesses?.find(h=>h.id===harnessId)
-  if (!device?.online || harness?.status!=="ready" || (harness.pluginRevision ?? (builtin ? 1 : null))!==revision)
+  if (!device?.online || harness?.status!=="ready" || (harness.pluginRevision ?? (preinstalled ? 1 : null))!==revision ||
+      (modelId && !modelField(harness)))
     return ctx.toast("Client 或插件已变化，请回到插件管理重新检测。")
-  return agentForm(workspaceEditor(ctx),{deviceId,harnessId,fromLibrary:true})
+  return agentForm(workspaceEditor(ctx),{deviceId,harnessId,initialModel:modelId,fromLibrary:true})
 }
 
 export function libraryCreate(ctx,kind,item,focus) {

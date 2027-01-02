@@ -56,8 +56,10 @@ test("workspace plugin install, consent and configuration remain independent of 
   page.on("request",req=>{if(req.url().includes("/plugins/npm?")) requests.push(req.url())})
   const rows = page.locator("#page [data-plugin]")
   await rows.first().waitFor()
-  assert.equal(await rows.count(),6)
-  assert.equal(await rows.getByText("Official",{exact:true}).count(),6)
+  assert.equal(await rows.count(),1)
+  assert.equal(await rows.getAttribute("data-plugin"),"bamboo")
+  await rows.getByText("官方预装").waitFor()
+  await rows.getByText("Official",{exact:true}).waitFor()
   const open = () => page.getByRole("button",{name:"安装插件",exact:true}).click()
   const save = () => modal.locator('[type="submit"]').click()
   await open()
@@ -106,7 +108,13 @@ test("workspace plugin install, consent and configuration remain independent of 
   await bamboo.getByText("MCP · 原生项目").waitFor()
 
   const tab = name => page.getByRole("group",{name:"发现插件"}).getByRole("button",{name,exact:true})
-  await tab("官方扩展").click()
+  await tab("官方插件").click()
+  assert.equal(await page.locator("[data-listing=bamboo]").count(),0)
+  for (const id of ["codex","claude","qoder","zcode","kimi"]) {
+    const entry = page.locator("[data-listing="+id+"]")
+    await entry.getByText("Official",{exact:true}).waitFor()
+    assert.ok(await entry.getByRole("button",{name:"安装",exact:true}).isEnabled())
+  }
   const official = page.locator('[data-listing="x-opencode-project"]')
   await official.getByText("Official",{exact:true}).waitFor()
   await official.getByRole("button",{name:"安装",exact:true}).click()

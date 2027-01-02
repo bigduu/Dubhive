@@ -9,11 +9,15 @@
 使用 Bun 1.3.14 或更高版本，在仓库根目录运行以下命令。首次启动和升级时先安装锁定的依赖。项目连接、管理 CLI、MCP、Git 发布、飞书和 Slack 的使用方式见[项目协作与接入](docs/project-tools.zh-CN.md)。开发时可查阅[代码结构与扩展入口](docs/design/kits.md)。
 
 ```sh
-npm ci --ignore-scripts
+NO_PROXY="${NO_PROXY:-${no_proxy:-}},registry.npmmirror.com,cdn.npmmirror.com" bun install --frozen-lockfile --ignore-scripts
 bun run build:cli
 bun run build:manage
 bun run start
 ```
+
+第一条命令只在本次安装时让两个镜像域名直连，保留原有代理例外。在 macOS 或 Linux 上如需安装 Bun，可用 Node.js 24 运行 `node scripts/install-bun.mjs`，随后执行 `export PATH="$PWD/dist:$PATH"`。脚本只向本仓库的 `dist/bun` 安装固定版本，下载后检查 SHA-512。项目的 `bun install` 默认使用 npmmirror，依赖由 `bun.lock` 锁定。需要官方源时使用 `bun install --registry https://registry.npmjs.org --frozen-lockfile --ignore-scripts`。
+
+Bun 安装脚本和 Client 的 npm 安装包优先从镜像下载。镜像未同步或无法连接时尝试官方源，校验失败会停止。可在运行进程的环境设置 `DUBHIVE_NPM_MIRROR=only` 限制为仅镜像，或设为 `off` 指定官方源。此开关不影响 Bun 包管理器、插件目录元数据及供应商独立发布的程序。
 
 构建命令会生成适配当前平台的 `dist/dubhive`，供浏览器下载。只管理项目时，可以跳过构建。编译后的 CLI 可以独立运行，无需另装 Bun。
 
@@ -281,7 +285,7 @@ bun run start
 
 只接入可信的项目和工作区。任务会使用本机账号的权限，可能修改文件、调用工具并产生模型费用。工作区指定程序的工作目录，无法限制智能体对其他目录的访问。
 
-1. 在设备上安装并登录要使用的执行端。运行 `./dubhive harnesses` 可先检查本机安装。默认在注册和后台服务启动时自动发现，项目可使用通过检测的执行端。限定单一入口请用 `--bamboo` 或[本机配置](#本机配置)中的 `harness`。
+1. 工作空间预装官方 Bamboo 插件。新设备通过 `connect` 自动发现时会为缺少可用 Bamboo 的 Client 安装私有副本。可加 `--no-agent-setup` 禁止预装和远程安装。其他官方插件在「插件管理 → 官方插件」按需安装并启用，随后选择「接入 Client」。[接入指引](packages/agent-plugins/README.md#在页面接入-client)列出各平台要求。限定单一入口请用 `--bamboo` 或[本机配置](#本机配置)中的 `harness`。
 2. 项目管理员进入**执行设备 → 设备接入指南**，下载 DubHive 客户端，点击**生成连接命令**。在执行机的下载目录粘贴并运行整行命令。配对码 10 分钟内单次有效，请勿分享。也可以用 `--code-stdin` 替换 `--code=…`，从标准输入提供配对码。
 3. `connect` 自动创建 `$DUBHIVE_CLIENT_HOME/workspace`。需要使用 Git 或已有目录时追加 `--workspace` 和已授权的绝对路径。默认设备名为主机名，可用 `--name` 更改。CLI 将程序副本放在设备数据目录，连续确认两次心跳后报告上线。
 4. macOS 使用 LaunchAgent，Linux 使用 systemd 用户服务，通常在重启后登录时自动接单。服务异常退出会由系统重新拉起。在 macOS 上，局域网访问可能需要单独允许本地网络权限。优先将客户端数据保存在用户主目录内，确保登录时可用。临时运行可追加 `--foreground`，不会安装自启服务。
@@ -313,9 +317,9 @@ bun run start
 | ZCode | `zcode-acp`，仅安装桌面应用不提供这个入口 |
 | Kimi Code | `kimi acp` |
 
-Client 在本机安装目录与可用的 `PATH` 中查找程序，也会检查 `~/.local/share/dubhive/bin` 和 `~/.local/share/dubhive/adapters/node_modules/.bin`。自动检测只做 ACP 握手，不创建对话或发送测试任务。可选表示协议可用，实际执行仍需账号授权和额度。安装适配器或重新登录后，在相同的 Client 数据目录运行 `./dubhive harnesses --refresh`，服务在空闲时重新检测并上报。用 `./dubhive status` 查看登记结果。有些适配器到创建会话时才检查登录。可运行 `./dubhive harnesses --verify kimi` 单独试建一次临时会话，不发送提示词，`kimi` 可替换为其他执行端 ID。
+Client 在本机安装目录与可用的 `PATH` 中查找程序，也会检查 `~/.local/share/dubhive/bin` 和 `~/.local/share/dubhive/adapters/node_modules/.bin`。常规发现只做 ACP 握手。托管程序和主动验证可在临时隔离目录中创建 ACP 会话，检查授权和模型，不提交任务。可选表示协议可用，实际执行仍需账号授权和额度。安装适配器或重新登录后，在相同的 Client 数据目录运行 `./dubhive harnesses --refresh`，服务在空闲时重新检测并上报。用 `./dubhive status` 查看登记结果。有些适配器到创建会话时才检查登录。可运行 `./dubhive harnesses --verify kimi` 单独试建一次临时会话，不发送提示词，`kimi` 可替换为其他执行端 ID。
 
-同一台机器连接多个项目时，为每个项目生成独立的配对命令，在命令末尾添加 `--profile qa` 等名称。每个名称使用独立的 `$DUBHIVE_CLIENT_HOME/profiles/<名称>`，分别保存设备登记、默认工作区、会话记录和登录自启配置。省略此参数仍使用原目录。用 `./dubhive --profile qa status` 查看设备，用 `./dubhive --profile qa service status` 查看自启。显式指定工作区时请使用不同目录。同一操作系统用户的执行端登录和文件权限仍然共享。
+同一台机器连接多个项目时，为每个项目生成独立的配对命令，在命令末尾添加 `--profile qa` 等名称。每个名称使用独立的 `$DUBHIVE_CLIENT_HOME/profiles/<名称>`，分别保存设备登记、默认工作区、会话记录和登录自启配置。省略此参数仍使用原目录。用 `./dubhive --profile qa status` 查看设备，用 `./dubhive --profile qa service status` 查看自启。显式指定工作区时请使用不同目录。自动安装的程序使用各 Client 专用的账号目录。手动接入的程序可以复用本机登录。目录隔离无法限制同一操作系统用户的文件权限。
 
 项目管理员可在设备详情点击“重新发现执行端”。启用自动发现的新版 Client 在空闲时执行本地 ACP 握手并回传清单，离线时请求会等待重连。远程请求不接受命令、路径或验证选项。需要创建临时会话检查登录时，请在执行机运行上面的 `--verify` 命令。
 

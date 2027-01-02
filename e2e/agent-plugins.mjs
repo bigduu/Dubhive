@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { pick } from "./helpers/picker.mjs"
 import { chromium } from "playwright"
+import { enableOfficial } from "./helpers/official.mjs"
 
 test("plugin fields and native projects follow the selected runtime and project authority", { timeout: 90000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-plugin-ui-"))
@@ -35,6 +36,7 @@ test("plugin fields and native projects follow the selected runtime and project 
     return response.json()
   }
   await post("setup", { name: "Owner", password: crypto.randomUUID() })
+  await enableOfficial(post,"codex")
   const project = await post("projects", { name: "研发交付" })
   const base = "projects/" + project.id + "/"
   const route = url + "/?project=" + project.id

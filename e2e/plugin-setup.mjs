@@ -62,7 +62,8 @@ test("plugin setup asks before installing on the selected workspace Client and p
   const pair = await peer.request.post(url+"/api/library/pair",{data:{operationId:crypto.randomUUID()}})
   assert.ok(pair.ok())
   await post("client/register",{code:(await pair.json()).code,name:"他人设备",workspace:"机房",harness:base.name,...inventory})
-  const poll = () => post("client/poll",{...inventory,agentSetup:true,sharedProjects:true,sessions:true,nativeSessions:true},client.token)
+  const officialSetup = {supported:["codex"],installed:[]}
+  const poll = () => post("client/poll",{...inventory,agentSetup:true,officialSetup,sharedProjects:true,sessions:true,nativeSessions:true},client.token)
   await post("client/poll",{...inventory,sharedProjects:true,harnesses:[base,qwen]},old.token)
   await poll()
   await page.goto(url+"/?view=agents")
@@ -97,15 +98,15 @@ test("plugin setup asks before installing on the selected workspace Client and p
   await page.keyboard.press("Escape")
   await page.getByRole("searchbox",{name:"搜索插件"}).fill("qwen")
   await open.click()
-  async function start(action,click) {
+  async function start(action,click,id=qwen.id) {
     const submitted = page.waitForResponse(r=>r.url().endsWith("/api/plugins/clients") && r.request().method()==="POST")
     await click()
     const response = await submitted
     assert.ok(response.ok(),await response.text())
     const {setupTask} = await poll()
     assert.equal(setupTask.action,action)
-    assert.equal(setupTask.pluginId,qwen.id)
-    const report = status=>post("client/setup",{id:setupTask.id,status},client.token)
+    assert.equal(setupTask.pluginId,id)
+    const report = (status,code)=>post("client/setup",{id:setupTask.id,status,code},client.token)
     await report("running")
     return report
   }
@@ -143,5 +144,47 @@ test("plugin setup asks before installing on the selected workspace Client and p
   await page.keyboard.press("Escape")
   await page.locator("#library-create").click()
   await modal.getByText("另一份私人草稿").waitFor()
+  // Official plugins are opt-in. Login happens on the Client. Only a model
+  // identifier is handed off locally and scoped to the exact approved pair.
+  await page.goto(url+"/?view=plugins")
+  await page.getByRole("button",{name:"官方插件",exact:true}).click()
+  await page.locator("[data-listing=codex]").getByRole("button",{name:"安装",exact:true}).click()
+  await modal.getByText("确认安装",{exact:true}).click()
+  await page.locator("[data-plugin=codex]").getByText("已停用").waitFor()
+  await modal.locator("[name=allowModel]").check()
+  await modal.locator("[name=enabled]").check()
+  await modal.getByText("保存并启用").click()
+  const codex = {id:"codex",name:"Codex",status:"missing_adapter",supportsMcp:false,
+    capabilities:{model:true,resume:true,nativeProject:"none"}}
+  inventory.harnesses.push(codex)
+  await poll()
+  const missing = await start("detect",()=>choose(client),codex.id)
+  await missing("missing")
+  await modal.getByText(/缺少 ACP 适配器/).waitFor()
+  const login = await start("install",()=>install.click(),codex.id)
+  officialSetup.installed.push("codex")
+  await login("failed","login_required")
+  codex.status = "login_required"
+  await poll()
+  await modal.getByText("dubhive harnesses --login codex",{exact:true}).waitFor()
+  assert.equal(await modal.locator("input,textarea").count(),0)
+  assert.equal(await create.count(),0)
+  const verified = await start("detect",()=>modal.getByText("重新检测",{exact:true}).click(),codex.id)
+  await verified("ready")
+  codex.status = "ready"
+  await poll()
+  const model = modal.locator("#plugin-model")
+  await model.fill("invalid model")
+  await create.click()
+  assert.equal(await model.evaluate(el=>el.checkValidity()),false)
+  await model.fill("code-model")
+  await create.click()
+  await modal.locator("[name=modelId]").waitFor()
+  assert.equal(await modal.locator("[name=modelId]").inputValue(),"code-model")
+  assert.equal(await modal.locator("[name=harnessId]").inputValue(),"codex")
+  assert.equal(await modal.locator("[name=deviceId]").inputValue(),client.deviceId)
+  await modal.locator("[name=harnessId]").selectOption("bamboo")
+  assert.notEqual(await modal.locator("[name=modelId]").evaluateAll(list=>list[0]?.value),"code-model")
+  assert.ok(commands.every(cmd=>!Object.hasOwn(cmd,"modelId") && !Object.hasOwn(cmd,"setupModelId")))
   assert.deepEqual(errors,[])
 })

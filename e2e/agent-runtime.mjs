@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { chromium } from "playwright"
+import { enableOfficial } from "./helpers/official.mjs"
 
 test("agent runtime search and returning from workspace pairing keep the original configuration", { timeout: 90000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), "dubhive-runtime-"))
@@ -36,6 +37,7 @@ test("agent runtime search and returning from workspace pairing keep the origina
     return response.json()
   }
   await post("setup", { name: "Owner", password: crypto.randomUUID() })
+  await enableOfficial(post,"codex","claude")
 
   const project = await post("projects", { name: "设计组" })
   const harnesses = [
