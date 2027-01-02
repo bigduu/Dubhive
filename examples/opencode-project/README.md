@@ -24,6 +24,47 @@ dubhive native-projects list
 - 每轮结束关闭 ACP 进程。续接前核对已保存的会话 ID、OpenCode 项目 ID 和工作目录。新建或恢复后，在发送提示词前再次核对。无法确认时停止执行。原生项目为 `global` 时拒绝登记。执行目录和账号隔离不构成操作系统沙箱。
 - 使用 `dubhive native-projects remove --key "$GRANT_KEY"` 撤销本机授权。管理员可在项目中解除绑定。重新授权不会恢复旧会话的使用权。已交付内容仍供原项目成员查看。
 
+## 使用本机模型
+
+如需离线推理，可以在可信源库中提交下列 `opencode.json`，然后再登记仓库。示例假定执行机器的 `127.0.0.1:45987` 运行兼容 OpenAI 的模型服务，已加载名为 `qwen-native` 的模型。按实际情况调整地址和上下文限制。智能体的模型填 `local/qwen-native`。不要将真实凭据写入仓库。
+
+```json
+{
+  "provider": {
+    "local": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Local",
+      "options": {
+        "baseURL": "http://127.0.0.1:45987/v1",
+        "apiKey": "unused"
+      },
+      "models": {
+        "qwen-native": {
+          "name": "Qwen",
+          "limit": {
+            "context": 16384,
+            "output": 2048
+          }
+        }
+      }
+    }
+  },
+  "model": "local/qwen-native",
+  "small_model": "local/qwen-native",
+  "enabled_providers": [
+    "local"
+  ],
+  "autoupdate": false
+}
+```
+
+## 端到端复核
+
+1. 为同一个智能体授权两个具有不同 Git 根提交的项目，逐个绑定。确认无项目工单不可选它，项目 A 无法使用项目 B 的登记项。
+2. 各建一张工单，要求读取库内不同内容的文件并返回计算结果和各自的随机标记。核对真实读取事件与输出。可在 Client 的对应会话环境内用 `opencode session list --format json --pure` 核对项目、目录及会话 ID。
+3. 等待回执送达，重启 Client。分别追加只包含新输入的指令，要求带回原标记。核对每个项目仍使用本项目原会话，两个项目的会话和工作目录不同。
+4. 撤销 A 的本机登记，等待 Client 同步。确认 A 无法继续旧会话或发起新派工，B 仍可续接。执行中撤销时还应核对工单已停止，Client 无待补交的停止回执。
+
 ## 本机验证
 
 在 DubHive 根目录执行以下命令，使用已安装的 OpenCode 创建真实会话、验证冷启动续接和拒绝错误绑定，全程不发送模型提示词。
