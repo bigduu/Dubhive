@@ -1,9 +1,11 @@
 import { button, field, h, hint, icon, select, tool, warning } from "./ui.js"
-import { command } from "./guide-kit.js"
+import { modelForm } from "./plugin-model-form.js"
+import { command, copyButton } from "./guide-kit.js"
 import { harnessState } from "./harnesses.js"
 
 const pending = task => ["pending","running"].includes(task?.status)
 const path = "/plugins/clients"
+const deviceLogin = id => ["qoder","zcode","kimi"].includes(id)
 
 // Commands come from the product, never from a registry description, hostname
 // or Client response. Authentication runs on the selected machine.
@@ -18,12 +20,15 @@ const signIn = {
 
 function loginGuide(plugin,client,label,required) {
   if (!plugin.builtin || !plugin.official || !Object.hasOwn(signIn,plugin.id) || (!required && !client.canLogin)) return
+  if (client.setupKey && plugin.id==="bamboo") return required && h("section",{id:"plugin-login"},
+    h("strong","","使用自己的 API 密钥"),hint("选择服务商或连接兼容端点，保存后 Client 会自动检测模型。"))
   if (client.webLogin && !required) return
   if (client.webLogin && required) return h("section",{id:"plugin-login"},
     h("strong","",plugin.name+" · 需要授权"),
-    hint(["qoder","zcode"].includes(plugin.id) ? "开始后在此打开官方登录页。授权完成后自动检测，无需输入命令。"
+    hint(deviceLogin(plugin.id) ? "开始后在此打开官方登录页。授权完成后自动检测，无需输入命令。"
       : "将在「"+label+"」上打开官方登录页。请在这台设备的浏览器确认，完成后自动检测。"),
-    hint("登录仅用于此 Client 的独立账号目录。密码和密钥请勿填写在 DubHive。"))
+    hint(plugin.id==="qoder" ? "Qoder 需先登录厂商账号。自带密钥仅限该账号支持的服务商，无法直接配置任意端点。"
+      : client.setupKey ? "已有兼容服务？可直接配置自己的 API 密钥，无需登录厂商账号。" : "登录仅用于此 Client 的独立账号目录。"))
   const steps = [
     client.canLogin && command("在「"+label+"」的终端执行", "dubhive harnesses --login "+plugin.id),
     client.canLogin && hint("使用独立配置时，在命令末尾加 --profile 和配对时的配置名。"),
@@ -43,6 +48,7 @@ export function clientSetup(ctx,plugin,guide) {
   const actions = h("div","row")
   const refresh = tool("刷新 Client", "refresh", () => load())
   const title = h("div","row",h("strong","grow","选择 Client"),refresh)
+  const picker = h("section","plugin-picker",title,list)
   const detect = button("重新检测","refresh",()=>load("detect"),"quiet")
   const install = button("确认安装","download",()=>load("install"),"primary","plugin-install-agent")
   const create = button("创建智能体","plus",async () => {
@@ -76,6 +82,14 @@ export function clientSetup(ctx,plugin,guide) {
     return row
   }
 
+  function editModel(client,label) {
+    const editor = modelForm(plugin,client,label,payload=>load("configure",undefined,payload))
+    picker.hidden = true
+    detail.replaceChildren(editor.node)
+    actions.replaceChildren(button("返回", "back", ()=>load(),"quiet"),editor.save)
+    editor.focus()
+  }
+
   function render({clients,recipe},action,taskId) {
     // Client names need not be unique. Show the same disambiguator at consent.
     const label = client=>clients.some(c=>c.id!==client.id && c.name===client.name)
@@ -94,10 +108,12 @@ export function clientSetup(ctx,plugin,guide) {
     if (taskId && task?.id!==taskId) return detail.replaceChildren(warning("接入任务已变化，请刷新后核对结果。"))
     if (pending(task) && task.action==="login") {
       const link = task.link
-      const remote = ["qoder","zcode"].includes(pluginId)
+      const remote = deviceLogin(pluginId)
+      const code = task.userCode && h("code",{id:"plugin-user-code",translate:false},task.userCode)
       detail.replaceChildren(h("strong","",name+" · 等待授权"),
         hint(!online ? "Client 暂时离线，正在等待重连。" : link ? "在官方页面确认授权。完成后本页会自动检测。"
           : task.status==="pending" ? "正在等待 Client 空闲…" : remote ? "正在获取登录入口…" : "请在「"+label(client)+"」的浏览器完成登录。"),
+        ...(code ? [h("div","row","设备码",code,copyButton("复制设备码",code)),hint("仅在官方授权页面输入此设备码，请勿分享。")] : []),
         hint("仅用于本次授权，最长等待 6 分钟。关闭弹窗后可以重新打开查看。"))
       actions.append(button("取消授权",null,()=>load("cancel",task.id),"quiet","plugin-login-cancel"))
       if (link) actions.append(h("a",{href:link,target:"_blank",rel:"noopener noreferrer",className:"primary",id:"plugin-login-link"},"打开官方登录页"))
@@ -105,7 +121,8 @@ export function clientSetup(ctx,plugin,guide) {
       return
     }
     if (pending(task)) {
-      const verb = task.action==="install" ? "安装" : "检测"
+      const verb = {install:"安装",configure:"验证模型配置"}[task.action] ?? "检测"
+      if (task.action==="configure") actions.append(button("取消配置",null,()=>load("cancel",task.id),"quiet","plugin-config-cancel"))
       detail.replaceChildren(h("strong","",task.status==="running" ? "正在"+verb+"…" : "等待 Client "+verb+"…"),
         hint((online ? "" : "设备已离线。")+"关闭窗口不会取消已提交的任务。"))
       timer = setTimeout(()=>load(null,task.id),1200)
@@ -114,25 +131,35 @@ export function clientSetup(ctx,plugin,guide) {
     if (!online) return detail.replaceChildren(hint("Client 已离线。请启动设备上的 Client 后刷新，或选择其他设备。"))
     if (managed && action==="select") return load("detect")
     actions.append(managed ? detect : button("刷新状态","refresh",()=>load(),"quiet"))
-    const login = task?.code==="login_required" || (status==="login_required" && (!task || task.action==="login"))
+    if (managed && client.setupKey && plugin.builtin && plugin.official && plugin.config.allowModel && pluginId!=="qoder") {
+      actions.append(button("模型与密钥","settings",()=>editModel(client,label(client)),
+        status==="ready" ? "light" : "primary","plugin-configure"))
+    }
+    const configError = task?.action==="configure" && task.status!=="ready"
+    const reason = configError && ({expired:"配置已过期。",cancelled:"已取消配置。"}[task.status] ?? task.message ?? "模型验证失败。")
+    const notice = reason && warning(reason+"原有配置保持不变，可重新检测或修改配置。")
+    const login = status==="login_required" || (!configError && task?.code==="login_required")
     if (task?.code==="no_models" || status==="no_models" && task?.status!=="ready") {
       detail.replaceChildren(h("strong","",name+" · 已登录"),hint("当前账号没有可用模型。请核对厂商的模型权限或额度，完成后重新检测。"))
+      if (pluginId==="qoder") detail.append(hint("Qoder 自带密钥需要厂商账号支持，无法直接配置任意端点。"))
       return
     }
     const account = loginGuide(plugin,client,label(client),login)
     if (login && account) {
       detail.replaceChildren(account)
-      if (client.webLogin && status==="login_required") {
+      if (notice) detail.prepend(notice)
+      if (client.webLogin && status==="login_required" && pluginId!=="bamboo") {
         if (task?.action==="login") detail.append(hint(({cancelled:"本次授权已取消。",expired:"本次授权已过期。"})[task.status] || task.message || "未完成授权，请重试。"))
-        actions.append(button("开始授权","right",()=>load("login"),"primary","plugin-login-start"))
+        actions.append(button("开始授权","right",()=>load("login"),client.setupKey ? "light" : "primary","plugin-login-start"))
       }
       return
     }
-    if (managed && ["failed","expired"].includes(task?.status)) {
+    if (notice && status!=="ready") return detail.replaceChildren(notice)
+    if (managed && !notice && ["failed","expired"].includes(task?.status)) {
       const reason = task.status==="expired" ? "任务已过期" : "接入失败"
       return detail.replaceChildren(warning(reason+"。"+(task.message || "请检查 Client 后重新检测。")))
     }
-    if (status==="ready" && (!managed || task?.status==="ready")) {
+    if (status==="ready" && (!managed || task?.status==="ready" || notice)) {
       const choices = client.models?.length && select("ACP 模型","setupModelId",
         [["","使用执行端默认模型"],...client.models.map(id=>[id,id])],"",false)
       if (choices) choices.querySelector("select").id = "plugin-model"
@@ -144,6 +171,8 @@ export function clientSetup(ctx,plugin,guide) {
         hint("将在工作空间创建智能体。项目使用需单独授权。"),
         ...[model,choices ? hint("模型列表由当前 Client 提供，创建时仍可修改。") : hint(model ? "仅填写此账号可用的模型 ID，请勿填写密钥。创建时仍可修改。" : "模型由执行端配置。"),
           account].filter(Boolean))
+      if (notice) detail.prepend(notice)
+      if (pluginId==="qoder") detail.append(hint("Qoder 的自带密钥能力由厂商账号决定，无法直接配置任意端点。"))
       actions.append(create)
       return
     }
@@ -165,12 +194,13 @@ export function clientSetup(ctx,plugin,guide) {
         : client.installable===false ? "当前 Client 版本或平台不支持此程序的自动安装。请升级 Client 或在本机配置。" : "完成后请重新检测。"))
   }
 
-  async function load(action,taskId) {
+  async function load(action,taskId,payload) {
     stop()
+    picker.hidden = false
     controller = new AbortController()
     const {signal} = controller
-    const post = ["detect","install","login","cancel"].includes(action)
-    const data = post ? {userId,pluginId,revision,deviceId,action,operationId:crypto.randomUUID(),...(action==='cancel' && {taskId})} : undefined
+    const post = ["detect","install","login","cancel","configure"].includes(action)
+    const data = post ? {userId,pluginId,revision,deviceId,action,...(payload ?? {operationId:crypto.randomUUID()}),...(action==='cancel' && {taskId})} : undefined
     if (!taskId || post) actions.replaceChildren()
     refresh.disabled = true
     if (!taskId) detail.replaceChildren(hint(post ? "正在提交请求…" : "正在读取 Client…"))
@@ -184,6 +214,7 @@ export function clientSetup(ctx,plugin,guide) {
       }
       const checking = result.clients.find(c=>c.id===deviceId)?.task
       if (taskId && !post && checking?.id===taskId && checking.action==="login" && pending(checking) &&
+          (checking.userCode || "")===(detail.querySelector("#plugin-user-code")?.textContent || "") &&
           checking.link && actions.querySelector("#plugin-login-link")?.href===checking.link) {
         timer = setTimeout(()=>load(null,taskId),1500)
         return
@@ -205,7 +236,7 @@ export function clientSetup(ctx,plugin,guide) {
     title:"接入 Client",eyebrow:"工作空间  /  "+name,className:"plugin-editor",
     authorized:b=>b.user.admin && !b.projectId && b.view==="plugins" &&
       b.plugins.some(p=>p.id===pluginId && p.enabled && p.revision===revision),
-    fields:[h("section","plugin-picker",title,list),detail,guide],
+    fields:[picker,detail,guide],
     actions:[button("关闭",null,ctx.closeModal,"quiet"),actions],
     init:()=>load(),dispose:stop,
   })

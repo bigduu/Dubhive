@@ -180,6 +180,12 @@
 .plugin-client > .icon { color: var(--muted); width: 15px; height: 15px; }
 .plugin-progress code { width: fit-content; padding: 3px 7px; background: var(--layer); border-radius: var(--radius-option); overflow-wrap: anywhere; }
 .plugin-progress .field { margin-top: 6px; }
+.plugin-model-form { display: grid; gap: 10px; min-width: 0; }
+.plugin-model-form .icon { color: var(--muted); }
+.plugin-model-form .choice { font-weight: 400; padding: 4px 0; }
+#plugin-user-code { letter-spacing: .08em; font-weight: 600; user-select: all; }
+.plugin-editor .dialog-foot :is(.actions, .row) { flex-wrap: wrap; }
+.plugin-editor .dialog-foot .row { justify-content: flex-end; }
 #plugin-login { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 6px; }
 #plugin-login summary { color: var(--copy); }
 #plugin-login .guide-command { border: 0; padding: 0; }
