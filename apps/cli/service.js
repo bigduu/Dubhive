@@ -60,13 +60,33 @@ export async function moveDevice(journal, { server, pin }) {
   journal.updateEndpoint(target);
 }
 
+async function pollServer(journal, profile, stop, executing) {
+  const entries = journal.repositories?.() ?? [];
+  const publishing = profile.git?.publish || entries.some(row => row.git.publish);
+  const nativeProjects = (journal.nativeProjects?.() ?? []).filter(row => nativeHarness(profile, row.harnessId));
+  const result = await post(profile, 'poll', {
+    ...(publishing && {canPublish:true}),
+    sharedProjects: true, sameProjectBindings: true, gitPool: gitPool(entries), nativeProjects,
+    ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
+    ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
+  }, stop);
+  return { ...result, publishing };
+}
+
 async function deliver(journal, profile, receipt, signal) {
   try {
     await post(profile, 'report', receipt, signal);
   } catch (error) {
-    // A cancelled queue item may disappear during local preflight. Never drop
-    // a receipt if the model might have seen a prompt.
-    if (receipt.status !== 'not_started' || ![404, 409].includes(error.status)) throw error;
+    if (receipt.status === 'stopped' && receipt.bindingId && error.status === 409) {
+      // A local revocation can stop ACP before the server sees the grant loss.
+      // Synchronize only this claim, then retry the same durable receipt once.
+      const { id, generation, bindingId } = receipt;
+      await pollServer(journal, profile, signal, { id, generation, bindingId });
+      await post(profile, 'report', receipt, signal);
+    } else if (receipt.status !== 'not_started' || ![404, 409].includes(error.status)) {
+      // Only a cancelled queue item can disappear before we send the prompt.
+      throw error;
+    }
   }
   journal.acknowledge(receipt.id, receipt.bindingId);
 }
@@ -238,7 +258,7 @@ export async function execute(journal, registration, job, signal, sessions, inte
       if (!sessionId && turn?.native) await turn.native.discard();
     }
   }
-  await deliver(journal, profile, receiptFor(outcome), signal);
+  await deliver(journal, registration, receiptFor(outcome), signal);
 }
 
 function connectionFailure(error) {
@@ -294,15 +314,7 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
     failures = 0;
   }
   async function poll(stop, executing) {
-    const entries = journal.repositories?.() ?? [];
-    const publishing = profile.git?.publish || entries.some(row => row.git.publish);
-    const nativeProjects = (journal.nativeProjects?.() ?? []).filter(row => nativeHarness(profile, row.harnessId));
-    const { job, refreshId, publication } = await post(profile, 'poll', {
-      ...(publishing && {canPublish:true}),
-      sharedProjects: true, sameProjectBindings: true, gitPool: gitPool(entries), nativeProjects,
-      ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
-      ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
-    }, stop);
+    const { job, refreshId, publication, publishing } = await pollServer(journal, profile, stop, executing);
     check(job === null || (job && typeof job === 'object' && !Array.isArray(job)), '轮询回执无效。');
     journal.heartbeat();
     if (!executing && !job && publishing && publication && !stop.aborted) {

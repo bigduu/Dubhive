@@ -65,6 +65,8 @@ async function fixture() {
       if (action === 'register') return Response.json({
         deviceId: randomUUID(), token: randomUUID(), projectId, projectName: '原项目',
       });
+      if (action === 'report' && body.status === 'stopped' && state.stale) return Response.json({}, { status: 409 });
+      if (action === 'poll' && body.executing) state.stale = false;
       if (action === 'poll' && body.executing && state.denied) return Response.json({}, { status: 403 });
       if (action === 'poll') return Response.json({ job: state.job });
       if (action === 'report' && body.status === 'completed') {
@@ -188,6 +190,25 @@ test('explicit loss of the physical registration interrupts the active session a
   assert.equal(stopped.bindingId, job.bindingId);
   assert.deepEqual(journal.pending(), []);
 }, 10000);
+
+test('pending stop synchronizes the original grant before retrying a refused receipt', async () => {
+  const { journal, job, reopen, requests, state } = await fixture();
+  const { id, generation, bindingId } = job;
+  const receipt = { id, generation, bindingId, claimId: journal.claim(job).claimId, status: 'stopped' };
+  journal.finish(receipt);
+  state.stale = true;
+  const cold = reopen(), controller = new AbortController();
+  await daemon(cold, cold.profile(), AbortSignal.any([controller.signal, AbortSignal.timeout(3000)]), {
+    log: message => assert.fail(message),
+    wait: async () => controller.abort(),
+  });
+  const calls = requests.filter(r => ['poll', 'report'].includes(r.action));
+  assert.deepEqual(calls.map(r => r.action), ['report', 'poll', 'report', 'poll']);
+  assert.deepEqual(calls[1].executing, { id, generation, bindingId });
+  assert.deepEqual(calls[1].nativeProjects, []);
+  assert.deepEqual(calls[2], { action: 'report', ...receipt });
+  assert.deepEqual(cold.pending(), []);
+});
 
 test('shared heartbeat, progress, interruption and durable report replay retain the original binding', async () => {
   const { requests, state, journal, profile, job, reopen } = await fixture();
