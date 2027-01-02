@@ -84,13 +84,27 @@ Workspace 默认安装并启用官方 Bamboo 插件。新配对的自动发现�
 | ZCode | 从官方 4.2.4 发行包提取 CLI 0.18.4，另装[社区 ACP 桥](https://github.com/william0wang/zcode-acp) | `zcode login --no-browser` |
 | Kimi Code | Kimi Code 2.12.0 独立程序 | `kimi login` |
 
-**登录授权**　工作空间管理员只能为本人配对且已开启托管的工作空间 Client 发起授权。选择已安装的执行端，点击「开始授权」。Qoder CLI 和 ZCode 在弹窗提供短时官方登录入口，Codex 和 Claude Code 由 Client 启动本机浏览器，需能使用该设备的图形桌面。每次请求最多 6 分钟。关闭弹窗可稍后查看，点击「取消授权」会中止本次请求。成功后自动检测，再选模型并创建智能体。Qoder 如已登录但无可用模型，请核对账号权限后重新检测。
+**登录授权**　工作空间管理员只能为本人配对且已开启托管的工作空间 Client 发起授权。选择已安装的执行端，点击「开始授权」。Qoder CLI、ZCode 和 Kimi Code 在弹窗提供短时官方登录入口，Codex 和 Claude Code 由 Client 启动本机浏览器，需能使用该设备的图形桌面。每次请求最多 6 分钟。关闭弹窗可稍后查看，点击「取消授权」会中止本次请求。成功后自动检测，再选模型并创建智能体。Qoder 如已登录但无可用模型，请核对账号权限后重新检测。
 
 授权链接仅临时保存在服务端内存，仅设备所有者可见。Client 使用独立目录完成登录并验证 ACP，授权撤销或超时后不采用本次账号。插件、Agent 和项目授权各自生效。更改账号不会将原生会话转给另一个账号。
 
-**本机模型**　管理员可以在 Codex 或 Claude Code 的专用账号目录中放置可选的 `.dubhive-model.json`，仅本人可读写（0600）。例如 `{"baseUrl":"http://127.0.0.1:63370/v1","model":"qwen-native"}`。此地址仅为示例，需由本机提供支持相应 Responses 或 Messages 接口的服务。仅支持无密钥的回环端点，停用或更改配置后旧会话不会转移。页面无法指定设备的服务地址。
+**模型与密钥**　管理员通过 HTTPS 或本机回环地址打开 DubHive，在「插件管理 → 接入 Client」选择本人托管的在线设备。插件需启用模型选择，执行端需由 Client 安装。点击「模型与密钥」，选服务商、Magpie 或自定义端点，填写模型 ID，再点「保存并检测」。Bamboo 通过 API 密钥或网关授权，当前托管版本没有单独的网页登录。
 
-**手动设置**　Bamboo、Kimi Code 与未升级的 Client 仍可使用终端。页面提供可复制的 `dubhive harnesses --login <插件 ID>`。在所选 Client 的终端执行，使用独立配置时加 `--profile` 和原配置名。示例为 `dubhive harnesses --login bamboo --base-url http://127.0.0.1:45987/v1 --model qwen-native`。服务地址来自设备所有者，密钥只在设备上输入。授权完成后点「重新检测」。可从 ACP 返回的模型中选择，或留空使用默认模型。
+| 执行端 | 自定义端点和 Magpie 需要的接口 | 其他选项 |
+| --- | --- | --- |
+| Bamboo | OpenAI Chat Completions | OpenAI、Anthropic、Google Gemini 预设 |
+| Kimi Code | OpenAI Chat Completions | Kimi 开放平台中国站预设 |
+| Codex | OpenAI Responses | 厂商网页登录 |
+| Claude Code | Anthropic Messages | 厂商网页登录 |
+| ZCode | OpenAI Chat Completions | 填写密钥时需要确认允许社区桥读取专用配置 |
+
+- **Magpie** 在所选 Client 上启动网关并开启对应接口。页面优先使用该设备公布的端口，缺省为 `http://127.0.0.1:3425/v1`，可修改端口。输入 Magpie 路由的模型 ID。网关开启鉴权时仅填写网关密钥，上游密钥留在 Magpie。
+- **自定义端点** 使用 HTTPS 域名和配套的 API 密钥。免密本机服务使用 `http://127.0.0.1:端口/v1`。远程 Client 的回环地址指向执行机。
+- **Qoder CLI** 的 [BYOK](https://docs.qoder.com/cli/custom-models) 由厂商账号和套餐决定，需在官方模型向导中配置。DubHive 仅支持此执行端的网页登录。
+
+浏览器将配置加密给当前 Client，服务端只在内存中短暂转发密文。模型 ID 可能随可用模型列表上报。密钥保存在执行机专用账号配置中，部分执行端使用仅本机用户可读写的明文文件。只向可信设备授权。检测会用独立目录初始化 ACP 会话，不提交模型提示词，也不保证模型额度可用。失败时保留当前账号。成功后，所有获准使用此 Client 上该执行端的智能体共享新配置，原生会话不能跨账号续接。项目授权不变。
+
+**手动设置**　未升级的 Client 可在执行机运行 `dubhive harnesses --login <插件 ID>`，独立配置加 `--profile` 和原配置名。完成后点「重新检测」。
 
 托管安装支持 Linux x64、arm64 与 macOS arm64，除 Bamboo 外也支持 macOS x64。Codex、Claude Code、Qoder 和 ZCode 请准备 Node.js 24。ZCode 还需 macOS 的 unzip 或 Linux 的 tar 与 xz。ZCode 的社区桥使用 plan 模式，可读取专用 ZCode 账号配置。Official 只标记 DubHive 维护的插件，未替第三方程序背书。仅接入可信设备，程序仍有操作系统用户的权限。
 
