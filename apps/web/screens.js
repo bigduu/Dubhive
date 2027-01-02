@@ -1,6 +1,7 @@
 import { preferencePage } from "./preferences.js"
 import { directory, inbox } from "./projects.js"
 import { activity, overview } from "./project-detail.js"
+import { workspacePlugins } from "./workspace-plugins.js"
 import { libraryPage } from "./library.js"
 import { notificationPage } from "./notifications.js"
 import { documentsPage } from "./workspace-documents.js"
@@ -23,7 +24,7 @@ import { projectGuide } from "./device-guide.js"
 // Only this layer imports page renderers. Menus, routing and access checks
 // can use the page catalog without loading another page's implementation.
 export const screens = {
-  directory, library:libraryPage, teams, squads:squadPage, statistics:statisticsPage,
+  directory, library:libraryPage, plugins:workspacePlugins, teams, squads:squadPage, statistics:statisticsPage,
   personal:personalPage, documents:(ctx,bar,extra)=>documentsPage(ctx,bar,extra.rail),
   notifications:notificationPage, triage:(ctx,bar,extra)=>triageList(ctx,extra.triageProject),
   inbox, work:renderWork, views:allViews, workflows:workspaceWorkflows,

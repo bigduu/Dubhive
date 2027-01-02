@@ -20,6 +20,7 @@ export const pages = {
   runtimes: resource("执行环境","device","资源"),
   librarySkills: resource("Skills","skill","资源"),
   mcp: resource("MCP","workflow","资源"),
+  plugins: team("插件管理","cube","管理",{admin:true,library:false,view:"plugins",viewOnly:true}),
   teams: team("成员与团队","group","管理",{admin:true,ownToolbar:false}),
   statistics: team("统计","levels","管理",{library:false,hub:"statistics",view:"statistics"}),
 
@@ -87,8 +88,8 @@ export function resolveView(params) {
 }
 
 export function pageReady(key,board) {
-  const { library, hub } = pages[key]
-  return (!board.view || board.view === pages[key].view) && (!library || board.library) && (!hub || board[hub])
+  const { library, hub, view, viewOnly } = pages[key]
+  return (board.view === view || !board.view && !viewOnly) && (!library || board.library) && (!hub || board[hub])
 }
 
 export function pageParams(key, params, url) {

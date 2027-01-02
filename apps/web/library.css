@@ -1,5 +1,5 @@
 /* Workspace resources use the shell's compact header and one scrolling table. */
-#page:is([data-view=agents],[data-view=myAgents],[data-view=runtimes],[data-view=librarySkills],[data-view=mcp]) {
+#page:is([data-view=agents],[data-view=myAgents],[data-view=runtimes],[data-view=librarySkills],[data-view=mcp],[data-view=plugins]) {
   padding: 0; container: library / inline-size;
 }
 #topbar .lib-filter { width: clamp(108px, 12vw, 185px); margin: 0 6px; }
@@ -123,6 +123,22 @@
 }
 .lib-scope .icon { margin-top: 3px; }
 .lib-scope .hint { margin-top: 4px; font-size: 12px; }
+.lib-table[data-resource=plugin] th:nth-child(2) { width: 142px; }
+.lib-table[data-resource=plugin] th:nth-child(4) { width: 100px; }
+.lib-table[data-resource=plugin] th:last-child { width: 122px; }
+.lib-table[data-resource=plugin] .quiet { min-height: 26px; padding: 4px 9px; font-size: 12px; }
+.plugin-editor :is(.hint, .choice small) { font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.plugin-editor .choice { padding-block: 10px; }
+.plugin-editor .choice small { margin-top: 3px; }
+.plugin-editor .dialog-body > .choice { padding: 0; }
+.plugin-permissions { border-top: 1px solid var(--line); padding-top: 17px; }
+.plugin-permissions h3 { font-size: 14px; margin-bottom: 3px; }
+.plugin-editor textarea, .plugin-local pre {
+  font: 12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.plugin-local { font-size: 13px; border-top: 1px solid var(--line); padding-top: 15px; }
+.plugin-local .hint { margin: 10px 0; }
+.plugin-local pre { padding: 12px; margin: 6px 0 0; background: var(--layer); border-radius: var(--radius-control); }
 @container library (max-width: 855px) {
   .lib-table[data-resource=bot] :is(td,th):is(:nth-child(5),:nth-child(3)) { display: none; }
   .lib-table th:first-child, .lib-table[data-resource=bot] th:first-child { width: 29%; }
@@ -132,6 +148,15 @@
   .lib-table :is(td,th):nth-child(3), .lib-table[data-resource=bot] :is(td,th):nth-child(4) { display: none; }
   .lib-table th:first-child, .lib-table[data-resource=bot] th:first-child { width: 40%; }
   .lib-table th:last-child { width: 41px; }
+}
+@container library (max-width: 720px) {
+  .lib-table[data-resource=plugin] :is(th,td):nth-child(3) { display: none; }
+  .lib-table[data-resource=plugin] th:first-child { width: auto; }
+}
+@container library (max-width: 570px) {
+  .lib-table[data-resource=plugin] :is(th,td):nth-child(2) { display: none; }
+  .lib-table[data-resource=plugin] th:last-child { width: 100px; }
+  .lib-table[data-resource=plugin] th:nth-child(4) { width: 76px; }
 }
 @container library (max-width: 420px) {
   .lib-table :is(td,th):nth-child(2) { display: none; }

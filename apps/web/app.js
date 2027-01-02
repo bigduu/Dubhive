@@ -288,12 +288,12 @@ function failed(error) {
     toast("工单不存在或你没有查看权限。")
     return refresh()
   }
-  if (error.status === 401 || ((state.projectId || state.board?.user) && [403, 404].includes(error.status))) {
+  if (error.status === 401 || ((state.projectId || state.board?.user || pages[state.tab].admin) && [403, 404].includes(error.status))) {
     const destination = state.tab
     reset()
     if (error.status !== 401 && pages[destination].detail) state.tab = destination
     chooseProject(null)
-    toast("登录或项目权限已变化，已清除原项目内容。")
+    toast(pages[destination].admin && error.status === 403 ? "此页面仅工作空间管理员可用。" : "登录或项目权限已变化，已清除原项目内容。")
     if (error.status !== 401) return refresh()
     login(false)
     return

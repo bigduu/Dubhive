@@ -8,7 +8,9 @@ const status = {
   unavailable: ["不可用", "请检查安装和执行权限"],
   missing: ["未安装", "请在设备上安装命令行工具"],
 }
-export const harnessState = item => status[item?.status] ?? status.unavailable
+export const harnessState = item => item?.pluginProblem
+  ? [item.pluginProblem, "请联系工作空间管理员核对插件配置"]
+  : status[item?.status] ?? status.unavailable
 export const authHint = "“可选”表示通过本机检测。账号授权与额度请在设备上确认。"
 
 // Devices registered before discovery exposed just one fixed execution target.
