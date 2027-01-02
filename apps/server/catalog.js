@@ -1,3 +1,4 @@
+import { pluginDevice } from './native-projects.js'
 import { documentIndex, privateScope } from './storage/knowledge.js'
 import { projectPins, readOnlyResources } from './storage/grant.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
@@ -61,7 +62,7 @@ export function createCatalog(db, store, access, projectSkills) {
           delete d.repositoryKey
         }
         if (hiddenDevices.has(d.id)) Object.assign(d,{skills:[],mcp:[]})
-        return { ...d, clientGroup:clientGroups.get(d.id), ...runtimePresence(stamp) }
+        return { ...pluginDevice(d,manage), clientGroup:clientGroups.get(d.id), ...runtimePresence(stamp) }
       }),
       bots,
       projectSkills: projectSkills(project).filter(s=>!hiddenSkills.has(s.id)).map(s=>imported.has(s.id) ? {...s,shared:true,botOnly:imported.get(s.id)==='bot'} : readOnly.has(s.id) ? {...s,canEdit:false} : s),

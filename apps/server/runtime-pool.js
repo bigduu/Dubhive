@@ -1,6 +1,7 @@
+import { nativeInventory, nativeStatus } from './native-projects.js'
 import { jobKind } from './job-kind.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
-import { check, current } from './data.js'
+import { check, current, id } from './data.js'
 import { runtimeBindings } from './storage/runtime.js'
 
 function eligible({ legacy, device, project }, home, poll) {
@@ -11,8 +12,11 @@ function eligible({ legacy, device, project }, home, poll) {
 
 function attachBinding(scope, result) {
   const { job } = result
-  if (!job || scope.legacy) return result
+  if (!job) return result
   const { device } = scope
+  const key = device.nativeBindings?.[job.harnessId]
+  if (key && !job.revoked) job.nativeProjectKey = key
+  if (scope.legacy) return result
   if (job.git) {
     check(device.repositoryKey && !device.repositoryUnavailable &&
       device.git?.repository === job.git.repository && device.git.base === job.git.base,
@@ -102,22 +106,39 @@ export function runtimePool(db, store, client) {
     }
     if (op === 'poll' && !eligible(scope, auth.project, body)) return { job:null }
     if (op === 'start') {
+      const plugin = body.harnessId ?? scope.device.defaultHarnessId
+      current(body.nativeProjectKey,scope.device.nativeBindings?.[plugin])
       check(scope.legacy || auth.device.sharedProjects, '当前 Client 不支持隔离工作目录。',403)
       check(!active.some(s => s !== scope && bindings.busy(s)), '该机器正在处理其他项目。',409)
     }
     return invoke(scope)
   }
 
-  function sync(d) {
-    if (d.revoked) return
+  function sync(d, advertised, changed) {
+    if (d.revoked) return []
+    const inventory = nativeInventory(d,advertised)
+    const affected = new Set()
     for (const {project,device:target,legacy,enabled} of bindings.forDevice(d)) {
       if (!enabled) continue
+      const nativeProjects = inventory.filter(row => row.projectId === project)
+        .map(({ harnessId, key, name }) => ({ harnessId, key, name }))
+      if (!changed && JSON.stringify(target.nativeProjects ?? []) === JSON.stringify(nativeProjects)) continue
       // Discovery updates launcher availability, never project-local Skill
       // grants, MCP grants, the bound workspace, or revocation state.
       const {defaultHarnessId,harnesses,supportsMcp,sharedProjects,supportsRefresh,refreshId,refreshRequestedAt,refreshedAt}=d
-      store.put(project,'device',{...target,defaultHarnessId,harnesses,supportsMcp,
-        ...(legacy && {sharedProjects,supportsRefresh,refreshId,refreshRequestedAt,refreshedAt})})
+      const next = {...target,defaultHarnessId,harnesses,supportsMcp,
+        ...(legacy && {sharedProjects,supportsRefresh,refreshId,refreshRequestedAt,refreshedAt})}
+      if (nativeProjects.length || target.nativeProjects) next.nativeProjects = nativeProjects
+      for (const plugin of Object.keys(target.nativeBindings ?? {})) {
+        const previous = target.harnesses?.find(h => h.id === plugin)
+        const current = harnesses?.find(h => h.id === plugin)
+        if (nativeStatus(target,previous).bound && !nativeStatus(next,current).bound)
+          next.nativeVersions = { ...next.nativeVersions, [plugin]:id() }
+      }
+      store.put(project,'device',next)
+      affected.add(project)
     }
+    return affected
   }
   return {route,sync,direct:bindings.direct}
 }

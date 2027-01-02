@@ -24,6 +24,7 @@ export function dispatchBindings(store, { allowed, resolveWorkflow, lookupWorkfl
     return { botId: bot.id, botRevision: bot.revision, botName: bot.name,
       deviceId: device.id, deviceName: device.name, harness: selected.name,
       ...(selected.id && { harnessId: selected.id }),
+      ...(selected.nativeVersion && { nativeVersion:selected.nativeVersion }),
       ...(device.machine && { machine: device.machine }),
       ...(device.checkoutId && {checkoutId:device.checkoutId}),
       ...(device.git && { gitTransport: device.git.transport ?? 'local' }) }
@@ -33,6 +34,7 @@ export function dispatchBindings(store, { allowed, resolveWorkflow, lookupWorkfl
     const target = binding(p, step, actor, repo)
     current(target.deviceId, step.deviceId)
     current(target.checkoutId,step.checkoutId)
+    current(target.nativeVersion,step.nativeVersion)
     current(target.harness, step.harness)
     if (step.harnessId) current(target.harnessId, step.harnessId)
     return target
@@ -73,7 +75,7 @@ export function dispatchBindings(store, { allowed, resolveWorkflow, lookupWorkfl
       if (bound.revoked) return '所选执行设备已停用。'
       if (bound.repositoryUnavailable || step.checkoutId !== bound.checkoutId)
         return '项目仓库授权已变化，请重新确认工作流。'
-      if (harnessChanged(bound,flow ? {...step,mcp:bot.mcp} : a)) return '绑定的执行端不可用或能力已变化，请重新确认。'
+      if (harnessChanged(bound,flow ? {...step,mcp:bot.mcp,modelId:bot.modelId} : a)) return '绑定的执行端不可用或能力已变化，请重新确认。'
     }
     if (flow) {
       try {

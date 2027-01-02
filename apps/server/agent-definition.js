@@ -60,17 +60,19 @@ export function agentStarters(value, draft = false) {
 }
 
 export function defineBot(access,board,prior,data,device,resolve) {
+  check(!['nativeProjectId','nativeProjectKey','nativeBindings'].some(key => key in data),
+    '原生项目只能在项目的设备设置中绑定。')
   if (prior) current(prior.revision, data.revision)
   const entry = { id: prior?.id ?? id(), revision: (prior?.revision ?? 0) + 1, updatedAt: now() }
   check(!device?.botOnly,'此运行时只供已授权智能体使用。',403)
   check(!device?.revoked, '该设备已停用。', 409)
   const harnessId = data.harnessId ?? (device && prior?.deviceId === device.id ? prior.harnessId : undefined)
-  const selected = selectHarness(device, { harnessId, mcp: data.mcp })
   const description = data.description === undefined ? prior?.description ?? '' : data.description
   check(typeof description === 'string', '请填写智能体简介或留空。')
   const pins = data.projectSkills === undefined ? prior?.projectSkills : data.projectSkills
   const modelId = field(data.modelId === undefined ? prior?.modelId : data.modelId, 'ACP 模型 ID', 120, true)
   check(!/\s/.test(modelId), '模型 ID 请勿包含空白字符。')
+  const selected = selectHarness(device, { harnessId, modelId, mcp:data.mcp }, { configuring:true })
   const projectSkills = resolve(pins).map(({id,revision})=>({id,revision}))
   return { ...entry, ...agentAvatar(data.avatar === undefined ? prior?.avatar : data.avatar), deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
     ...invocationPolicy(access, board, prior, data.access),

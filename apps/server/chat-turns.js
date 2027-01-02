@@ -24,7 +24,8 @@ export function chatTurns(db, store, { own, paused, openTickets }) {
 
   function matches(chat, { bot, device, harness, chatRevision }) {
     return chat.botId === bot.id && chat.botRevision === bot.revision && chat.chatRevision === chatRevision &&
-      chat.deviceId === device.id && chat.harness === harness.name && chat.harnessId === harness.id
+      chat.deviceId === device.id && chat.harness === harness.name && chat.harnessId === harness.id &&
+      chat.nativeVersion === harness.nativeVersion
   }
 
   function authorized(p, chat) {
@@ -39,7 +40,8 @@ export function chatTurns(db, store, { own, paused, openTickets }) {
     const selected = target(p, actor, input.botId)
     const { bot, device, harness, chatRevision } = selected
     current(bot.revision, input.botRevision)
-    const binding = { botId:bot.id, botRevision:bot.revision, deviceId:device.id, harness:harness.name, harnessId:harness.id, chatRevision }
+    const binding = { botId:bot.id, botRevision:bot.revision, deviceId:device.id, harness:harness.name, harnessId:harness.id, chatRevision,
+      ...(harness.nativeVersion && {nativeVersion:harness.nativeVersion}) }
     const at = now()
     const chat = input.chatId ? own(p, actor, input.chatId) : {
       id:id(), actor, title:[...message.replace(/\s+/g, ' ')].slice(0, 60).join(''), pinned:false, archived:false,

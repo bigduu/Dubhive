@@ -24,11 +24,11 @@ export function clientCommands({ registry, registered, pool, repos, tick, rechec
 
     if (original) tick(original.project)
     event.projects = repos.refresh(auth.device.id, body.gitPool)
+    const changed = registry.refresh(auth, body)
+    const affected = pool.sync(auth.device,body.nativeProjects,changed)
+    event.projects = [...new Set([...event.projects,...affected])]
     for (const p of event.projects) recheck(p)
-    if (registry.refresh(auth, body)) {
-      pool.sync(auth.device)
-      if (original) Object.assign(event, { project: original.project, action })
-    }
+    if (changed && original) Object.assign(event, { project: original.project, action })
     const result = pool.route(action, auth, body, event)
     if (body.executing || result.job) return result
     if (body.canPublish === true) {

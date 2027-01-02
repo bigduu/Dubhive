@@ -49,6 +49,8 @@ export function agentLibrary(db, store, { allowed, eligible, byResource, revokeA
       bot.useReceipts=receipts.sort()
     }
     if (bot.workspaceShared || bot.allowChat) {
+      const plugin = device?.harnesses?.find(h => h.id === bot.harnessId)
+      check(plugin?.capabilities?.nativeProject !== 'required','此插件需要绑定项目，无法用于工作空间派工或对话。',409)
       check(bot.access.mode!=='private','仅自己可用的智能体不能共享到工作空间。')
       check(device?.sharedProjects,'请先绑定支持隔离工作目录的 Client。',409)
     }

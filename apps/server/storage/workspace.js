@@ -86,6 +86,7 @@ export function workspaceStore(db) {
 
 export function workspaceProjections(db) {
   const agents = `SELECT b.body,b.owner,u.name ownerName,u.disabled,c.binding,d.id device,
+      json_extract(d.body,'$.harnesses') harnesses, json_extract(d.body,'$.defaultHarnessId') defaultHarnessId,
       json_extract(d.body,'$.sharedProjects') isolated, json_extract(d.body,'$.revoked') revoked
     FROM workspace_resources b JOIN access_users u ON u.id=b.owner
     LEFT JOIN workspace_resources d ON d.id=json_extract(b.body,'$.deviceId') AND (d.owner=b.owner OR json_type(b.body,'$.useReceipts')='array') AND d.kind='runtime'
@@ -95,12 +96,13 @@ export function workspaceProjections(db) {
     FROM workspace_chat_bindings c JOIN workspace_resources d ON d.id=c.device AND d.owner=c.owner AND d.kind='runtime'
     JOIN access_users u ON u.id=d.owner`
   const pinned = db.query("SELECT 1 FROM workspace_resources WHERE id=? AND owner=? AND kind='skill'")
+  const agentRow = row => row && { ...resourceRow(row), harnesses:JSON.parse(row.harnesses ?? '[]') }
   const agent=db.query(agents+' AND b.id=?')
   const device=db.query(devices+' WHERE c.binding=?')
   return {
     ownsSkill:(key,owner)=>!!pinned.get(key,owner),
-    agent:key=>resourceRow(agent.get(key)),
-    agents:()=>db.query(agents+' ORDER BY b.rowid').all().map(resourceRow),
+    agent:key=>agentRow(agent.get(key)),
+    agents:()=>db.query(agents+' ORDER BY b.rowid').all().map(agentRow),
     device:key=>resourceRow(device.get(key)),
     devices:()=>db.query(devices).all().map(resourceRow),
   }

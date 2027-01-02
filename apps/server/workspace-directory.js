@@ -1,3 +1,4 @@
+import { pluginDevice } from './native-projects.js'
 import { agentActivity, ownedResources, listedMember, visibleGrants, skillSummary } from './storage/workspace-directory.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { runtimeOnline, runtimePresence, runtimeSeen } from './storage/runtime.js'
@@ -61,14 +62,14 @@ export function directory(db,store,access,{projects,user,users},agent) {
     if (body.revoked) continue
     if (row.kind==='runtime') {
       Object.assign(body,runtimePresence(row.seen))
-      result.devices.push(body)
+      result.devices.push(pluginDevice(body))
     } else if (row.kind==='skill') result.projectSkills.push(body)
     else if (row.kind==='bot') result.bots.push(body)
     resources.set(row.id,row)
   }
   for (const [key,r] of store.resources.use.forMember(user.id)) {
     resources.set(key,r)
-    if (r.kind==='runtime') result.devices.push({...r.body,borrowed:true})
+    if (r.kind==='runtime') result.devices.push({...pluginDevice(r.body),borrowed:true})
     if (r.kind==='skill') result.projectSkills.push({...r.body,borrowed:true})
   }
   // The editor must preserve existing settings without exposing a directory

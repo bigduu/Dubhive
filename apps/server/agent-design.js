@@ -8,7 +8,7 @@ import { chatJobId } from './job-kind.js'
 // A first agent has no bot yet. Use a private, disposable ACP turn directly
 // on the selected runtime, with no conversation, ticket or tool grants.
 export function agentDesign(db, store, allowed, paused) {
-  function target(p, actor, runtimeId, harnessId) {
+  function target(p, actor, runtimeId, harnessId, modelId) {
     let deviceId = runtimeId, receipt
     if (p === WORKSPACE_SCOPE) {
       const {device, receipts} = store.resources.use.bind(actor, {deviceId:runtimeId})
@@ -20,19 +20,19 @@ export function agentDesign(db, store, allowed, paused) {
     }
     const device = store.get(p,'device',deviceId)
     check(!device.revoked && !device.botOnly && !device.git, '运行时不可用。', 409)
-    const harness = selectHarness(device,{harnessId})
-    return {deviceId, receipt, harness:harness.name, harnessId:harness.id}
+    const harness = selectHarness(device,{harnessId,modelId})
+    return {deviceId, receipt, harness:harness.name, harnessId:harness.id, nativeVersion:harness.nativeVersion}
   }
   function authorized(p, turn) {
-    const selected = target(p,turn.actor,turn.design.runtimeId,turn.harnessId)
-    return selected.receipt === turn.receipt && selected.deviceId === turn.deviceId &&
+    const selected = target(p,turn.actor,turn.design.runtimeId,turn.harnessId,turn.design.modelId)
+    return selected.nativeVersion === turn.nativeVersion && selected.receipt === turn.receipt && selected.deviceId === turn.deviceId &&
       selected.harnessId === turn.harnessId && selected.harness === turn.harness
   }
   function start(p, actor, data) {
     check(!paused(p), '当前范围已暂停接单。', 409)
     if (data.actorId) current(actor,data.actorId)
     const runtimeId = field(data.deviceId,'运行时')
-    const selected = target(p,actor,runtimeId,data.harnessId)
+    const selected = target(p,actor,runtimeId,data.harnessId,data.modelId)
     check(runtimeOnline(runtimeSeen(db,p).get(selected.deviceId)), '执行设备离线，请连接后重试。', 409)
     const goal = field(data.goal,'职责要求',3000)
     const modelId = field(data.modelId,'ACP 模型 ID',120,true)

@@ -1,3 +1,4 @@
+import { nativeStatus } from './native-projects.js'
 import { check, current, distinct, field, list } from './data.js'
 import { HARNESS_IDS, isHarnessEntry, publicHarness, readyHarness } from '../../packages/harness-wire.js'
 
@@ -36,14 +37,25 @@ function available(device, id) {
   return readyHarness(device, id)
 }
 
-export function selectHarness(device, binding) {
+export function selectHarness(device, binding, { configuring = false } = {}) {
   const selected = available(device, binding.harnessId)
   check(selected, '此设备上的执行端不可用，请检查登录、安装和绑定。', 409)
   check(!binding.mcp?.length || selected.supportsMcp, '所选执行端不支持按会话附加 MCP。', 409)
-  return selected
+  check(!binding.modelId || selected.capabilities?.model !== false, '所选插件不支持模型配置。',409)
+  if (configuring) return selected
+  const { unavailable, version } = nativeStatus(device, selected)
+  check(!unavailable, '原生项目授权不可用，请项目管理员确认插件绑定。',409)
+  return version ? { ...selected, nativeVersion:version } : selected
+}
+
+export function nativeChanged(device, job) {
+  const plugin = available(device,job.harnessId)
+  const status = nativeStatus(device,plugin ?? {id:job.harnessId})
+  return status.unavailable || job.nativeVersion !== status.version
 }
 
 export function harnessChanged(device, assignment) {
   const selected = available(device, assignment.harnessId)
-  return !selected || selected.name !== assignment.harness || (assignment.mcp?.length > 0 && !selected.supportsMcp)
+  return !selected || nativeChanged(device,assignment) || selected.name !== assignment.harness ||
+    (assignment.modelId && selected.capabilities?.model === false) || (assignment.mcp?.length > 0 && !selected.supportsMcp)
 }

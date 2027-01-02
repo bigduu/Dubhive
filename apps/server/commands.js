@@ -1,3 +1,4 @@
+import { configureNative } from './native-projects.js'
 import { check } from './data.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { commandContext } from './workspace-context.js'
@@ -59,6 +60,11 @@ export function scopedCommands({ chatCommand, projectDocument, repos, recheck, l
     }
     Object.assign(event, { project: p, action: route })
     if (route === 'knowledge' || route.startsWith('knowledge/')) return projectDocument(scope,route,body)
+    if (route === 'native-projects') {
+      const result = configureNative(store,scope,body)
+      recheck(p)
+      return result
+    }
     if (route === 'repositories') {
       const repo=repos.save(scope,body)
       recheck(p)

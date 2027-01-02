@@ -2,7 +2,8 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
-const durable = process.argv[2] === 'resumable' || process.argv[5] === 'resumable';
+const projects = process.argv[2] === 'native-project';
+const durable = projects || process.argv[2] === 'resumable' || process.argv[5] === 'resumable';
 const saved = process.env.HOME + '/native-session';
 const sessionId = durable && existsSync(saved) ? readFileSync(saved, 'utf8') : crypto.randomUUID();
 // Delivery tests keep scripted replies and traces outside the clean checkout.
@@ -19,14 +20,15 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method === 'initialize') {
     const name = process.argv[2] === 'acp' ? 'bamboo' : 'fixture';
     send({ id, result: { protocolVersion: 1, agentInfo: { name, version: '1' },
-      ...(durable && { agentCapabilities: { sessionCapabilities: { resume: {} } } }) } });
+      ...(durable && { agentCapabilities: { sessionCapabilities: { resume: {} },
+        ...(projects && { _meta: { dubhive: { nativeProject:'required', model:false } } }) } }) } });
   } else if (method === 'session/new') {
     if (durable) writeFileSync(saved, sessionId, { flag: 'wx', mode: 0o600 });
     if (mode === 'login') send({ id, error: { code: -32000, message: 'private diagnostic' } });
-    else send({ id, result: { sessionId } });
+    else send({ id, result: { sessionId, ...(projects && { _meta:message.params._meta }) } });
   } else if (method === 'session/resume') {
     if (durable && sessionId === message.params.sessionId && message.params.cwd === process.cwd()) {
-      send({ id, result: {} });
+      send({ id, result: projects ? { _meta:message.params._meta } : {} });
     } else send({ id, error: { code: -32002, message: 'session not found' } });
   } else if (method === 'session/prompt') {
     if (mode === 'lost') process.exit(0);
