@@ -1,6 +1,6 @@
 import { button, h, icon, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
-import { properties, chatPanel } from "./projects.js"
+import { properties, chatPanel } from "./project-detail.js"
 import { projectLinks, canOpen } from "./pages.js"
 import { navigation } from "./shell.js"
 import { agents } from "./live.js"

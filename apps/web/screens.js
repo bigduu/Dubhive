@@ -1,5 +1,6 @@
 import { preferencePage } from "./preferences.js"
-import { activity, directory, inbox, overview } from "./projects.js"
+import { directory, inbox } from "./projects.js"
+import { activity, overview } from "./project-detail.js"
 import { libraryPage } from "./library.js"
 import { notificationPage } from "./notifications.js"
 import { documentsPage } from "./workspace-documents.js"

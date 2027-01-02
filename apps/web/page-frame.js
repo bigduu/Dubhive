@@ -1,6 +1,6 @@
 import { button, h, hint, icon, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
-import { properties } from "./projects.js"
+import { properties } from "./project-detail.js"
 import { projectAside, projectHeader } from "./project-frame.js"
 import { pages, workspaceTabs, canOpen } from "./pages.js"
 import { screens } from "./screens.js"

@@ -1,15 +1,13 @@
 import { inlineText } from "./inline-text.js"
-import { avatar, button, h, icon } from "./ui.js"
+import { button, h, icon } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
-import { states, priorities, phase, priority, lead } from "./project-display.js"
+import { profileCommand } from "./project-model.js"
+import { fieldMenu, fieldNames } from "./project-form.js"
+import { phase, priority, lead } from "./project-display.js"
 
 // The revision and all the fields come from the same snapshot the user saw.
 function update(ctx, key, value, after) {
-  const { projectId, projects, profiles, overview } = ctx.board
-  const { name } = projects.find(p => p.id === projectId)
-  const { status, priority, revision, leadId, startDate, targetDate } = profiles[projectId]
-  const data = { name, overview, revision, status, priority, leadId, startDate, targetDate, [key]: value }
-  return ctx.save({ path: "profile", data, success: "项目已更新", after })
+  return ctx.save({ ...profileCommand(ctx.board, { [key]: value }), after })
 }
 
 export function projectText(ctx, key, heading = "h1") {
@@ -27,44 +25,11 @@ export function projectText(ctx, key, heading = "h1") {
   })
 }
 
-export function calendar(key, profile, label, set) {
-  const start = key === "startDate"
-  const input = h("input", { type: "date", name: key, "aria-label": label, value: profile[key],
-    min: (!start && profile.startDate) || "0001-01-01", max: (start && profile.targetDate) || "9999-12-31" })
-  const apply = () => { if (input.reportValidity()) set(input.value || null) }
-  input.onkeydown = event => {
-    if (event.key === "Enter") { event.preventDefault(); apply() }
-  }
-  return h("div", "date-picker", input, h("div", "row",
-    button("清除", null, () => set(null), "quiet"), button("应用", null, apply, "primary")))
-}
-
-export function choices(key, profile, candidates, set) {
-  const people = key === "leadId"
-  const entries = people ? [[null, "未指定"], ...candidates.map(p => [p.id, p.name])]
-    : Object.entries(key === "status" ? states : priorities)
-  const menu = h("div", "profile-options", entries.map(([id, name]) => {
-    const selected = profile[key] === id
-    const item = button([people && id && avatar({ id, name }), h("span", "truncate grow", name),
-      selected && icon("check")], null, () => set(id), "profile-option")
-    item.setAttribute("aria-pressed", selected)
-    return item
-  }))
-  menu.onkeydown = event => {
-    if (!["ArrowUp", "ArrowDown"].includes(event.key)) return
-    event.preventDefault()
-    const next = event.key === "ArrowDown"
-    const target = next ? event.target.nextElementSibling || menu.firstChild : event.target.previousElementSibling || menu.lastChild
-    target.focus()
-  }
-  return menu
-}
-
 export function projectField(ctx, key, compact = false) {
   const { board: b } = ctx
   const profile = b.profiles[b.projectId]
   const value = profile[key]
-  const label = { status: "状态", priority: "优先级", leadId: "负责人", startDate: "开始日期", targetDate: "目标日期" }[key]
+  const label = fieldNames[key]
   const date = key.endsWith("Date")
   const content = date ? h("span", "target-date", icon("calendar"),
     h("span", value ? "" : "hint", value || (compact ? label : "未设置")))
@@ -84,12 +49,12 @@ export function projectField(ctx, key, compact = false) {
       trigger.disabled = false
       ctx.refresh()
     }
-    const menu = date ? calendar(key, profile, label, set) : choices(key, profile, b.leadCandidates, set)
+    const menu = fieldMenu(key, profile, b.leadCandidates, set)
     const wrap = popup(trigger, menu, "end")
     wrap.onkeydown = event => { if (event.key === "Escape" && !menu.hidden) event.preventDefault() }
     const toggle = trigger.onclick
     trigger.onclick = () => {
-      if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
+      if (ctx.guardEditor()) return
       toggle()
       if (!menu.hidden) menu.querySelector("[aria-pressed=true]")?.focus()
     }

@@ -56,6 +56,10 @@ export function bindings(board, { includeRestricted = false } = {}) {
   return result
 }
 
+export function projectChatAgents(board) {
+  return [...bindings(board).values()].filter(b => !b.device.git)
+}
+
 export function inventory(device) {
   if (!device.harnesses) return null
   const count = device.harnesses.filter(item => item.status === "ready").length

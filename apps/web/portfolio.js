@@ -1,9 +1,7 @@
 import { avatar, button, h, icon, tool } from "./ui.js"
-import { calendar, choices } from "./project-profile.js"
+import { projectForm, fieldMenu, fieldNames as fields } from "./project-form.js"
 import { phase, priority, priorities, states } from "./project-display.js"
-import { projectForm } from "./onboarding.js"
 
-const fields = { status: "状态", priority: "优先级", leadId: "负责人", targetDate: "目标日期" }
 const shortDate = date => date.slice(0, 4) === String(new Date().getFullYear())
   ? Number(date.slice(5, 7)) + "月" + Number(date.slice(8)) + "日" : date.replaceAll("-", ".")
 
@@ -69,7 +67,7 @@ export function cardField(ctx, id, key, label, child) {
       trigger.focus({ preventScroll: true })
       edit(ctx, id, key, value)
     }
-    const menu = key === "targetDate" ? calendar(key, profile, fields[key], commit) : choices(key, profile, candidates, commit)
+    const menu = fieldMenu(key, profile, candidates, commit)
     pick(trigger, menu)
   }
   return trigger

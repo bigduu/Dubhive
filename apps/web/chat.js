@@ -2,7 +2,7 @@ import { contextRoot, projectLabel } from "./workspace-context.js"
 import { avatar, button, field, h, hint, icon, stamp, submit, tool, warning } from "./ui.js"
 import { picker as agentPicker } from "./picker.js"
 import { proposal } from "./agent-builder.js"
-import { bindings } from "./harnesses.js"
+import { projectChatAgents } from "./harnesses.js"
 import { execution } from "./live.js"
 import { code } from "./ticket-code.js"
 import { receipt } from "./command.js"
@@ -153,10 +153,6 @@ function conversation(ctx, chat, state) {
       button("重新加载", "refresh", () => ctx.refresh(true))))
   })
   return host
-}
-
-export function projectChatAgents(board) {
-  return [...bindings(board).values()].filter(b => !b.device.git)
 }
 
 export function chatPage(ctx) {

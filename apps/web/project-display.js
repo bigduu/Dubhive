@@ -1,4 +1,11 @@
-import { avatar, h } from "./ui.js"
+import { avatar, h, icon } from "./ui.js"
+import { unscoped } from "./workspace-context.js"
+
+export function mark(item) {
+  const el = avatar(item, "project-mark")
+  el.replaceChildren(icon(unscoped(item.id) ? "inbox" : "cube"))
+  return el
+}
 
 export const states = { planned: "计划中", in_progress: "进行中", paused: "已暂停", completed: "已完成", cancelled: "已取消" }
 export const priorities = { none: "未设置", urgent: "紧急", high: "高", medium: "中", low: "低" }
