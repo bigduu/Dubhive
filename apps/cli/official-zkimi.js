@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { chmod, lstat, mkdir, readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -30,12 +30,30 @@ const zcode = {
   'linux-x64':['8011443a4128d26c1624fe89f30705853114da752d60c1dc36c7b07cdd086599',80516],
 };
 const cliHash = '7da17e0bda9fbe01430daaf5309230af15db60b91345c7dd3dbd0e195cd6f47c';
+const providerHash = 'bd0b3af1bff95a8ed45e6115d1de27335370e0ef4e8d253e867c7aa21b74b429';
+const providerFile = 'provider/zcode-builtin.json';
 // The explicit ACP bridge is a community package. Omit the optional
 // keyring binding and use only the isolated Client profile.
 const bridge = ['zcode-acp-server','@agentclientprotocol/sdk','ws','zod'];
 
 function fail(code) {
   throw Object.assign(new Error(code), {code});
+}
+
+// ZCode needs a durable local credential store on headless Clients. Keep the
+// key outside the session and provider directories, including on re-login.
+export async function zcodeAccountKey(accountRoot) {
+  const account = await privateDirectory(accountRoot);
+  const file = join(accountRoot,'zcode-credential-key');
+  try {
+    await writeFile(file,randomBytes(32).toString('hex'),{flag:'wx',mode:0o600});
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+  const info = await lstat(file);
+  if (!info.isFile() || info.nlink !== 1 || info.mode & 0o077 || info.size !== 64 ||
+      info.uid !== process.getuid() || await privateDirectory(accountRoot) !== account) fail('conflict');
+  return file;
 }
 
 async function kimiBinary(signal) {
@@ -54,15 +72,24 @@ async function zcodeBinary(directory,signal) {
   if (sha256(payload) !== hash) fail('install_failed');
   const archive = join(directory,'release');
   await writeFile(archive,payload.subarray(offset ?? 0),{flag:'wx',mode:0o600,signal});
-  const args = offset
-    ? ['-xJOf',archive,'./opt/ZCode/resources/glm/zcode.cjs']
-    : ['-p',archive,'ZCode.app/Contents/Resources/glm/zcode.cjs'];
-  try {
+  async function extract(name) {
+    const args = offset
+      ? ['-xJOf',archive,'./opt/ZCode/resources/'+name]
+      : ['-p',archive,'ZCode.app/Contents/Resources/'+name];
     const {stdout} = await exec(offset ? '/usr/bin/tar' : '/usr/bin/unzip',args,{
       cwd:directory, env:{PATH:'/usr/bin:/bin'}, signal, timeout:60000,
       encoding:'buffer', maxBuffer:18 * 1024 * 1024,
     });
     return stdout;
+  }
+  try {
+    // The standalone CLI resolves the official provider catalog relative
+    // to its script. An ACP handshake alone never loads the catalog.
+    const catalog = await extract('config/'+providerFile);
+    if (sha256(catalog) !== providerHash) fail('install_failed');
+    await mkdir(join(directory,'provider'),{mode:0o700});
+    await writeFile(join(directory,providerFile),catalog,{flag:'wx',mode:0o600,signal});
+    return await extract('glm/zcode.cjs');
   } finally {
     await unlink(archive);
   }
@@ -90,6 +117,13 @@ export async function zKimiLauncher({pluginId,directory,install,signal = AbortSi
     if (isKimi) {
       result = {command,args:['acp'],login:{command,args:['login']}};
     } else {
+      const provider = join(directory,'provider');
+      await privateDirectory(provider);
+      const catalog = join(directory,providerFile);
+      const metadata = await lstat(catalog);
+      if (!metadata.isFile() || metadata.nlink !== 1 || metadata.mode & 0o022 ||
+          metadata.size > 1024 * 1024 || (await readdir(provider)).length !== 1 ||
+          sha256(await readFile(catalog,{signal})) !== providerHash) fail('conflict');
       const dir = join(directory,'bridge');
       if (install) await mkdir(dir,{mode:0o700});
       await privateDirectory(dir);
@@ -100,7 +134,7 @@ export async function zKimiLauncher({pluginId,directory,install,signal = AbortSi
         login:{command,args:['login','--no-browser']}};
     }
     const names = await readdir(directory);
-    if (names.length !== (isKimi ? 1 : 2) || await privateDirectory(directory) !== identity) fail('conflict');
+    if (names.length !== (isKimi ? 1 : 3) || await privateDirectory(directory) !== identity) fail('conflict');
     return result;
   } catch (error) {
     if (error.code === 'conflict' || error.code === 'missing_dependency') throw error;

@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { probeAcp } from '../packages/acp/index.js';
 import { privateDirectory } from '../packages/acp/session-home.js';
-import { zKimiLauncher } from '../apps/cli/official-zkimi.js';
+import { zcodeAccountKey, zKimiLauncher } from '../apps/cli/official-zkimi.js';
 
 function fixture() {
   const directory = realpathSync(mkdtempSync(join(tmpdir(),'dubhive-zkimi-')));
@@ -19,6 +19,31 @@ test('official binary installer refuses an unknown agent or operation before dow
   for (const [pluginId, install] of [['x-kimi',true],['zcode','yes'],['kimi',undefined]]) {
     await expect(zKimiLauncher({pluginId, directory:f.directory, install})).rejects.toMatchObject({code:'unsupported'});
   }
+});
+
+test('ZCode keeps one private credential key per account and refuses unsafe replacements', async () => {
+  using first = fixture();
+  using second = fixture();
+  const file = await zcodeAccountKey(first.directory);
+  expect(file).toBe(join(first.directory,'zcode-credential-key'));
+  expect(lstatSync(file).mode & 0o777).toBe(0o600);
+  const original = readFileSync(file);
+  expect(original.length).toBe(64);
+  expect(readFileSync(await zcodeAccountKey(first.directory)).equals(original)).toBe(true);
+  const other = await zcodeAccountKey(second.directory);
+  expect(readFileSync(other).equals(original)).toBe(false);
+  const rejected = () => expect(zcodeAccountKey(first.directory)).rejects.toMatchObject({code:'conflict'});
+  chmodSync(file,0o644);
+  await rejected();
+  rmSync(file);
+  symlinkSync(other,file);
+  await rejected();
+  rmSync(file);
+  linkSync(other,file);
+  await rejected();
+  rmSync(file);
+  writeFileSync(file,'',{mode:0o600});
+  await rejected();
 });
 
 for (const pluginId of ['kimi','zcode']) {
@@ -57,6 +82,15 @@ for (const pluginId of ['kimi','zcode']) {
     const session = probeAcp(client,workspace.directory,{verifySession:true,timeoutMs:20000});
     if (pluginId === 'kimi') await expect(session).rejects.toMatchObject({code:'ACP_AUTH'});
     else expect((await session).name).toBe(result.name);
+    if (pluginId === 'zcode') {
+      const catalog = join(directory,'provider/zcode-builtin.json');
+      const bytes = readFileSync(catalog);
+      rmSync(catalog);
+      await expect(zKimiLauncher({pluginId,directory,install:false})).rejects.toMatchObject({code:'conflict'});
+      writeFileSync(catalog,'{}',{mode:0o600});
+      await expect(zKimiLauncher({pluginId,directory,install:false})).rejects.toMatchObject({code:'conflict'});
+      writeFileSync(catalog,bytes);
+    }
     writeFileSync(join(directory,'unexpected.js'),'');
     await expect(zKimiLauncher({pluginId,directory,install:false})).rejects.toMatchObject({code:'conflict'});
   },190000);
