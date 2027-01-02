@@ -1,6 +1,6 @@
 import { avatar, badge, block, button, field, h, hint, icon, listRow, stamp, submit, tool, warning } from "./ui.js"
 import { projectLabel } from "./workspace-context.js"
-import { picker } from "./triage-picker.js"
+import { picker } from "./picker.js"
 
 function linkReceipt(ctx, result, reset) {
   const noun = reset ? "重置" : "邀请"

@@ -1,8 +1,8 @@
 import { contextRoot, projectLabel } from "./workspace-context.js"
 import { knowledgeIntro, emptyFolder } from "./knowledge-intro.js"
 import { discussion } from "./knowledge-comments.js"
-import { picker } from "./triage-picker.js"
-import { receipt } from "./ticket-edit.js"
+import { picker } from "./picker.js"
+import { receipt } from "./command.js"
 import { badge, block, button, empty, field, h, hint, icon, stamp, submit, tool } from "./ui.js"
 
 const byName = (a,b) => a.title.localeCompare(b.title,"zh",{numeric:true})

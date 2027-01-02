@@ -1,7 +1,8 @@
+import { formError } from "./form-kit.js"
 import { button, field, h, hint, icon, submit, warning } from "./ui.js"
-import { receipt } from "./ticket-edit.js"
+import { receipt } from "./command.js"
 import { ticketDestination, unscoped } from "./workspace-context.js"
-import { picker } from "./triage-picker.js"
+import { picker } from "./picker.js"
 
 const modes = { off: "关闭", suggest: "仅建议", auto: "自动执行" }
 const kinds = {
@@ -86,7 +87,7 @@ function labelPicker(tickets, saved) {
   const count = h("span", { className: "routing-count", "aria-live": "polite" })
   const chips = h("div", "routing-label-chips")
   const matches = h("div", "routing-label-matches")
-  const issue = h("p", { className: "error", role: "alert", hidden: true })
+  const issue = formError()
   const input = h("input", { id: "routing-labels", name: "labelOptions", autocomplete: "off",
     placeholder: "输入后按回车，可用逗号分隔" })
   const draft = () => input.value.split(/[,，]/).map(s => s.trim()).filter(Boolean)

@@ -2,7 +2,7 @@ import { agentForm, registerDevice } from "./device-pairing.js"
 import { workspaceGuide } from "./device-guide.js"
 import { editor } from "./skills.js"
 import { openAgent, personalChat, showResource } from "./library.js"
-import { receipt } from "./ticket-edit.js"
+import { receipt } from "./command.js"
 
 const pageFor = {bot:"bots",skill:"skills",localSkill:"skills",runtime:"devices",mcp:"devices"}
 

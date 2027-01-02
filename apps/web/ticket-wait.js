@@ -1,7 +1,8 @@
 import { button, choice, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
 import { bindings, mayInvoke } from "./harnesses.js"
 import { dispatchable, agentPreview, planPreview } from "./runs.js"
-import { code, receipt } from "./ticket-edit.js"
+import { code } from "./ticket-code.js"
+import { receipt } from "./command.js"
 
 // Keep the exact revision and the preview together. A Git device can only
 // participate through a compatible workflow.

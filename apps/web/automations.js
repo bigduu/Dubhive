@@ -1,6 +1,7 @@
 import { button, empty, field, h, hint, icon, select, stamp, submit, warning } from "./ui.js"
 import { scopeActions, ticketDestination, ticketDestinations } from "./workspace-context.js"
-import { receipt, code } from "./ticket-edit.js"
+import { receipt } from "./command.js"
+import { code } from "./ticket-code.js"
 import { actionLink, automationTarget, canWait, createWait, showHook, waitLabel } from "./ticket-wait.js"
 
 const intervals = { hourly: "每小时", daily: "每天", weekly: "每周", cron:"自定义 Cron" }

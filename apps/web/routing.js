@@ -1,8 +1,10 @@
 import { button, h, hint, icon, stamp, submit, warning } from "./ui.js"
 import { ticketDestination, ticketDestinations, scopeActions } from "./workspace-context.js"
-import { code, editTicket, receipt } from "./ticket-edit.js"
-import { picker } from "./triage-picker.js"
-import { priority, priorities } from "./project-profile.js"
+import { code } from "./ticket-code.js"
+import { editTicket } from "./ticket-edit.js"
+import { receipt } from "./command.js"
+import { picker } from "./picker.js"
+import { priority, priorities } from "./project-display.js"
 
 const phases = {
   idle: ["尚未分析", "triage"], queued: ["等待分析", "clock"], running: ["正在分析", "pulse"],

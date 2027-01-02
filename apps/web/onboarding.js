@@ -1,5 +1,5 @@
 import { button, h, icon, select, submit, tool } from "./ui.js"
-import { states, priorities } from "./project-profile.js"
+import { states, priorities } from "./project-display.js"
 
 export function projectForm(ctx, create = false, initial = {}) {
   const { board: b, dialog } = ctx

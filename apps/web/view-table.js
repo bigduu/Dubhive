@@ -1,7 +1,7 @@
 import { avatar, button, h, icon, stamp, tool } from "./ui.js"
-import { phase, lead, priority } from "./project-profile.js"
-import { defaultDirection, phases, sections } from "./view-model.js"
-import { due } from "./ticket-edit.js"
+import { phase, lead, priority } from "./project-display.js"
+import { defaultDirection, sections } from "./view-model.js"
+import { due, ticketPhases as phases } from "./ticket-display.js"
 import { cardField } from "./portfolio.js"
 import { tableTools } from "./view-edits.js"
 

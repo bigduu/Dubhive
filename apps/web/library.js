@@ -1,8 +1,8 @@
 import { agentActivity } from "./agent-activity.js"
 import { avatar, button, empty, h, hint, icon, submit, tool } from "./ui.js"
-import { picker } from "./triage-picker.js"
+import { picker } from "./picker.js"
 import { inventory } from "./harnesses.js"
-import { receipt } from "./ticket-edit.js"
+import { receipt } from "./command.js"
 
 const kinds = {
   bot: ["智能体", "bot", "新建智能体", "选择执行环境，设置工作指令，按需授权给项目。"],

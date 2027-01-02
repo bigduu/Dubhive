@@ -5,24 +5,26 @@ import { batchChildren } from "./ticket-children.js"
 import { ticketChoice, ticketContent, ticketDate } from "./ticket-content.js"
 import { workspaceTicket } from "./ticket-entry.js"
 import { button, h, hint, icon, stamp, submit, tool } from "./ui.js"
+import { bindCommandForm, formError } from "./form-kit.js"
 import { executionLocation } from "./execution-location.js"
 import { popup, dismiss } from "./popup.js"
-import { ticketState, ticketActions } from "./work.js"
+import { ticketState, ticketActions } from "./ticket-actions.js"
 import { agents } from "./live.js"
 import { projectPlan } from "./runs.js"
 import { workflow } from "./columns.js"
 import { bindings } from "./harnesses.js"
-import { code, due, editTicket, receipt } from "./ticket-edit.js"
-import { priorities, priority } from "./project-profile.js"
+import { code } from "./ticket-code.js"
+import { due } from "./ticket-display.js"
+import { editTicket } from "./ticket-edit.js"
+import { receipt } from "./command.js"
+import { priorities, priority } from "./project-display.js"
 import { ticketActivity } from "./ticket-activity.js"
 import { artifactShortcut, ticketArtifacts } from "./artifacts.js"
 import { squadOrigin } from "./squad.js"
 import { ticketWait } from "./ticket-wait.js"
 import { scopeActions, ticketDestination, ticketDestinations, ticketUrl, unscoped } from "./workspace-context.js"
-import { picker } from "./triage-picker.js"
+import { picker } from "./picker.js"
 
-export { ticketUrl }
-export const issueCode = code
 
 function savePersonal(ctx, ticket, action, data, success) {
   if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
@@ -52,7 +54,7 @@ function ticketMenu(ctx, ticket) {
     action("在新标签页打开", "expand", () => window.open(ticketUrl(ticket), "_blank", "noopener")),
     action("复制带标题的链接", "copy", async () => {
       try {
-        await navigator.clipboard.writeText(issueCode(ticket) + " " + ticket.title + "\n" + ticketUrl(ticket).href)
+        await navigator.clipboard.writeText(code(ticket) + " " + ticket.title + "\n" + ticketUrl(ticket).href)
         ctx.toast("已复制标题和工单链接")
       } catch { ctx.toast("无法写入剪贴板。") }
     })), "end ticket-menu")
@@ -75,7 +77,7 @@ export function ticketHeader(ctx, ticket, toggle, panelButton) {
   return [toggle, tool("返回上一页", "back", ctx.goBack, "return-ticket"),
     button(h("span", "truncate", project.name), unscoped(project.id) ? "inbox" : "folder",
       () => ctx.navigate(unscoped(project.id) ? "unfiled" : "overview"), "crumb-project"),
-    icon("right"), h("strong", "issue-code", issueCode(ticket)), h("span", "grow"), agents(ctx), !ctx.board.user.guest && follow, copy, ticketMenu(ctx, ticket), panelButton]
+    icon("right"), h("strong", "issue-code", code(ticket)), h("span", "grow"), agents(ctx), !ctx.board.user.guest && follow, copy, ticketMenu(ctx, ticket), panelButton]
 }
 
 function confirmMove(ctx, ticket, source, destination) {
@@ -296,7 +298,7 @@ export function ticketPage(ctx, ticket) {
     config.sync(ctx, previous)
     return previous
   }
-  const fail = h("p", { className: "error", role: "alert", hidden: true })
+  const fail = formError()
   const fields = h("fieldset", "", duplicateBanner(ctx,ticket), ticketContent(ctx,ticket,"title"),
     !unscoped(ctx.board.projectId) && ticketWait(ctx, ticket),
     h("section", "issue-fields", config.fields, family(ctx,ticket), ticketArtifacts(ctx, ticket)),
@@ -304,18 +306,15 @@ export function ticketPage(ctx, ticket) {
       fail, h("div", "actions", config.actions)))
   const form = h("form", { id: "ticket-detail", key }, fields)
   form.day = ctx.board.calendarDay
-  form.onsubmit = event => {
-    event.preventDefault()
-    if (fields.disabled || form.threads?.open) return
-    if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
-    try {
-      const command = config.onSubmit(new FormData(form), event.submitter?.value, form)
-      if (command) ctx.submitCommand({ ...command, reopen: undefined }, fail, fields)
-    } catch (err) {
-      fail.hidden = false
-      fail.textContent = err.message
-    }
-  }
+  bindCommandForm(form, { fields, fail, onSubmit:config.onSubmit,
+    blocked() {
+      if (form.threads?.open) return true
+      if (!ctx.busyEditing()) return false
+      ctx.toast("请先保存或取消当前编辑。")
+      return true
+    },
+    mutate:command => ctx.submitCommand({ ...command, reopen:undefined }, fail, fields),
+  })
   config.init?.(form)
   ticketActivity(ctx, ticket, form, previous)
   config.threads?.(form, previous)

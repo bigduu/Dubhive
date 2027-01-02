@@ -15,24 +15,30 @@
 
 ## UI Kit
 
-优先使用 [select.js](../../apps/web/select.js) 增强的表单选择框。带搜索时可用 [triage-picker.js](../../apps/web/triage-picker.js)。两者共用菜单定位、键盘导航和表单事件。样式使用 `--radius-menu`、`--radius-option` 和 `--shadow-menu`。项目重名提示归 [workspace-context.js](../../apps/web/workspace-context.js)，设备位置和 Git 信息归 [execution-location.js](../../apps/web/execution-location.js)。
+优先使用 [select.js](../../apps/web/select.js) 增强的表单选择框。带搜索时可用 [picker.js](../../apps/web/picker.js)。两者共用菜单定位、键盘导航和表单事件。样式使用 `--radius-menu`、`--radius-option` 和 `--shadow-menu`。项目重名提示归 [workspace-context.js](../../apps/web/workspace-context.js)，设备位置和 Git 信息归 [execution-location.js](../../apps/web/execution-location.js)。
 
 静态接入示例可用 `guideStep`、`command` 和 `copyButton`。一次性配对命令交给 [device-pairing.js](../../apps/web/device-pairing.js) 处理，保留倒计时与连接状态。
 
+登录页、详情编辑器和抽屉通过 [form-kit.js](../../apps/web/form-kit.js) 处理表单提交和错误提示。[dialog.js](../../apps/web/dialog.js) 统一管理弹窗的打开、取消和销毁。页面通过 `ctx.dialog` 打开编辑器，用 `watch` 声明依赖的版本和授权。每个编辑器单独创建 [receipt()](../../apps/web/command.js)，相同命令重试时复用操作编号。
+
 ## App Kit
 
-在 `pages.js` 注册页面。以下三项来自现有实现。
+在 [pages.js](../../apps/web/pages.js) 声明页面名称、数据需求、作用域和可见权限，在 [screens.js](../../apps/web/screens.js) 注册渲染函数。默认用页面键查找渲染函数，多个页面共用实现时通过 `screen` 指定。
 
 ```js
 runtimes: resource("执行环境","device","资源"),
-cli: project("设备接入","terminal",projectGuide),
-repositories: project("Git 仓库","git",repositoryList,{permission:"manage"}),
+cli: project("设备接入","terminal"),
+repositories: project("Git 仓库","git",{permission:"manage"}),
 ```
 
 - `space` 用于工作空间页面。`team` 会把页面加入团队二级菜单，默认读取工作空间资源。无项目也能进入，项目 URL 里的旧上下文会被清除。个人对话和知识库用 `detail` 表示明确选择的上下文。
 - `project` 默认需要项目，自动加入项目导航。工单详情与自动化使用 `scope:"optional"`。工单详情先按工单 ID 确认当前归属与访问权限。Triage 的项目筛选仅影响工作空间列表。
 - `view` 声明页面所需的精简快照。`resource` 为智能体、执行环境、Skill 和 MCP 选择同一资源目录。`library`、`agent`、`hub` 声明完整快照中需要的附加数据。`render(ctx, topbar, extra)` 返回一个或多个页面节点。需要特定布局的树、已保存视图和计数仍由对应组件绘制。
 - `guest`、`admin`、`permission` 同时控制菜单和直达页面。服务端独立校验当前用户、项目授权和资源访问范围。新增数据类型还需要在服务端实现对应的查询和授权。
+
+[page-state.js](../../apps/web/page-state.js) 解析当前页面和作用域，[navigation.js](../../apps/web/navigation.js) 处理跳转和历史记录。[page-frame.js](../../apps/web/page-frame.js) 和 [project-frame.js](../../apps/web/project-frame.js) 负责布局。工单看板、详情和 Triage 通过 [ticket-actions.js](../../apps/web/ticket-actions.js) 共享操作。[目标页](../../apps/web/goals.js) 独立渲染，创建工单使用公共入口。
+
+[page-refresh.js](../../apps/web/page-refresh.js) 只采纳最新请求的结果，权限变化优先于保留编辑状态。[page-commands.js](../../apps/web/page-commands.js) 将操作绑定到打开页面时的账号和范围。跨项目写入需显式指定目标，服务端仍会在写入时校验权限。
 
 [前端数据访问](../../apps/web/data.js) 负责登录探测、页面读取、工单定位和编辑器选项。切换账号、上下文或页面时取消旧请求。工单预览会在目标范围重新读取完整详情。精简页面通过 `/api/events?view=changes` 接收变更和撤权通知，执行面板才订阅运行进度。
 
@@ -116,7 +122,8 @@ SQLite 连接、建表、索引、查询和行解码集中在 [storage](../../ap
 ## 针对性验证
 
 ```sh
-node --test e2e/select.mjs e2e/workspace-navigation.mjs
+bun test tests/web*.test.js
+node --test e2e/select.mjs e2e/workspace-navigation.mjs e2e/ui-scope.mjs
 bun test tests/agent-kit.test.js tests/discovery.test.js tests/harness-routing.test.js tests/session-isolation.test.js tests/acp-resume.test.js
 bun test tests/channels.test.js tests/automations.test.js tests/wait-conditions.test.js
 bun test tests/server-routing.test.js tests/access.test.js tests/stream.test.js tests/assignment-queue.test.js

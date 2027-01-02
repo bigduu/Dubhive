@@ -1,47 +1,16 @@
-import { ticketCode } from "./ticket-code.js"
+import { receipt } from "./command.js"
+import { code } from "./ticket-code.js"
 import { button, choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
 import { fieldInputs, readFields } from "./ticket-fields.js"
 import { unscoped, scopeActions } from "./workspace-context.js"
-import { deadline } from "./deadline.js"
-import { priorities, priority } from "./project-profile.js"
+import { priorities } from "./project-display.js"
 import { createDispatch } from "./create-dispatch.js"
 import { handoffChoices, selection } from "./column-handoff.js"
-
-export const code = ticket => ticketCode(ticket.number)
 
 export function triageDecision(ticket, decision) {
   return { path: "tickets/" + encodeURIComponent(ticket.id) + "/triage",
     data: { version: ticket.version, operationId: crypto.randomUUID(), decision },
     success: decision === "return" ? "已送回待分配" : "已移出待分配，留在待办" }
-}
-
-// Retries in the same editor reuse an operation ID only for an unchanged command.
-export function receipt() {
-  let payload, operationId
-  return (path, data) => {
-    const key = JSON.stringify([path, data])
-    if (key !== payload) operationId = crypto.randomUUID()
-    payload = key
-    return { path, data: { ...data, operationId } }
-  }
-}
-
-export function due(ticket) {
-  const result = deadline(ticket.dueDate, ticket.status)
-  return result && h("time", { className: "ticket-due " + result.tone, dateTime: ticket.dueDate, title: ticket.dueDate },
-    icon("calendar"), result.label)
-}
-
-export function attributes(ticket) {
-  const important = ticket.priority && ticket.priority !== "none"
-  const blocked = ticket.blockedBy?.length
-  if (!important && !ticket.assigneeName && !ticket.dueDate && !blocked && !ticket.needsTriage) return null
-  return h("div", "ticket-attributes",
-    important && priority(ticket.priority), due(ticket),
-    ticket.needsTriage && h("span", "triage-mark", icon("triage"), "待分配"),
-    !!blocked && h("span", { className: "ticket-blocked", title: "等待 " + blocked + " 张前置工单通过验收" }, icon("lock"), String(blocked)),
-    ticket.assigneeName && h("span", { className: "ticket-owner", title: "负责人 · " + ticket.assigneeName },
-      icon("person"), h("span", "truncate", ticket.assigneeName)))
 }
 
 function dependencies(board, ticket) {

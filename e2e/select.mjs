@@ -127,7 +127,7 @@ test("desktop single-selects in a modal and a scrollable table popup", { timeout
     // The searchable picker shares geometry, styles and keyboard navigation
     // with the select fallback but Home/End still edit the search text.
     await page.evaluate(async () => {
-      const { picker } = await import("/triage-picker.js")
+      const { picker } = await import("/picker.js")
       const field = picker("测试设备", "device", Array.from({length:20}, (_,i) => [String(i), "设备 " + i]), "0", true)
       field.id = "test-picker"
       field.style.cssText = "position:fixed;right:8px;bottom:10px;width:145px;z-index:1000"

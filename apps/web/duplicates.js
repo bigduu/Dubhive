@@ -1,5 +1,6 @@
 import { button, h, hint, icon, submit } from "./ui.js"
-import { receipt, code } from "./ticket-edit.js"
+import { receipt } from "./command.js"
+import { code } from "./ticket-code.js"
 import { scopeActions, ticketDestinations } from "./workspace-context.js"
 
 const path = ticket => "tickets/" + encodeURIComponent(ticket.id) + "/duplicate"

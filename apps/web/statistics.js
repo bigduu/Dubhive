@@ -1,5 +1,5 @@
 import { button, empty, h, hint, icon, stamp, tool } from "./ui.js"
-import { picker } from "./triage-picker.js"
+import { picker } from "./picker.js"
 import { ticketDestinations } from "./workspace-context.js"
 import { ticketCode } from "./ticket-code.js"
 

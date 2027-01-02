@@ -1,3 +1,5 @@
+import { formError } from "./form-kit.js"
+import { phases } from "./ticket-display.js"
 import { button, h, hint, icon, stamp, warning } from "./ui.js"
 import { execution } from "./live.js"
 import { decisionLabel, gitRecord } from "./runs.js"
@@ -45,7 +47,7 @@ function feedback(item, render) {
     item.completedAt, failed ? content : h("details", "", h("summary", "", "查看交付"), content)), decision(item)]
 }
 
-function conversation(ticket, items, phases, render) {
+function conversation(ticket, items, render) {
   const first = items[0].item
   ticket = first.requirements ?? ticket
   const task = message("human", "tasks", "工单任务", stage(first)?.name, first.createdAt,
@@ -88,7 +90,7 @@ function composer(ctx, ticket, form, target, refresh) {
     button("清除原草稿", null, () => { drafts.delete(selected); refresh() }, "light"))
   const flow = target.workflow
   const rest = flow && flow.index + 1 < flow.steps.length
-  const error = h("p", { className: "error", role: "alert", hidden: true })
+  const error = formError()
   const input = h("textarea", { name: "instruction", rows: 2, maxLength: 4000, value: draft?.text ?? "",
     placeholder: "给 " + target.botName + " 补充要求…", "aria-label": "追加消息" })
   const send = button("发送并继续", "send", () => {
@@ -121,7 +123,7 @@ function composer(ctx, ticket, form, target, refresh) {
 
 // Keep state on this ticket's form, not in browser storage. A board redraw
 // carries the selection and draft forward only within the exact same scope.
-export function ticketThreads(ctx, ticket, form, previous, history, phases, render) {
+export function ticketThreads(ctx, ticket, form, previous, history, render) {
   const scope = [ctx.board.user.id, ctx.board.projectId, ticket.id].join("/")
   const state = form.threads = previous?.threads?.scope === scope ? previous.threads : { scope, open: false, drafts: new Map() }
   const groups = new Map()
@@ -190,7 +192,7 @@ export function ticketThreads(ctx, ticket, form, previous, history, phases, rend
     const viewCurrent = state.selected !== current && button(target ? "切到可继续会话" : "查看最新",
       "arrow", () => { state.selected = current; draw() }, "quiet")
     const original = state.drafts.has(state.selected)
-    const log = conversation(ticket, items, phases, render)
+    const log = conversation(ticket, items, render)
     if (active && item !== latest) log.append(...feedback(latest, render).filter(Boolean))
     panel.replaceChildren(
       h("div", "thread-head", h("div", "row", picker, viewCurrent),

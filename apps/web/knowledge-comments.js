@@ -1,6 +1,6 @@
 import { badge, button, field, h, hint, stamp, submit, tool } from "./ui.js"
-import { picker } from "./triage-picker.js"
-import { receipt } from "./ticket-edit.js"
+import { picker } from "./picker.js"
+import { receipt } from "./command.js"
 
 export function discussion(ctx,note,viewVersion,{path,shared,source}) {
   const read = data => ctx.api(path+"/discussion",{id:note.id,...data})

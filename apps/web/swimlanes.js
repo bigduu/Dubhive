@@ -1,7 +1,7 @@
 import { workspaceTicket } from "./ticket-entry.js"
 import { h, icon, select, submit, tool } from "./ui.js"
-import { priorities, priority } from "./project-profile.js"
-import { receipt } from "./ticket-edit.js"
+import { priorities, priority } from "./project-display.js"
+import { receipt } from "./command.js"
 import { laneControls } from "./columns.js"
 
 const groups = [["assignee", "负责人 / 智能体"], ["stage","流程阶段"], ["bot", "执行智能体"], ["priority", "优先级"], ["goal", "目标"], ["parent","父工单"]]

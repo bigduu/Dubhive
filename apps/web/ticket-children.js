@@ -1,5 +1,6 @@
 import { choice, filterBox, h, hint, icon, submit } from "./ui.js"
-import { code, receipt } from "./ticket-edit.js"
+import { code } from "./ticket-code.js"
+import { receipt } from "./command.js"
 import { ticketDraft } from "./ticket-draft.js"
 import { ticketDestination } from "./workspace-context.js"
 

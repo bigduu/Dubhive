@@ -1,7 +1,7 @@
 import { button, h, hint, icon, select, submit, warning } from "./ui.js"
 import { bindings } from "./harnesses.js"
 import { resources, dispatchable, planPreview } from "./runs.js"
-import { code } from "./ticket-edit.js"
+import { code } from "./ticket-code.js"
 
 export function squadConfirmation(board,squad) {
   const roster = [squad.leader,...squad.members]

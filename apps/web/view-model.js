@@ -1,12 +1,12 @@
+import { ticketPhases as phases } from "./ticket-display.js"
 import { ticketCode } from "./ticket-code.js"
 import { stageOptions, workflowStage } from "./workflow-stages.js"
 import { ticketDestinations, unscoped } from "./workspace-context.js"
-import { states, priorities } from "./project-profile.js"
+import { states, priorities } from "./project-display.js"
 
 export const projectModes = { list: "表格", board: "看板", swimlane: "泳道", timeline: "时间线" }
 export const ticketModes = { board: "看板", list: "列表", table: "表格", swimlane: "泳道", gantt: "甘特图" }
 export const workScopes = { unfiled:"无项目", issues: "全部工单", mine: "指派给我", created: "我创建的", subscribed: "已订阅", running: "运行中", scheduled: "已预约", checks: "待核对" }
-export const phases = { backlog: "待办", queued: "排队中", scheduled: "已预约", running: "进行中", unknown: "待核对", review: "待验收", accepted: "已验收", duplicate:"重复" }
 // Duplicate tickets form a read-only group, never a handoff destination.
 export const ticketColumns = (board,rows) => rows.some(t=>t.status==="duplicate")
   ? [...board.boardColumns, {id:"duplicate",name:phases.duplicate,stage:"duplicate"}] : board.boardColumns

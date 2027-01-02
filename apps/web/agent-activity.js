@@ -1,5 +1,5 @@
 import { button, h, hint, icon, stamp } from "./ui.js"
-import { phases } from "./work.js"
+import { phases } from "./ticket-display.js"
 import { ticketCode } from "./ticket-code.js"
 
 const duration = run => {

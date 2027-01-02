@@ -1,6 +1,6 @@
 import { agentDraft } from "./agent-draft.js"
 import { agentStarters } from "./agent-starters.js"
-import { avatar, button, field, h, hint, icon, submit, tool, warning } from "./ui.js"
+import { avatar, button, field, h, hint, icon, submit, warning } from "./ui.js"
 import { agentWriting } from "./agent-writing.js"
 import { agentPortrait } from "./agent-portrait.js"
 import { bindings } from "./harnesses.js"

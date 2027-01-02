@@ -1,6 +1,6 @@
 import { button, choice, field, h, hint, icon, submit } from "./ui.js"
-import { picker } from "./triage-picker.js"
-import { receipt } from "./ticket-edit.js"
+import { picker } from "./picker.js"
+import { receipt } from "./command.js"
 import { copyButton } from "./guide-kit.js"
 import { repositoryGuide } from "./repository-guide.js"
 

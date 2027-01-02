@@ -1,7 +1,7 @@
 import { button, h, hint, icon, stamp, submit, warning } from "./ui.js"
 import { executionLocation, gitLabel } from "./execution-location.js"
 import { guideStep as step } from "./guide-kit.js"
-import { picker } from "./triage-picker.js"
+import { picker } from "./picker.js"
 import { inventory } from "./harnesses.js"
 import { agentStudio } from "./agent-studio.js"
 

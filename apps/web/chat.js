@@ -1,10 +1,11 @@
 import { contextRoot, projectLabel } from "./workspace-context.js"
 import { avatar, button, field, h, hint, icon, stamp, submit, tool, warning } from "./ui.js"
-import { picker as agentPicker } from "./triage-picker.js"
+import { picker as agentPicker } from "./picker.js"
 import { proposal } from "./agent-builder.js"
 import { bindings } from "./harnesses.js"
 import { execution } from "./live.js"
-import { code, receipt } from "./ticket-edit.js"
+import { code } from "./ticket-code.js"
+import { receipt } from "./command.js"
 
 const states = { queued: "等待执行端", running: "正在回复", failed: "执行失败", unknown: "待核对" }
 const modes = { new: "新会话", loaded: "已恢复原会话", resumed: "续接原会话" }

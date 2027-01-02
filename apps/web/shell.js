@@ -1,15 +1,14 @@
-import { settingsPages, searchHint } from "./preferences.js"
+import { searchHint } from "./preferences.js"
 import { workspaceTicket } from "./ticket-entry.js"
 import { scopeActions, ticketDestinations } from "./workspace-context.js"
 import { activeClients } from "./client-groups.js"
-import { ticketCode } from "./ticket-code.js"
-import { canOpen, pages, teamGroups, workspaceTabs } from "./pages.js"
+import { code } from "./ticket-code.js"
+import { canOpen, pages, settingsPages, teamGroups, workspaceTabs } from "./pages.js"
 import { accountDialog } from "./account.js"
 import { avatar, button, h, hint, icon, tool } from "./ui.js"
-import { phases } from "./work.js"
+import { phases } from "./ticket-display.js"
 import { saveView, sidebarViews } from "./saved-views.js"
 
-const code = row => ticketCode(row.number)
 const point = row => h("span", { className: "point " + row.status, title: phases[row.status] })
 const projectNames = b => new Map(b.projects.map(p => [p.id, p.name])).set(null,"无项目")
 

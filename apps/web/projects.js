@@ -1,19 +1,18 @@
 import { projectChatAgents } from "./chat.js"
 import { activeClients } from "./client-groups.js"
 import { ticketColumns } from "./view-model.js"
-import { ticketCode } from "./ticket-code.js"
-import { avatar, button, empty, h, hint, icon, select, stamp, tool } from "./ui.js"
+import { code } from "./ticket-code.js"
+import { avatar, button, empty, h, hint, icon, stamp, tool } from "./ui.js"
 import { ticketDestinations, unscoped } from "./workspace-context.js"
 import { workflow } from "./columns.js"
-import { createGoal } from "./work.js"
+import { createGoal } from "./goals.js"
 import { projectForm, welcome } from "./onboarding.js"
 import { collectionPage } from "./view-toolbar.js"
 import { tableView } from "./view-table.js"
 import { timeline } from "./timeline.js"
 import { projectBoard } from "./portfolio.js"
-import { states, priorities, phase, priority, lead, projectText, projectField } from "./project-profile.js"
+import { projectText, projectField } from "./project-profile.js"
 
-const code = row => ticketCode(row.number)
 const progress = ({ accepted, total }) => h("div", "completion",
   h("progress", { value: accepted, max: total || 1, "aria-label": "工单验收进度" }),
   h("span", "", accepted + " / " + total))

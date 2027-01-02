@@ -1,10 +1,7 @@
 import { button, h, hint, icon, tool } from "./ui.js"
 
-export const settingsPages = {
-  preferences: ["偏好设置", "display"],
-  appearance: ["外观", "sun"],
-  shortcuts: ["快捷键", "command"],
-}
+import { settingsPages } from "./pages.js"
+
 const actions = { search:"打开搜索", compose:"新建工单", rail:"切换导航", panel:"切换右侧栏", preferences:"打开个人设置" }
 const light = matchMedia("(prefers-color-scheme: light)")
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)

@@ -1,3 +1,4 @@
+import { phases } from "./ticket-display.js"
 import { badge, button, h, hint, icon, select, stamp, warning } from "./ui.js"
 import { executionLocation } from "./execution-location.js"
 import { unscoped } from "./workspace-context.js"
@@ -134,7 +135,7 @@ export const decisionLabel = decision =>
   ({ accept: "验收通过", approve: "人工审查通过", return: "人工打回修复", rework: "退回返工" })[decision]
 
 // The immutable plan attached to this run may differ from today's project default.
-export function runTimeline(last, earlier, evidence, phases, ciBlocked) {
+export function runTimeline(last, earlier, evidence, ciBlocked) {
   const flow = last.workflow
   const finished = ["review", "accepted", "rework"].includes(last.status)
   const stopped = last.handoffStopped || ["failed", "cancelled"].includes(last.status)

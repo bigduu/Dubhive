@@ -1,7 +1,7 @@
 import { button, field, h, hint, select, submit, tool } from "./ui.js"
 import { loadedScope, scopeActions, unscoped } from "./workspace-context.js"
-import { priorities } from "./project-profile.js"
-import { receipt } from "./ticket-edit.js"
+import { priorities } from "./project-display.js"
+import { receipt } from "./command.js"
 
 let undo
 function undoButton(ctx) {

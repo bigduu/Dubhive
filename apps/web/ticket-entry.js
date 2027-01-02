@@ -2,7 +2,7 @@ import { ticketDraft } from "./ticket-draft.js"
 import { childEditor } from "./ticket-children.js"
 import { ticketFiles } from "./ticket-files.js"
 import { button, h, hint, icon, tool } from "./ui.js"
-import { picker } from "./triage-picker.js"
+import { picker } from "./picker.js"
 import { ticketEditor, ticketText } from "./ticket-edit.js"
 import { loadedScope, scopeActions, ticketDestinations, contextRoot, unscoped } from "./workspace-context.js"
 
@@ -199,7 +199,7 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
 
   ctx.dialog({
     title: "新建工单", eyebrow: h("span", "row", "DubHive", icon("right")),
-    className: "ticket-compose ticket-entry", ticketEntry: true, wide: true, expand,
+    className: "ticket-compose ticket-entry", wide: true, expand,
     fields: [assignee, draft.prompt, writing, notice, h("div","entry-row",controls), attachments.files, scope],
     actions: [attachments.fields, h("label", "row entry-repeat", createAnother, "连续创建"), action],
     init(el) {

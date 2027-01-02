@@ -1,3 +1,4 @@
+import { formError } from "./form-kit.js"
 import { unscoped } from "./workspace-context.js"
 import { assistants, assistanceTools } from "./collaboration.js"
 import { avatar, button, h, hint, icon, stamp } from "./ui.js"
@@ -74,7 +75,7 @@ function entry(form, row, original, jumpTo, reply) {
 }
 
 function composer(ctx, ticket, form, state) {
-  const error = h("p", { className: "error", role: "alert", hidden: true })
+  const error = formError()
   const input = h("textarea", { name: "body", maxLength: 4000, rows: 2, value: state.draft,
     placeholder: unscoped(ctx.board.projectId) ? "添加评论，输入 @ 提及工作空间成员…" : "添加评论，输入 @ 提及成员或邀请智能体…", "aria-label": "工单评论" })
   const replying=h("div","reply-banner")

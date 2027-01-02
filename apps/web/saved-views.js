@@ -1,5 +1,5 @@
 import { button, choice, empty, field, h, hint, icon, select, submit, tool } from "./ui.js"
-import { collection, normalize, projectModes, shape, ticketModes, workScopes } from "./view-model.js"
+import { collection, normalize, projectModes, shape, ticketModes } from "./view-model.js"
 import { dismiss } from "./popup.js"
 
 const scopeNames = { projects: "全部项目", issues: "全部工单", board: "项目工单" }
@@ -13,9 +13,6 @@ function read(ctx, part) {
 function put(ctx, part, data) {
   try { localStorage.setItem(keyFor(ctx,part), JSON.stringify(data)) }
   catch { ctx.toast("浏览器未能保存这项偏好。") }
-}
-export function isCollection(tab) {
-  return ["projects","board"].includes(tab) || Object.hasOwn(workScopes,tab)
 }
 function link(row) {
   const url = new URL(location.href)

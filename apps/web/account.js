@@ -1,3 +1,4 @@
+import { bindCommandForm, formError } from "./form-kit.js"
 import { button, field, h, hint, icon, submit } from "./ui.js"
 
 // Codes never enter a request target, page title or saved application state.
@@ -30,7 +31,7 @@ export function accountForm({ setup, localSetupRequired, link, existing, mutate 
     const [title, text, action, path] = screens[mode]
     const code = mode === link?.mode && link.code
     const joining = mode === "invite" || mode === "reset"
-    const fail = h("p", { className: "error", role: "alert", hidden: true })
+    const fail = formError()
     const fields = h("fieldset", "", h("h1", "", title), hint(text),
       existing && hint("当前已登录「" + existing.name + "」。继续后将切换账号。"),
       joining && (code ? h("div", "auth-received", icon("check"), "已读取" + (mode === "invite" ? "邀请" : "重置") + "码")
@@ -44,18 +45,13 @@ export function accountForm({ setup, localSetupRequired, link, existing, mutate 
         button("重置密码", null, () => render("reset"), "quiet", "reset-password"),
       ] : button(existing ? "返回原账号" : "返回登录", "back", () => existing ? location.reload() : render("login"), "quiet")))
     form.replaceChildren(fields)
-    form.onsubmit = event => {
-      event.preventDefault()
-      const data = Object.fromEntries(new FormData(form))
-      if (mode !== "login" && data.password !== data.confirm) {
-        fail.hidden = false
-        fail.textContent = "两次输入的密码不一致。"
-        return
-      }
+    bindCommandForm(form, { fields, fail, mutate, onSubmit(values) {
+      const data = Object.fromEntries(values)
+      if (mode !== "login" && data.password !== data.confirm) throw Error("两次输入的密码不一致。")
       delete data.confirm
       if (joining) data.code = code || data.code.trim()
-      mutate({ path, data }, fail, fields)
-    }
+      return { path, data }
+    } })
     form.querySelector("input")?.focus()
   }
   render(setup ? "setup" : link?.mode ?? "login")
@@ -87,4 +83,17 @@ export function accountDialog({ board: b, dialog, navigate }) {
       hint("退出当前会话后，已开始的任务会继续执行。")],
     actions: [submit("退出登录", "exit")], onSubmit: () => ({ path: "/logout", data: {} }),
   })
+}
+
+function brand() {
+  return h("div", "brand", icon("logo"), h("strong", "", "Dubhive"), h("span", "", "枢巢"))
+}
+
+export function renderLogin(session, options) {
+  const form = accountForm(options)
+  session.replaceChildren(h("div", "login-layout",
+    h("div", "login-cover", brand(), h("div", "cover-art", icon("hive")),
+      h("div", "cover-copy", h("h2", "", "和团队、智能体一起工作。"),
+        h("p", "", "从一张工单开始，分配任务、跟进进度、验收交付。"))),
+    h("div", "login-side", form)))
 }

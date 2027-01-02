@@ -1,5 +1,6 @@
 import { avatar, button, h, icon, tool } from "./ui.js"
-import { calendar, choices, phase, priority, priorities, states } from "./project-profile.js"
+import { calendar, choices } from "./project-profile.js"
+import { phase, priority, priorities, states } from "./project-display.js"
 import { projectForm } from "./onboarding.js"
 
 const fields = { status: "状态", priority: "优先级", leadId: "负责人", targetDate: "目标日期" }

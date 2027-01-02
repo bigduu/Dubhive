@@ -4,7 +4,6 @@ import { filterControls, floating } from "./view-filters.js"
 import { defaultDirection, shape, visibleRows, workScopes } from "./view-model.js"
 import { saveView, viewActions } from "./saved-views.js"
 import { fieldSettings } from "./ticket-fields.js"
-import { dismiss } from "./popup.js"
 
 const toggle = (list,id) => list.includes(id) ? list.filter(k=>k!==id) : [...list,id]
 function choice(title,name,options,value,commit) {

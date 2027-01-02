@@ -1,80 +1,64 @@
-import { preferencePage, settingsPages } from "./preferences.js"
-import { activity, directory, inbox, overview } from "./projects.js"
-import { libraryPage } from "./library.js"
-import { notificationPage } from "./notifications.js"
-import { documentsPage } from "./workspace-documents.js"
-import { chatPage, personalPage } from "./chat.js"
-import { repositoryList } from "./repositories.js"
-import { statisticsPage } from "./statistics.js"
-import { connectionsPage, usagePage } from "./connections.js"
-import { squadPage } from "./collaboration.js"
-import { automationPage } from "./automations.js"
-import { renderWork } from "./work.js"
-import { triageList } from "./triage.js"
-import { ticketPage } from "./ticket.js"
-import { workspaceWorkflows } from "./workflows.js"
-import { allViews } from "./saved-views.js"
-import { access, bots, devices, projectSkills, teams } from "./settings.js"
-import { knowledge } from "./knowledge.js"
-import { projectGuide } from "./device-guide.js"
+export const settingsPages = {
+  preferences: ["偏好设置", "display"],
+  appearance: ["外观", "sun"],
+  shortcuts: ["快捷键", "command"],
+}
 
-// Navigation, data requirements and rendering share one page definition.
-// A project filter (e.g. Triage) never grants the page project context.
-const space = (label, glyph, render, options) => ({ label, glyph, render, scope:"workspace", section:"work", ...options })
-const project = (label, glyph, render, options) => ({ label, glyph, render, scope:"project", section:"work", ...options })
-const team = (label, glyph, render, group, options) =>
-  space(label, glyph, render, { section:"bots", group, library:true, ownToolbar:true, ...options })
-
+// The screen defaults to the page key. Filters never grant project access.
+const space = (label, glyph, options) => ({ label, glyph, scope:"workspace", section:"work", ...options })
+const project = (label, glyph, options) => ({ label, glyph, scope:"project", section:"work", ...options })
+const team = (label, glyph, group, options) =>
+  space(label, glyph, { section:"bots", group, library:true, ownToolbar:true, ...options })
 const resource = (label, glyph, group, options) =>
-  team(label, glyph, libraryPage, group, { view:"directory", ...options })
+  team(label, glyph, group, { screen:"library", view:"directory", ...options })
+const issues = (label, glyph) => space(label, glyph, { screen:"work", collection:true })
 
 export const pages = {
   agents: resource("全部智能体","bot","智能体",{agent:true}),
   myAgents: resource("我的智能体","person","智能体",{agent:true}),
-  squads: team("智能体小队","group",squadPage,"智能体"),
+  squads: team("智能体小队","group","智能体"),
   runtimes: resource("执行环境","device","资源"),
   librarySkills: resource("Skills","skill","资源"),
   mcp: resource("MCP","workflow","资源"),
-  teams: team("成员与团队","group",teams,"管理",{admin:true,ownToolbar:false}),
-  statistics: team("统计","levels",statisticsPage,"管理",{library:false,hub:"statistics",view:"statistics"}),
+  teams: team("成员与团队","group","管理",{admin:true,ownToolbar:false}),
+  statistics: team("统计","levels","管理",{library:false,hub:"statistics",view:"statistics"}),
 
-  personal: space("个人对话","chat",personalPage,{section:"chat",library:true,hub:"personal",view:"personal",detail:"chat",ownToolbar:true}),
-  documents: space("知识库","doc",(ctx,bar,extra)=>documentsPage(ctx,bar,extra.rail),
-    {section:"knowledge",hub:"documents",view:"documents",detail:"doc",ownToolbar:true}),
-  notifications: space("通知","bell",notificationPage),
-  triage: space("待分配 · Triage","triage",(ctx,bar,extra)=>triageList(ctx,extra.triageProject)),
-  inbox: space("待我验收","inbox",inbox),
-  checks: space("待核对","warning",renderWork),
-  views: space("全部视图","stack",allViews,{ownToolbar:true}),
-  projects: space("全部项目","portfolio",directory,{guest:true,view:"projects"}),
-  issues: space("全部工单","tasks",renderWork),
-  mine: space("我的工作","person",renderWork),
-  created: space("我创建的","new",renderWork),
-  subscribed: space("已订阅","star",renderWork),
-  running: space("运行中","bot",renderWork),
-  scheduled: space("已预约","calendar",renderWork),
-  unfiled: space("无项目","inbox",renderWork),
-  workflows: space("工作流","workflow",workspaceWorkflows,{ownToolbar:true}),
-  rules: space("自动化","clock",automationPage,{hub:"ruleDirectory"}),
+  personal: space("个人对话","chat",{section:"chat",library:true,hub:"personal",view:"personal",detail:"chat",ownToolbar:true}),
+  documents: space("知识库","doc",{section:"knowledge",hub:"documents",view:"documents",detail:"doc",ownToolbar:true}),
+  notifications: space("通知","bell"),
+  triage: space("待分配 · Triage","triage"),
+  inbox: space("待我验收","inbox"),
+  checks: issues("待核对","warning"),
+  views: space("全部视图","stack",{ownToolbar:true}),
+  projects: space("全部项目","portfolio",{screen:"directory",collection:true,guest:true,view:"projects"}),
+  issues: issues("全部工单","tasks"),
+  mine: issues("我的工作","person"),
+  created: issues("我创建的","new"),
+  subscribed: issues("已订阅","star"),
+  running: issues("运行中","bot"),
+  scheduled: issues("已预约","calendar"),
+  unfiled: issues("无项目","inbox"),
+  workflows: space("工作流","workflow",{ownToolbar:true}),
+  rules: space("自动化","clock",{screen:"automations",hub:"ruleDirectory"}),
   ...Object.fromEntries(Object.entries(settingsPages).map(([key,[label,glyph]]) =>
-    [key,space(label,glyph,preferencePage,{section:"preferences",guest:true,view:"preferences"})])),
+    [key,space(label,glyph,{section:"preferences",guest:true,screen:"preferences",view:"preferences"})])),
 
-  overview: project("概览","dashboard",overview,{guest:true,pinned:true}),
-  board: project("工单","board",ctx=>renderWork(ctx),{guest:true,pinned:true}),
-  activity: project("动态","history",activity,{guest:true}),
-  goals: project("目标","target",ctx=>renderWork(ctx),{guest:true}),
-  bots: project("智能体","bot",bots),
-  chat: project("项目对话","chat",chatPage,{permission:"dispatch",pinned:true}),
-  automations: project("自动化","clock",automationPage,{scope:"optional",unscopedLabel:"无项目自动化"}),
-  usage: project("运行统计","pulse",usagePage),
-  repositories: project("Git 仓库","git",repositoryList,{permission:"manage"}),
-  connections: project("项目连接","workflow",connectionsPage,{permission:"manage"}),
-  skills: project("Skill","skill",projectSkills),
-  knowledge: project("知识库","book",knowledge),
-  devices: project("执行设备","device",devices),
-  cli: project("设备接入","terminal",projectGuide),
-  access: project("项目权限","lock",access,{permission:"manage"}),
-  ticket: project("工单","tasks",(ctx,bar,extra)=>ticketPage(ctx,extra.ticket),{scope:"optional",guest:true}),
+  overview: project("概览","dashboard",{guest:true,pinned:true}),
+  board: project("工单","board",{guest:true,pinned:true,collection:true}),
+  activity: project("动态","history",{guest:true}),
+  goals: project("目标","target",{guest:true}),
+  bots: project("智能体","bot"),
+  chat: project("项目对话","chat",{permission:"dispatch",pinned:true}),
+  automations: project("自动化","clock",{scope:"optional",unscopedLabel:"无项目自动化"}),
+  usage: project("运行统计","pulse"),
+  repositories: project("Git 仓库","git",{permission:"manage"}),
+  connections: project("项目连接","workflow",{permission:"manage"}),
+  skills: project("Skill","skill"),
+  knowledge: project("知识库","book"),
+  devices: project("执行设备","device"),
+  cli: project("设备接入","terminal"),
+  access: project("项目权限","lock",{permission:"manage"}),
+  ticket: project("工单","tasks",{scope:"optional",guest:true}),
 }
 
 const entries = Object.entries(pages)

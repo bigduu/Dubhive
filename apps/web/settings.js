@@ -3,7 +3,7 @@ import { devicesPage } from "./devices.js"
 import { memberDirectory } from "./team.js"
 import { agentDirectory } from "./agent-directory.js"
 import { badge, block, button, choice, field, h, hint, listRow, submit, tool, warning } from "./ui.js"
-import { picker } from "./triage-picker.js"
+import { picker } from "./picker.js"
 import { agentForm, clientDownload, registerDevice } from "./device-pairing.js"
 import { skills } from "./skills.js"
 
@@ -116,7 +116,7 @@ export function access({ board, dialog, navigate }) {
 }
 
 export function devices(ctx) {
-  const { board, can, dialog } = ctx
+  const { dialog } = ctx
   const revoke = item => dialog({
     title: "撤销设备授权", fields: [h("strong", "", destination(item)),
       warning("本项目将无法继续使用此设备。撤销后请在设备上核对已启动的任务。")],

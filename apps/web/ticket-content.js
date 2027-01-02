@@ -3,8 +3,8 @@ import { moveToPlanningLane } from "./dnd.js"
 import { dismiss, popup } from "./popup.js"
 import { calendar } from "./project-profile.js"
 import { inlineText } from "./inline-text.js"
-import { receipt } from "./ticket-edit.js"
-import { picker } from "./triage-picker.js"
+import { receipt } from "./command.js"
+import { picker } from "./picker.js"
 import { button, icon } from "./ui.js"
 
 function update(ctx, ticket, key, label) {

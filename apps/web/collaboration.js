@@ -1,6 +1,6 @@
 import { ticketCode } from "./ticket-code.js"
-import { h, button, tool, hint, field, submit, icon, empty } from "./ui.js"
-import { picker } from "./triage-picker.js"
+import { h, button, hint, field, submit, icon, empty } from "./ui.js"
+import { picker } from "./picker.js"
 import { squadConfirmation } from "./squad.js"
 import { bindings } from "./harnesses.js"
 
