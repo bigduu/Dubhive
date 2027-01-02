@@ -1,5 +1,17 @@
 import { visibleTicketScopes } from './access.js'
 
+// Navigation needs links, without joining assignments or ticket history.
+export function ticketLinks(db) {
+  const links = db.query(`WITH visible AS (${visibleTicketScopes}),
+    recent AS (SELECT id FROM workspace_tickets WHERE scope IN visible
+      ORDER BY body->>'updatedAt' DESC,number DESC LIMIT 8)
+    SELECT id,number,projectId,body->>'title' title,body->>'status' status,body->>'updatedAt' updatedAt
+    FROM workspace_tickets WHERE scope IN visible
+      AND id IN (SELECT id FROM recent UNION SELECT value FROM json_each(?2))
+    ORDER BY updatedAt DESC,number DESC`)
+  return (actor, runs = []) => links.all(actor, JSON.stringify([...new Set(runs.map(r=>r.ticketId))]))
+}
+
 // Fetch only the current actor's tickets. A duplicate target or dependency
 // can belong to an entirely different audience. Filter both before projection.
 export function ticketIndex(db) {

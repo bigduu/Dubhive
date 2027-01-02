@@ -216,8 +216,8 @@ function workLinks(ctx, nav, project) {
     railHeader("工作空间", ctx.menu),
     h("div","rail-label","收件箱",tool("刷新","refresh",ctx.refresh,"refresh")),
     counted("notifications", b.notifications?.unread),
-    counted("triage", b.triage?.length),
-    counted("inbox", b.reviews.length),
+    counted("triage", b.triageCount ?? b.triage?.length),
+    counted("inbox", b.reviewCount ?? b.reviews.length),
     counted("checks", b.workIndex.filter(row => row.needsCheck).length),
     ...pinnedTickets(ctx),
     h("div","rail-label","视图",tool("新建视图","plus",()=>saveView(ctx),"create-view")),
@@ -282,7 +282,7 @@ export function renderShell(ctx, project) {
       button("搜索项目和工单", "search", () => findWork(ctx), "status-action"))
     return
   }
-  const active = activeClients(b.devices).filter(d => d.online).length
+  const active = project && activeClients(b.devices).filter(d => d.online).length
   document.querySelector("#statusline").replaceChildren(...[
     project && button(b.devices.length ? active + " 台设备在线" : "项目执行设备", "device", () => navigate("devices"), "status-action"),
     button("搜索工作空间", "search", () => findWork(ctx), "status-action"),

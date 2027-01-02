@@ -113,7 +113,7 @@ export function createServer({
   const addresses = {}
   const board = createBoard(db, {
     access, preferences, executionSnapshot, store, catalog, directorySnapshot:library.snapshot, views, work:work.board, layout, order,
-    automations, notifications, artifacts, statistics, chats:chats.board, links, workflowSnapshot, rules, capacity, repos, cli, manager,
+    automations, notifications, artifacts, statistics, chats:chats.board, links, workflowSnapshot, workflows, rules, capacity, repos, cli, manager,
   })
   const scoped = scopedCommands({ chatCommand:chats.command, projectDocument:catalog.projectDocument,
     repos, recheck, links, automations, configureCapacity, artifacts, workflowCommand, store, layout, order,

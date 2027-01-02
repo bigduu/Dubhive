@@ -25,25 +25,28 @@ const project = (label, glyph, render, options) => ({ label, glyph, render, scop
 const team = (label, glyph, render, group, options) =>
   space(label, glyph, render, { section:"bots", group, library:true, ownToolbar:true, ...options })
 
-export const pages = {
-  agents: team("全部智能体","bot",libraryPage,"智能体",{agent:true}),
-  myAgents: team("我的智能体","person",libraryPage,"智能体",{agent:true}),
-  squads: team("智能体小队","group",squadPage,"智能体"),
-  runtimes: team("执行环境","device",libraryPage,"资源"),
-  librarySkills: team("Skills","skill",libraryPage,"资源"),
-  mcp: team("MCP","workflow",libraryPage,"资源"),
-  teams: team("成员与团队","group",teams,"管理",{admin:true,ownToolbar:false}),
-  statistics: team("统计","levels",statisticsPage,"管理",{library:false,hub:"statistics"}),
+const resource = (label, glyph, group, options) =>
+  team(label, glyph, libraryPage, group, { view:"directory", ...options })
 
-  personal: space("个人对话","chat",personalPage,{section:"chat",library:true,hub:"personal",detail:"chat",ownToolbar:true}),
+export const pages = {
+  agents: resource("全部智能体","bot","智能体",{agent:true}),
+  myAgents: resource("我的智能体","person","智能体",{agent:true}),
+  squads: team("智能体小队","group",squadPage,"智能体"),
+  runtimes: resource("执行环境","device","资源"),
+  librarySkills: resource("Skills","skill","资源"),
+  mcp: resource("MCP","workflow","资源"),
+  teams: team("成员与团队","group",teams,"管理",{admin:true,ownToolbar:false}),
+  statistics: team("统计","levels",statisticsPage,"管理",{library:false,hub:"statistics",view:"statistics"}),
+
+  personal: space("个人对话","chat",personalPage,{section:"chat",library:true,hub:"personal",view:"personal",detail:"chat",ownToolbar:true}),
   documents: space("知识库","doc",(ctx,bar,extra)=>documentsPage(ctx,bar,extra.rail),
-    {section:"knowledge",hub:"documents",detail:"doc",ownToolbar:true}),
+    {section:"knowledge",hub:"documents",view:"documents",detail:"doc",ownToolbar:true}),
   notifications: space("通知","bell",notificationPage),
   triage: space("待分配 · Triage","triage",(ctx,bar,extra)=>triageList(ctx,extra.triageProject)),
   inbox: space("待我验收","inbox",inbox),
   checks: space("待核对","warning",renderWork),
   views: space("全部视图","stack",allViews,{ownToolbar:true}),
-  projects: space("全部项目","portfolio",directory,{guest:true}),
+  projects: space("全部项目","portfolio",directory,{guest:true,view:"projects"}),
   issues: space("全部工单","tasks",renderWork),
   mine: space("我的工作","person",renderWork),
   created: space("我创建的","new",renderWork),
@@ -54,7 +57,7 @@ export const pages = {
   workflows: space("工作流","workflow",workspaceWorkflows,{ownToolbar:true}),
   rules: space("自动化","clock",automationPage,{hub:"ruleDirectory"}),
   ...Object.fromEntries(Object.entries(settingsPages).map(([key,[label,glyph]]) =>
-    [key,space(label,glyph,preferencePage,{section:"preferences",guest:true})])),
+    [key,space(label,glyph,preferencePage,{section:"preferences",guest:true,view:"preferences"})])),
 
   overview: project("概览","dashboard",overview,{guest:true,pinned:true}),
   board: project("工单","board",ctx=>renderWork(ctx),{guest:true,pinned:true}),
@@ -101,11 +104,12 @@ export function resolveView(params) {
 
 export function pageReady(key,board) {
   const { library, hub } = pages[key]
-  return (!library || board.library) && (!hub || board[hub])
+  return (!board.view || board.view === pages[key].view) && (!library || board.library) && (!hub || board[hub])
 }
 
 export function pageParams(key, params, url) {
-  const { library, agent, hub } = pages[key]
+  const { library, agent, hub, view } = pages[key]
+  if (view && (params.has("scope") || view === "documents")) params.set("view",view)
   if (library) params.set("library","1")
   if (agent && url.get("agent")) params.set("agent",url.get("agent"))
   if (hub) params.set("hub",key)

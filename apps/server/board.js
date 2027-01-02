@@ -2,16 +2,31 @@ import { existsSync } from 'node:fs'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check } from './data.js'
 import { createPortfolio } from './portfolio.js'
+import { documentHub, pageReads } from './page-reads.js'
+import { ticketComposer } from './ticket-compose.js'
 import { ticketCatalog } from './ticket-catalog.js'
 
 // Keep the board's reads and time-based updates in one snapshot. Mutating
 // endpoints use access.commandScope and never construct this directory.
 export function createBoard(db, {
   access, preferences, executionSnapshot, store, catalog, directorySnapshot, views, work, layout, order,
-  automations, notifications, artifacts, statistics, chats, links, workflowSnapshot, rules, capacity, repos, cli, manager,
+  automations, notifications, artifacts, statistics, chats, links, workflowSnapshot, workflows, rules, capacity, repos, cli, manager,
 }) {
   const portfolioFor = createPortfolio(db, { store, access, columns:layout, rules, routingProjection:work.routingProjection })
-  return db.transaction((req, selected, { directory, hub, agent }) => {
+  function tools() {
+    const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
+    return { cliAvailable: existsSync(cli), manageAvailable: existsSync(manager), cliPlatform: (os ?? process.platform) + ' ' + process.arch }
+  }
+  const readPage = pageReads(db, { access, preferences, catalog, directorySnapshot,
+    chats, statistics, views, notifications, portfolioFor, tools })
+  const compose = ticketComposer(db, { store, access, layout, work, workflows })
+  const page = db.transaction((req, selected, { view, agent }) => {
+    if (view === 'session') return access.session(req)
+    if (view === 'people') return access.people(req, selected)
+    if (view === 'compose') return compose(req, selected)
+    return readPage(req, selected, view, agent)
+  })
+  const full = db.transaction((req, selected, { directory, hub, agent }) => {
     const state = access.snapshot(req, selected ?? (hub === 'personal' || hub === 'documents' || hub === 'statistics' ? WORKSPACE_SCOPE : null))
     if (!state.user) return state
     state.preferences = preferences.read(state.user.id)
@@ -42,17 +57,10 @@ export function createBoard(db, {
     if (hub === 'statistics') state.statistics = statistics(state.user.id)
     if (hub === 'rules') state.ruleDirectory = automations.directory(state)
     if (hub === 'personal') state.personal = chats.personalIndex(state, portfolio.projectActions)
-    if (hub === 'documents') {
-      state.documents = state.projects.map(({id:projectId}) => ({
-        projectId, knowledge:catalog.documentIndex(projectId), knowledgeFolders:store.all(projectId,'knowledge-folder'),
-      }))
-      state.workspaceDocuments = catalog.workspaceDocuments(state.user)
-      state.privateDocuments = catalog.privateDocuments(state.user)
-    }
+    if (hub === 'documents') Object.assign(state,documentHub(catalog,state))
     const resources = workspace ? {
       ...executionSnapshot(state.user), knowledge:catalog.documentIndex(WORKSPACE_SCOPE)
     } : catalog.snapshot(state.projectId,manage,state.user.id)
-    const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return notifications.project({ ...state, ...(directory && {library:directorySnapshot(state, workspace && agent)}), savedViews: views.snapshot(state.user.id), ...resources,
       ...chats.snapshot(state), ...automations.snapshot(state), ...links.snapshot(project),
       repositories: project.projectId ? store.all(project.projectId,'repository') : [],
@@ -61,6 +69,11 @@ export function createBoard(db, {
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
       ...stateWork, ...portfolio, ...columns, ...workflowSnapshot(state.projectId, manage, state.user.id),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
-      cliAvailable: existsSync(cli), manageAvailable: existsSync(manager), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
+      ...tools() })
   })
+
+  // Only the full board reconciles queued jobs and needs a write reservation.
+  return (req, selected, options) => options.view == null
+    ? full.immediate(req, selected, options)
+    : page.deferred(req, selected, options)
 }

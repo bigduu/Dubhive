@@ -15,7 +15,7 @@ const spacing = kind => /[A-Z]/.test(kinds[kind][0]) ? " " : ""
 const byTab = { agents:"bot", myAgents:"bot", runtimes:"runtime", librarySkills:"skill", mcp:"mcp" }
 const projectName = (board, id) => board.projects.find(p => p.id === id)?.name ?? "项目不可见"
 const owner = (board, item) => item.ownerId === board.user.id ? "我" :
-  item.ownerName || board.users.find(u => u.id === item.ownerId)?.name
+  item.ownerName || (board.library?.members ?? board.users)?.find(u => u.id === item.ownerId)?.name
 const runtime = item => [item.deviceName, item.harness].filter(Boolean).join(" · ")
 const harnesses = item => !item.harnesses ? item.harness :
   item.harnesses.filter(h => !h.status || h.status === "ready").map(h => h.name).join("、") || "暂无可用执行端"
@@ -124,7 +124,7 @@ export function showResource(ctx,kind,id,grant=false) {
 // fetch a project or open the owner's editor just to look up an agent.
 function queueAgent(board,id) {
   if (board.scope!=="workspace" || board.projectId!==null || board.user.guest) return
-  const agent=board.bots.find(b=>b.id===id && b.canInvoke)
+  const agent=board.bots?.find(b=>b.id===id && b.canInvoke)
   if (!agent) return
   const device=board.devices.find(d=>d.id===agent.deviceId)
   if (!device) return
@@ -301,7 +301,7 @@ function agentProfile(ctx,topbar,item) {
   if (!item) return empty("lock","智能体不可用","资源或你的访问权限已变化。",button("返回列表","back",back,"light"))
   document.title=item.name+" · 智能体 · Dubhive"
   const bot=item.canEdit && b.library.bots.find(row=>row.id===item.id)
-  const runnable=!item.imported && b.bots.some(row=>row.id===item.id && row.canInvoke)
+  const runnable=!item.imported && b.library.runnable.includes(item.id)
   const talk=item.allowChat || (bot && b.library.devices.some(d=>d.id===item.deviceId && d.sharedProjects))
   const edit=()=>ctx.libraryCreate("bot",item)
   const settings=()=>detail(ctx,item)

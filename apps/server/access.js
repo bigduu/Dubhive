@@ -173,9 +173,22 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     return { user, projectId, permissions, profile };
   }
 
-  function snapshot(request, selected = null) {
+  function session(request) {
     const user = current(request);
-    if (!user) return { setup: needsSetup(), user: null };
+    return { user, setup: !user && needsSetup() };
+  }
+
+  function people(request, projectId) {
+    const user = requireUser(request);
+    if (!projectId || projectId === WORKSPACE_SCOPE) fail(400, "请选择项目");
+    requireRole(scopePermissions(user, projectId), "manage");
+    return { user, projectId, leadCandidates: projectProfiles.leadCandidates(projectId) };
+  }
+
+  function snapshot(request, selected = null) {
+    const initial = session(request);
+    const { user } = initial;
+    if (!user) return initial;
     const { projects, profiles } = projectProfiles.list(user.id);
     const projectId = selected ?? projects[0]?.id ?? null;
     const permissions = scopePermissions(user, projectId);
@@ -284,6 +297,6 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     if (!granted) fail(403, "当前范围的权限已变化。");
   }
 
-  return { auth, authorize, snapshot, commandScope, scopePermissions, projectPermissions, allowed, current, manages,
+  return { auth, authorize, session, people, snapshot, projectList:projectProfiles.list, visibleUsers:store.visibleUsers, commandScope, scopePermissions, projectPermissions, allowed, current, manages,
     ticketMembers: store.ticketMembers, dispatchMembers: store.dispatchMembers, dispatchProjects: store.dispatchProjects };
 }

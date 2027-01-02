@@ -23,6 +23,10 @@ function attachHierarchy(rows) {
   }
 }
 
+export function scopeActions(permissions) {
+  return { dispatch:permissions.includes('dispatch'), manage:permissions.includes('manage') }
+}
+
 export function createPortfolio(db, { store, access, columns, rules, routingProjection }) {
   const byScope = ticketIndex(db)
   return function portfolio({ user, projects, projectId }, ticketActions) {
@@ -37,7 +41,7 @@ export function createPortfolio(db, { store, access, columns, rules, routingProj
       const id = context?.id ?? WORKSPACE_SCOPE
       const permissions = context ? grants.get(id) : access.scopePermissions(user, WORKSPACE_SCOPE)
       if (!permissions) continue
-      const actions = { dispatch:permissions.includes('dispatch'), manage:permissions.includes('manage') }
+      const actions = scopeActions(permissions)
       if (context) projectActions[id] = actions
       else workspaceActions = actions
       const canReview = permissions.includes('review')
@@ -81,7 +85,7 @@ export function createPortfolio(db, { store, access, columns, rules, routingProj
           personal.duplicateOf = row.duplicateOf
           personal.originalNumber = row.originalNumber
         }
-        if (id === projectId) Object.assign(ticketActions[row.id], personal)
+        if (ticketActions && id === projectId) Object.assign(ticketActions[row.id], personal)
         if (commonFields.length && row.attributes) {
           const values = row.attributes
           const shared = commonFields.filter(k=>values[k]).map(k=>[k,values[k]])

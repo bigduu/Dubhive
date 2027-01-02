@@ -139,7 +139,7 @@ test("create a ticket from any workspace page and reset project-bound fields whe
 
   // The first project's delayed response cannot replace a newer choice.
   await compose.click()
-  const delayed = url + "/api/board?project=" + desktop.id
+  const delayed = url + "/api/board?project=" + desktop.id + "&view=compose"
   const suspended = Promise.withResolvers()
   const release = Promise.withResolvers()
   await page.route(delayed, async route => {

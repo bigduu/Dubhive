@@ -38,7 +38,7 @@ function configuration(board) {
   // A library editor can be opened above a project conversation. Only the
   // detached workspace queue may supply an assignee for the first ticket.
   const runnable=board.projectId===null && board.scope==="workspace" && board.permissions.includes("dispatch")
-    ? board.bots.filter(b=>b.canInvoke).map(b=>b.id) : []
+    ? library.runnable : []
   return {workspace:true,user,cliAvailable,cliPlatform,library,runnable,
     members:(library.members ?? users).filter(person=>!person.disabled),workflows:[],
     devices:library.devices,bots:library.bots,projectSkills:library.projectSkills}

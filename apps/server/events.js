@@ -14,13 +14,14 @@ export function projectEvents(access, progress) {
     return user
   }
 
-  function subscribe(req, project) {
+  function subscribe(req, project, { live = true } = {}) {
     const user = authorize(req, project)
     const listeners = groups.get(project) ?? new Set()
     groups.set(project, listeners)
+    const subscription = { send, live:live && !user.guest }
     let timer, controller
     function dispose() {
-      if (!listeners.delete(send)) return
+      if (!listeners.delete(subscription)) return
       if (!listeners.size) groups.delete(project)
       clearInterval(timer)
       req.signal.removeEventListener('abort', dispose)
@@ -41,10 +42,10 @@ export function projectEvents(access, progress) {
     const stream = new ReadableStream({
       start(target) {
         controller = target
-        listeners.add(send)
+        listeners.add(subscription)
         req.signal.addEventListener('abort', dispose, { once: true })
         timer = setInterval(() => send(encoder.encode(': heartbeat\n\n')), 12000)
-        send(frame('progress', user.guest ? [] : progress(project)))
+        send(live ? frame('progress', user.guest ? [] : progress(project)) : encoder.encode(': connected\n\n'))
       },
       cancel: dispose,
     }, { highWaterMark: 8 })
@@ -56,11 +57,16 @@ export function projectEvents(access, progress) {
     if (!clients?.size) return
     // Called only after commit. Stream trouble must never change the response
     // for an already committed claim, update, or final report.
-    const data = action === 'progress' ? frame('progress', progress(project)) : frame('change', {})
-    for (const send of clients) send(data, action === 'progress')
+    const running = action === 'progress'
+    let data
+    for (const {send,live} of clients) {
+      if (running && !live) continue
+      data ??= running ? frame('progress', progress(project)) : frame('change', {})
+      send(data, running)
+    }
   }
   function recheck() {
-    for (const clients of groups.values()) for (const send of clients) send(frame('change', {}))
+    for (const clients of groups.values()) for (const {send} of clients) send(frame('change', {}))
   }
   return { subscribe, notify, recheck }
 }

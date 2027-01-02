@@ -79,14 +79,18 @@ export function createAccessStore(db) {
 
   // A project owner may select a team by name. Only workspace admins and
   // members of that team can inspect its roster.
+  function visibleUsers(user, allNames = Number(user.admin)) {
+    return db.query(`SELECT id,name,admin,guest,disabled,workspaceOwner FROM access_users WHERE ? OR id=? OR id IN (
+      SELECT userId FROM access_members WHERE teamId IN (
+        SELECT teamId FROM access_members WHERE userId=?)) ORDER BY rowid`)
+      .all(allNames, user.id, user.id).map(publicUser);
+  }
+
   function directory(user, managedProject) {
     const allNames = Number(Boolean(managedProject) || user.admin);
     const grants = managedProject ? db.query(`SELECT subjectType,subjectId,role FROM access_grants
       WHERE projectId=? ORDER BY rowid`).all(managedProject) : [];
-    const users = db.query(`SELECT id,name,admin,guest,disabled,workspaceOwner FROM access_users WHERE ? OR id=? OR id IN (
-      SELECT userId FROM access_members WHERE teamId IN (
-        SELECT teamId FROM access_members WHERE userId=?)) ORDER BY rowid`)
-      .all(allNames, user.id, user.id).map(publicUser);
+    const users = visibleUsers(user, allNames);
     const rows = db.query(`SELECT t.id,t.name,m.userId FROM access_teams t
       LEFT JOIN access_members me ON me.teamId=t.id AND me.userId=?
       LEFT JOIN access_members m ON m.teamId=t.id AND (? OR me.userId IS NOT NULL)
@@ -123,7 +127,7 @@ export function createAccessStore(db) {
   }
 
   return {
-    directory, replaceTeam, setGrant, record,
+    directory, visibleUsers, replaceTeam, setGrant, record,
     createProject: (id, name) => db.query("INSERT INTO access_projects VALUES(?,?)").run(id, name),
     renameProject: (id, name) => db.query("UPDATE access_projects SET name=? WHERE id=?").run(name, id),
     ticketMembers: project => ticketMembers.all(project),

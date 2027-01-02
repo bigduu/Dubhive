@@ -18,9 +18,9 @@ function localServer() {
   }
 }
 
-async function subscribe(server, project, cookie, status = 200) {
+async function subscribe(server, project, cookie, status = 200, query = '') {
   const cancel = new AbortController()
-  const res = await fetch(server.url + '/api/events?project=' + project.id, {
+  const res = await fetch(server.url + '/api/events?project=' + project.id + query, {
     headers: { cookie, accept: 'text/event-stream' },
     signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(18000)]),
   })
@@ -98,6 +98,24 @@ async function dispatch(server, owner, project) {
 const empty = { event: 'progress', data: [] }
 const change = { event: 'change', data: {} }
 const revoked = { event: 'revoked', data: {} }
+
+test('navigation streams get changes and revocations without receiving progress previews', async () => {
+  await using server = localServer()
+  const { owner, grant, project, cookie } = await accounts(server)
+  await grant('viewer')
+  const job = await dispatch(server, owner, project)
+  await job.start()
+  await job.progress(1, '仅供执行面板显示')
+  await subscribe(server, project, cookie, 400, '&view=invalid')
+  using stream = await subscribe(server, project, cookie, 200, '&view=changes')
+  expect(await stream.next()).toEqual({ event:'heartbeat' })
+  setSystemTime(Date.now() + 500)
+  await job.progress(2, '仍然仅供执行面板显示')
+  await owner.project(project, 'profile-field', { revision:1, field:'priority', value:'urgent' })
+  expect(await stream.next()).toEqual(change)
+  await grant(null)
+  expect(await stream.next()).toEqual(revoked)
+})
 
 test('each stream projects only its running jobs and reconnects at the latest committed snapshot', async () => {
   await using server = localServer()

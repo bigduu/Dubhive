@@ -1,4 +1,5 @@
-import { contextRoot, contextParams } from "./workspace-context.js"
+import { contextRoot } from "./workspace-context.js"
+import { api, editorReads, loadSnapshot, SessionChanged } from "./data.js"
 import { applyPreferences, followSystem, preferenceCommand, shortcutAction } from "./preferences.js"
 import { accountForm, readAccountLink } from "./account.js"
 import { button, h, hint, icon, tool } from "./ui.js"
@@ -27,7 +28,7 @@ const modal = $("#modal")
 const session = $("#session")
 const shell = $("#shell")
 const page = $("#page")
-let board, edit, timer, toastTimer
+let board, navigatingUser, edit, timer, toastTimer
 let projectId = new URL(location.href).searchParams.get("project")
 const narrow = matchMedia("(max-width: 1099px)")
 const compact = matchMedia("(max-width: 620px)")
@@ -78,19 +79,6 @@ function toast(text, action) {
   if (action) $("#toast").append(action)
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => message($("#toast")), 4200)
-}
-
-async function api(path, data) {
-  const response = await fetch("/api" + path, {
-    method: data ? "POST" : "GET", body: data && JSON.stringify(data),
-    headers: data && { "Content-Type": "application/json" },
-    keepalive: ["/account/ticket-drafts","/account/agent-drafts","/account/preferences"].includes(path), signal: AbortSignal.timeout(12000), cache: "no-store",
-  })
-  const result = await response.json().catch(() => null)
-  if (!response.ok || !result) {
-    throw Object.assign(new Error(result?.error || "服务暂时无法处理，请稍后重试。"), { status: response.status })
-  }
-  return result
 }
 
 function closeModal() {
@@ -193,12 +181,13 @@ function chooseProject(id, push = false) {
   if (push) visit(url)
   else if (url.href !== location.href) history.replaceState(history.state, "", url)
 }
-function reset(nextTab = "projects") {
+function reset(nextTab = "projects", user = null) {
   disconnect()
   cancelDrag()
   closeModal()
   menu(false)
   board = null
+  navigatingUser = user
   tab = nextTab
   filters = {}
   shell.hidden = true
@@ -214,8 +203,7 @@ async function mutate(command, error, fields) {
   const { path, data, success, after } = command
   const scoped = path.startsWith("/") ? path : contextRoot(projectId) + "/" + path
   const auth = ["/logout", "/login", "/setup", "/invitations/accept", "/account/reset", "/account/revoke"].includes(path)
-  clearTimeout(timer)
-  activeRead = null
+  stopRead()
   saving = true
   fields.disabled = true
   message(error)
@@ -258,7 +246,7 @@ async function mutate(command, error, fields) {
   page.inert = true
   try {
     after?.(result)
-    await refresh()
+    await refresh(false, { full:!!command.reopen && !board?.view })
   } finally {
     page.inert = false
   }
@@ -370,7 +358,8 @@ async function activate(id, view = "overview", push = true) {
   const { collections, expanded, openSaved, triageScope, notices, library, agentHistory } = filters
   tab = view
   chooseProject(id, push)
-  reset(view)
+  // Preserved filters belong only to the account that initiated navigation.
+  reset(view, board?.user)
   filters = { collections, expanded, openSaved, triageScope, notices, library, agentHistory }
   await refresh()
 }
@@ -378,6 +367,15 @@ async function activate(id, view = "overview", push = true) {
 function savePosition() {
   history.replaceState({ ...history.state, scrollTop: page.scrollTop,
     laneScroll: page.querySelector(".lanes")?.scrollLeft }, "")
+}
+
+// A workspace index can point into any authorized project. A lightweight
+// index alone never supplies permissions or actions for the ticket editor.
+async function ticketContext(id, view) {
+  const actor = board.user.id
+  if (board.projectId !== id) await activate(id, view)
+  if (board?.view && tab === view) await refresh(true, { full:true })
+  return tab === view && board?.user?.id === actor && board.projectId === id && !board.view
 }
 
 async function openTicket(row, target = "board", event) {
@@ -390,18 +388,16 @@ async function openTicket(row, target = "board", event) {
   if (event && !row.notice && (event.preview || Boolean(event.shiftKey) !== preview)) {
     const source = tab
     const origin = board.projectId
-    if (origin !== row.projectId) {
-      const list = !localView(tab) && !pages[tab].hub && !pages[tab].library
-      await activate(row.projectId, list ? source : row.projectId === null && target === "board" ? "issues" : target)
-      if (list && tab === source && board?.projectId === row.projectId) {
-        const actor = board.user.id
-        modal.addEventListener("close", () => {
-          if (!modal.open && !saving && board?.user?.id === actor && tab === source && projectId === row.projectId)
-            activate(origin, source, false)
-        }, {once:true})
-      }
+    const list = !localView(tab) && !pages[tab].hub && !pages[tab].library
+    const fallback = row.projectId === null && target === "board" ? "issues" : target
+    if (!await ticketContext(row.projectId, origin === row.projectId || list ? source : fallback)) return
+    if (list && origin !== row.projectId) {
+      const actor = board.user.id
+      modal.addEventListener("close", () => {
+        if (!modal.open && !saving && board?.user?.id === actor && tab === source && projectId === row.projectId)
+          activate(origin, source, false)
+      }, {once:true})
     }
-    if (board?.projectId !== row.projectId) return
     menu(false)
     return detail(context(), row.id)
   }
@@ -441,12 +437,8 @@ window.addEventListener("popstate", async () => {
 
 const openReview = (row, event) => openTicket(row, "inbox", event)
 
-// The inbox spans projects. Load the target's current membership, permissions
-// and workflow bindings without attributing an action to the open project.
 async function triageProject(row) {
-  const actor = board.user.id
-  if (row.projectId !== board.projectId) await activate(row.projectId, "triage")
-  if (tab !== "triage" || actor !== board?.user?.id || board.projectId !== row.projectId) return
+  if (!await ticketContext(row.projectId, "triage")) return
   if (!row.id) return board.permissions.includes("manage") && { ctx: context() }
   const ticket = board.tickets.find(t => t.id === row.id)
   if (!ticket?.needsTriage || ticket.version !== row.version) {
@@ -470,7 +462,7 @@ function navigate(name, push = true) {
   if (target !== projectId && !board.user.guest) return activate(target, name, push)
   chooseProject(target, push)
   if (pages[tab].agent && new URL(location.href).searchParams.has("agent")) return refresh(true)
-  if (pages[tab].hub || (pages[tab].library && !board.library) || board.projectId !== projectId ||
+  if (activeRead || pages[tab].hub || !pageReady(tab,board) || board.projectId !== projectId ||
       (tab === "ticket" && !board.tickets.some(t => t.id === ticketId))) return refresh(true)
   display()
   page.scrollTo(0, 0)
@@ -497,8 +489,7 @@ function guardEditor() {
 async function scopedSave(command, target = projectId) {
   if (!board?.user || saving) return false
   const previous = projectId
-  clearTimeout(timer)
-  activeRead = null
+  stopRead()
   saving = true
   try {
     const data = await api(contextRoot(target) + "/" + command.path, command.data)
@@ -544,7 +535,7 @@ function context() {
     createTicketForAgent: botId => workspaceTicket(context(), board.projectId, { botId }),
     openChat: botId => { filters.chatBotId = botId; navigate("chat") },
     submitCommand: mutate,
-    projectPeople: async id => (await api("/board?project=" + encodeURIComponent(id))).leadCandidates,
+    ...editorReads(board?.user?.id, () => board?.user?.id),
     reorder: async (path, data) => {
       if (saving) throw new Error("请等待当前操作完成。")
       try { await api(contextRoot(projectId) + "/" + path, data) }
@@ -615,6 +606,7 @@ function display() {
     chooseProject(projectId)
     toast("未找到该工单。")
   }
+  if (!pageReady(tab,board)) return refresh(true)
   if (!libraryProject) chooseProject(projectId)
   const project = localView(tab) && item
   const guestHome = board.user.guest && tab === "projects"
@@ -744,70 +736,37 @@ document.addEventListener("visibilitychange",()=>{
 function signature(data) {
   return JSON.stringify(data, (key, value) => key === "progress" ? undefined : key === "lastSeenAt" ? String(value).slice(0, 16) : value)
 }
-function refresh(force = false) {
-  if (saving) return
+function stopRead() {
   clearTimeout(timer)
-  const request = {}
-  activeRead = request
-  request.done = readBoard(request, force)
-  return request.done
+  activeRead?.controller.abort()
+  activeRead = null
 }
 
-async function loadSnapshot(request) {
-  const current = () => request === activeRead
-  const ticket = tab === "ticket" && ticketId
-  const locate = async () => {
-    const row = await api("/tickets/" + encodeURIComponent(ticket) + "/location")
-    if (!current() || tab !== "ticket" || ticket !== ticketId) return false
-    request.destination = row
-    return true
-  }
-  // A deep link can outlive both the source project and the viewer's membership.
-  // Never fetch the project named in a stale ticket URL before checking access.
-  const resolving = ticket && !board?.tickets?.some(t => t.id === ticket)
-  if (resolving) {
-    try {
-      if (!await locate()) return
-    } catch (error) {
-      if (error.status === 401 && !board?.user) return api("/board")
-      throw error
-    }
-  }
-  // Discover guests without ever requesting workspace resources on their behalf.
-  if (!ticket && !board?.user && (!projectId || pages[tab].library || pages[tab].detail)) {
-    const initial = await api("/board")
-    if (!current()) return
-    if (!initial.user || initial.user.guest) return initial
-  }
-  const target = resolving ? request.destination.projectId : projectId
-  const params = new URLSearchParams(board?.user?.guest && !target ? {} : contextParams(target))
-  pageParams(tab, params, new URL(location.href).searchParams)
-  let next
-  try {
-    next = await api("/board" + (params.size ? "?"+params : ""))
-  } catch (error) {
-    if (!ticket || resolving || ![403,404].includes(error.status)) throw error
-  }
-  if (current() && ticket && !resolving && (!next || (next.user && !next.tickets.some(t => t.id === ticket)))) {
-    // Another user moved this open ticket. Reload under the destination's grants.
-    if (!await locate()) return
-    return api("/board?" + new URLSearchParams(contextParams(request.destination.projectId)))
-  }
-  return next
+function refresh(force = false, { full = modal.open && !board?.view } = {}) {
+  if (saving) return
+  stopRead()
+  const request = { controller:new AbortController() }
+  activeRead = request
+  request.done = readBoard(request, force, full)
+  return request.done
 }
 
 // A project event can supersede the refresh awaited by a save. Follow the
 // newer read so the next dialog sees the saved object, even if reads overlap.
-async function readBoard(request, force) {
+async function readBoard(request, force, full) {
   if (!board) session.replaceChildren(h("div", "loader", icon("logo"), "正在打开工作空间…"))
   try {
-    const next = await loadSnapshot(request)
+    const view = tab, url = new URL(location.href).searchParams
+    const actor = board?.user ?? navigatingUser
+    const { snapshot:next, destination } = await loadSnapshot({
+      actor, tickets:board?.tickets, projectId, ticket:view === "ticket" && ticketId, full,
+      discover:pages[view].library || pages[view].detail, page:params => pageParams(view, params, url),
+    }, request.controller.signal)
     if (activeRead !== request) return activeRead?.done
-    if (!next) return
     const link = readAccountLink()
     if (!next.user || link) {
       applyPreferences({ theme:"dark", density:"standard" })
-      const expired = board?.user && !next.user
+      const expired = actor && !next.user
       const destination = tab
       reset()
       if (expired || next.setup) chooseProject(null)
@@ -817,14 +776,9 @@ async function readBoard(request, force) {
       if (expired) toast("登录已失效，请重新登录。")
       return
     }
-    if (board?.user && board.user.id !== next.user.id) {
-      reset()
-      chooseProject(null)
-      return refresh()
-    }
-    if (request.destination) {
-      if (tab !== "ticket" || ticketId !== request.destination.id) return
-      relocateTicket(request.destination)
+    if (destination) {
+      if (tab !== "ticket" || ticketId !== destination.id) return
+      relocateTicket(destination)
     }
     if (next.user.guest) {
       libraryProject = null
@@ -833,9 +787,9 @@ async function readBoard(request, force) {
         chooseProject(next.projectId)
       }
     }
-    if (projectId && projectId !== next.projectId) throw Object.assign(new Error(), { status: 403 })
-    for (const ticket of next.tickets) Object.assign(ticket, next.ticketActions?.[ticket.id])
+    for (const ticket of next.tickets ?? []) Object.assign(ticket, next.ticketActions?.[ticket.id])
     const changedRole = board?.user && (board.projectId !== next.projectId ||
+      board.user.admin !== next.user.admin || board.user.guest !== next.user.guest ||
       signature(next.permissions) !== signature(board.permissions))
     if (changedRole) {
       if (board.projectId || !edit?.ticketEntry) closeModal()
@@ -851,6 +805,7 @@ async function readBoard(request, force) {
     next.calendarDay = new Date().toDateString()
     const changed = force || signature(next) !== signature(board)
     board = next
+    navigatingUser = null
     subscribe(() => board, refresh)
     updateFeeds(board)
     message($("#network"))
@@ -871,13 +826,18 @@ async function readBoard(request, force) {
     }
   } catch (error) {
     if (activeRead !== request) return activeRead?.done
+    if (error instanceof SessionChanged) {
+      reset()
+      chooseProject(null)
+      return refresh()
+    }
     if (tab === "ticket" && [400,403,404].includes(error.status)) {
       reset()
       chooseProject(null)
       toast("工单不存在或你没有查看权限。")
       return refresh()
     }
-    if (error.status === 401 || (projectId && [403, 404].includes(error.status))) {
+    if (error.status === 401 || ((projectId || board?.user) && [403, 404].includes(error.status))) {
       const destination = tab
       reset()
       if (error.status !== 401 && pages[destination].detail) tab = destination
@@ -891,8 +851,9 @@ async function readBoard(request, force) {
     if (board?.user) message($("#network"), notice)
     else session.replaceChildren(h("div", "loader", notice, button("重试", "refresh", refresh)))
   } finally {
-    if (activeRead === request && (board?.user || !session.querySelector("form"))) {
-      timer = setTimeout(refresh, 2200)
+    if (activeRead === request) {
+      activeRead = null
+      if (board?.user || !session.querySelector("form")) timer = setTimeout(refresh, 2200)
     }
   }
 }

@@ -140,9 +140,9 @@ export function createRouting(db, store, { access, workflows, activity, ready, s
       try { requireInvocation(policy.validate(p, { ...cfg, id, actor }).bot, user.id) }
       catch (error) { cfg.problem = expected(error) }
     }
-    const { mode, revision, botName, problem } = cfg
+    const { mode, revision, botName, problem, inherited } = cfg
     const categorizes = !!(cfg.autoPriority || cfg.labelOptions?.length)
-    if (!permissions.includes('manage')) return { triageSettings: { mode, revision, botName, problem, categorizes } }
+    if (!permissions.includes('manage')) return { triageSettings: { mode, revision, botName, problem, categorizes, inherited } }
     cfg.targets = cfg.targets.filter(t=>t.kind!=='project' || policy.permitted(p,t,user.id))
     return { triageSettings: { ...cfg, categorizes }, triageOptions: policy.options(p, user.id) }
   }

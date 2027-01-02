@@ -74,7 +74,7 @@ export function createWork(db, store, access, { columns, workflows, rules, artif
   const { previewDispatch } = creation
   return {
     command, createTicket, editTicket, recheck, subscription:createSubscriptions(db, store, access),
-    board: { snapshot:reader.snapshot, routingProjection:routing.projection },
+    board: { snapshot:reader.snapshot, routingProjection:routing.projection, routingSnapshot:routing.snapshot, intake },
     order: { ordering:reader.ordering, editTicket, dispatchTicket },
     chats: { client, createTicket, collaboration:{ recheck, previewDispatch, commentTicket, dispatchTicket } },
     transfer: { confirmProject:routing.confirmProject, enqueue, override },

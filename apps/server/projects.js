@@ -46,6 +46,6 @@ export function createProjectProfiles(db) {
     return write(projectId, { ...saved, revision, [key]: value }, saved)
   }
 
-  const { list, forCommand, details, renamed, clearDepartedLeads } = store
-  return { list, forCommand, details, create, replace, updateField, renamed, clearDepartedLeads }
+  const { list, leadCandidates, forCommand, details, renamed, clearDepartedLeads } = store
+  return { list, leadCandidates, forCommand, details, create, replace, updateField, renamed, clearDepartedLeads }
 }

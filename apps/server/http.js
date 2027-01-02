@@ -1,8 +1,5 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check } from './data.js'
-import { selectedContext } from './workspace-context.js'
+import { httpReads } from './http-reads.js'
 import { teamSignInGuard } from './team-endpoint.js'
 
 const clientPath = /^\/api\/client\/(register|poll|start|progress|report|identity|publication)$/
@@ -41,50 +38,16 @@ function requestTarget(req, server, surface, addresses) {
     check(!action, '操作不存在。', 404)
   }
   if (surface === 'client' || surface === 'remote') check(req.method === 'POST' && action, '操作不存在。', 404)
-  return { path, origin, url, hook, link, action, teamRequest }
+  return { path, origin, params: url.searchParams, hook, link, action, teamRequest }
 }
 
 export function httpListeners({ access, tickets, artifacts, board, events, links, automations,
   execute, member, client, addresses, web, manager, cli }) {
   const signIn = teamSignInGuard()
-  async function get(req, server, { path, url, teamRequest }) {
-    const location = /^\/api\/tickets\/([^/]+)\/location$/.exec(path)
-    if (location) return Response.json(tickets.location(req,location[1]))
-    const artifact = /^\/api\/projects\/([^/]+)\/tickets\/([^/]+)\/artifacts\/([^/]+)$/.exec(path)
-    if (artifact && artifact[1] !== WORKSPACE_SCOPE) return artifacts.download(req, ...artifact.slice(1))
-    const sharedFile = /^\/api\/workspace\/tickets\/([^/]+)\/artifacts\/([^/]+)$/.exec(path)
-    if (sharedFile) return artifacts.download(req, WORKSPACE_SCOPE, ...sharedFile.slice(1))
-    if (path === '/api/events') {
-      const response = events.subscribe(req, selectedContext(url.searchParams))
-      server.timeout(req, 0)
-      return response
-    }
-    if (path === '/api/board') {
-      const params = url.searchParams
-      const snapshot = board.immediate(req, selectedContext(params), {
-        directory: params.get('library') === '1', hub: params.get('hub'), agent: params.get('agent'),
-      })
-      if (snapshot.user?.admin) snapshot.teamUrl = addresses.teamUrl ?? null
-      if (teamRequest && snapshot.setup) return Response.json({ setup: false, localSetupRequired: true, user: null })
-      if (snapshot.projectId === WORKSPACE_SCOPE) Object.assign(snapshot, {projectId:null,scope:'workspace'})
-      return Response.json(snapshot)
-    }
-    if (path === '/api/download/cli' || path === '/api/download/manage') {
-      const manage=path==='/api/download/manage'
-      const binary=manage?manager:cli
-      const user = access.current(req)
-      check(user, '请先登录。', 401)
-      check(!user.guest,'访客不能下载管理工具。',403)
-      check(existsSync(binary), '尚未构建本机客户端。', 404)
-      return new Response(Bun.file(binary), { headers: { 'Content-Type': 'application/octet-stream',
-        'Content-Disposition': manage?'attachment; filename="dubhive-manage"':'attachment; filename="dubhive"' } })
-    }
-    const name = path === '/' ? 'index.html' : path.slice(1)
-    check(/^[a-z0-9_-]+\.(html|js|css|svg|woff2|png|webp|ico)$/i.test(name), '资源不存在。', 404)
-    const file = Bun.file(join(web, name))
-    check(await file.exists(), '资源不存在。', 404)
-    return new Response(file)
-  }
+  const get = httpReads({
+    current: access.current, locate: tickets.location, download: artifacts.download,
+    snapshot: board, subscribe: events.subscribe, addresses, web, manager, cli,
+  })
 
   async function post(req, server, { path, origin, teamRequest, hook, link, action }) {
     check(req.method === 'POST' && path.startsWith('/api/'), '请求方式不支持。', 405)

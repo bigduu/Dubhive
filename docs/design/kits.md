@@ -24,15 +24,17 @@
 在 `pages.js` 注册页面。以下三项来自现有实现。
 
 ```js
-runtimes: team("执行环境","device",libraryPage,"资源"),
+runtimes: resource("执行环境","device","资源"),
 cli: project("设备接入","terminal",projectGuide),
 repositories: project("Git 仓库","git",repositoryList,{permission:"manage"}),
 ```
 
 - `space` 用于工作空间页面。`team` 会把页面加入团队二级菜单，默认读取工作空间资源。无项目也能进入，项目 URL 里的旧上下文会被清除。个人对话和知识库用 `detail` 表示明确选择的上下文。
 - `project` 默认需要项目，自动加入项目导航。工单详情与自动化使用 `scope:"optional"`。工单详情先按工单 ID 确认当前归属与访问权限。Triage 的项目筛选仅影响工作空间列表。
-- `library`、`agent`、`hub` 决定请求哪些数据。`render(ctx, topbar, extra)` 返回一个或多个页面节点。需要特定布局的树、已保存视图和计数仍由对应组件绘制。
+- `view` 声明页面所需的精简快照。`resource` 为智能体、执行环境、Skill 和 MCP 选择同一资源目录。`library`、`agent`、`hub` 声明完整快照中需要的附加数据。`render(ctx, topbar, extra)` 返回一个或多个页面节点。需要特定布局的树、已保存视图和计数仍由对应组件绘制。
 - `guest`、`admin`、`permission` 同时控制菜单和直达页面。服务端独立校验当前用户、项目授权和资源访问范围。新增数据类型还需要在服务端实现对应的查询和授权。
+
+[前端数据访问](../../apps/web/data.js) 负责登录探测、页面读取、工单定位和编辑器选项。切换账号、上下文或页面时取消旧请求。工单预览会在目标范围重新读取完整详情。精简页面通过 `/api/events?view=changes` 接收变更和撤权通知，执行面板才订阅运行进度。
 
 ## Agent Kit
 
@@ -52,6 +54,9 @@ GitHub 适配器负责验签与工作流匹配，`hookDelivery(env)` 对临时�
 
 | 请求 | 处理位置 | 边界 |
 | --- | --- | --- |
+| HTTP 读取 | [http-reads.js](../../apps/server/http-reads.js) | 校验上下文和重复参数，统一映射无项目范围。账号引导只取会话。 |
+| 页面读取 | [page-reads.js](../../apps/server/page-reads.js) | 只读事务内按当前授权生成页面数据。搜索入口取最近 8 张可见工单，统计与智能体详情补充相关运行的链接。 |
+| 编辑器 | [ticket-compose.js](../../apps/server/ticket-compose.js) 与 [access.js](../../apps/server/access.js) | 创建工单要求目标范围派工权，候选依赖按各自范围过滤。项目负责人候选限项目管理员。 |
 | 看板读取 | [board.js](../../apps/server/board.js) | 按权限生成快照。访客使用受限字段，按页面加载工作空间资源。 |
 | 账号、个人资源、跨项目操作 | [commands.js](../../apps/server/commands.js) 的 `memberCommands` | 从当前请求读取用户。批量更新、撤销和移动按实际来源与目标复核授权。 |
 | 单一作用域内的操作 | [workspace-context.js](../../apps/server/workspace-context.js) 和 `scopedCommands` | 支持无项目时显式列入工作空间允许的路径。项目专属设置只走项目路径。 |

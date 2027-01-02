@@ -8,6 +8,7 @@ import { chatStore } from '../apps/server/storage/chat.js'
 import { connectionStore } from '../apps/server/storage/connection.js'
 import { records } from '../apps/server/storage/records.js'
 import { workspaceStore } from '../apps/server/storage/workspace.js'
+import { ticketLinks } from '../apps/server/storage/ticket-index.js'
 import { usageIndex } from '../apps/server/statistics.js'
 
 test('only storage talks to SQLite and its server dependencies point inward', async () => {
@@ -69,6 +70,22 @@ test('chat aliases resolve per project and disappear on loss of dispatch permiss
   expect(aliases().sort()).toEqual([['a','a'],['b','b']])
   db.exec("DELETE FROM access_grants WHERE projectId='a'")
   expect(aliases()).toEqual([['b','b']])
+})
+
+test('navigation adds only visible run links beyond the eight most recent tickets', () => {
+  using fixture = database()
+  const {db,store} = fixture
+  db.exec(`INSERT INTO access_users(id,name,passwordHash,admin) VALUES ('actor','Reader','',1);
+    INSERT INTO access_projects VALUES ('p','Restricted');
+    INSERT INTO access_grants VALUES ('p','user','actor','viewer')`)
+  const links = ticketLinks(db)
+  store.put('p','ticket',{id:'old',title:'Restricted',updatedAt:'2025-01-01'})
+  for (let i=1; i<=9; i++) store.put(WORKSPACE_SCOPE,'ticket',{id:String(i),title:String(i),updatedAt:'2026-01-0'+i})
+  const runs = [{ticketId:'old'},{ticketId:'old'},{ticketId:'8'}]
+  expect(links('actor').map(t=>t.id)).toEqual(['9','8','7','6','5','4','3','2'])
+  expect(links('actor',runs).map(t=>t.id)).toEqual(['9','8','7','6','5','4','3','2','old'])
+  db.exec("DELETE FROM access_grants WHERE projectId='p'")
+  expect(links('actor',runs)).toEqual(links('actor'))
 })
 
 test('usage follows live grants and excludes a stale assignment in a different ticket scope', () => {

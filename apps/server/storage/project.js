@@ -33,12 +33,15 @@ export function createProjectStore(db) {
       FROM access_projects p JOIN project_profiles f ON p.id=f.projectId WHERE p.id=?`).get(projectId)
   }
 
+  function leadCandidates(projectId) {
+    return db.query(`SELECT id,name FROM access_users
+      WHERE id IN (SELECT userId FROM access_effective_roles WHERE projectId=?) ORDER BY rowid`).all(projectId)
+  }
+
   function details(projectId, manager) {
     const overview = projectId ? db.query('SELECT overview FROM project_profiles WHERE projectId=?')
       .get(projectId).overview : ''
-    const leadCandidates = manager ? db.query(`SELECT id,name FROM access_users
-      WHERE id IN (SELECT userId FROM access_effective_roles WHERE projectId=?) ORDER BY rowid`).all(projectId) : []
-    return { overview, leadCandidates }
+    return { overview, leadCandidates:manager ? leadCandidates(projectId) : [] }
   }
 
   function create(projectId, creatorId, profile) {
@@ -57,7 +60,7 @@ export function createProjectStore(db) {
   }
 
   return {
-    list, details, forCommand, clearDepartedLeads, create, replace, renamed,
+    list, leadCandidates, details, forCommand, clearDepartedLeads, create, replace, renamed,
     profile: projectId => db.query('SELECT revision,overview,status,priority,startDate,targetDate,leadId FROM project_profiles WHERE projectId=?')
       .get(projectId),
     hasAccess: (projectId, userId) => !!db.query('SELECT 1 FROM access_effective_roles WHERE projectId=? AND userId=?')

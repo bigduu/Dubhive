@@ -86,6 +86,7 @@ export function disconnect() {
 }
 
 export function updateFeeds(board) {
+  if (board.view) return
   const sources = new Map(board.assignments.map(item => [item.id, item.progress]))
   for (const host of document.querySelectorAll("[data-progress]")) {
     const data = sources.get(host.dataset.progress)
@@ -98,11 +99,13 @@ export function updateFeeds(board) {
 export function subscribe(current, refresh) {
   const b = current()
   if (!b?.user || (b.user.guest && !b.projectId) || !window.EventSource) return disconnect()
-  const scope = b.user.id + "/" + b.projectId
+  const params = new URLSearchParams(contextParams(b.projectId))
+  if (b.view) params.set("view","changes")
+  const scope = b.user.id + "/" + params
   if (key === scope) return
   disconnect()
   key = scope
-  const source = stream = new EventSource("/api/events?" + new URLSearchParams(contextParams(b.projectId)))
+  const source = stream = new EventSource("/api/events?" + params)
   source.onopen = () => { if (stream === source) signal(true) }
   source.onerror = () => { if (stream === source) signal(false) }
   source.addEventListener("revoked", () => {

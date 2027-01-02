@@ -4,7 +4,7 @@ import { ticketFiles } from "./ticket-files.js"
 import { button, h, hint, icon, tool } from "./ui.js"
 import { picker } from "./triage-picker.js"
 import { ticketEditor, ticketText } from "./ticket-edit.js"
-import { loadedScope, scopeActions, ticketDestinations, contextParams, contextRoot, unscoped } from "./workspace-context.js"
+import { loadedScope, scopeActions, ticketDestinations, contextRoot, unscoped } from "./workspace-context.js"
 
 const eligible = b => ticketDestinations(b).filter(p => scopeActions(b, p.id)?.dispatch)
 const valueFor = id => unscoped(id) ? "" : id
@@ -41,7 +41,6 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
   if (ctx.board.user.guest) return
   const text = ticketText()
   const attachments = ticketFiles(ctx)
-  const actor = ctx.board.user.id
   let projects = eligible(ctx.board)
   const initial = projects.find(p => p.id === initialProjectId)
   const { repeat = false, ...defaults } = options
@@ -146,6 +145,7 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
 
   async function load(id, seed) {
     const request = ++serial
+    const childTitles = target && target.projectId === id && children.input.value
     bind(null, { priority:seed?.priority })
     if (id === undefined) {
       notice.append(hint("当前项目不可用或你没有建单权限。请重新选择工单的可见范围。"))
@@ -153,11 +153,17 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
     }
     notice.append(hint(unscoped(id) ? "正在读取工作空间…" : "正在读取项目设置…"))
     try {
-      const board = await ctx.api("/board?" + new URLSearchParams(contextParams(id)))
+      const board = await ctx.loadComposer(id)
       if (!form.isConnected || request !== serial) return
-      if (board.user?.id !== actor || !loadedScope(board, id) || !board.permissions.includes("dispatch"))
+      if (board.view !== "compose" || !board.permissions.includes("dispatch"))
         throw Error("工单权限已变化。")
-      bind(board, seed)
+      // Local parents and children use the same references as the dependency picker.
+      bind({ ...board, tickets:board.workIndex.filter(t => t.projectId === id) }, seed)
+      if (childTitles) {
+        children.input.value = childTitles
+        children.field.open = true
+        children.input.dispatchEvent(new Event("input"))
+      }
     } catch (err) {
       if (form.isConnected && request === serial)
         notice.replaceChildren(hint(err.message), button("重试", "refresh", () => load(id, seed), "quiet"))
@@ -168,15 +174,22 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
     const available = eligible(next.board)
     if (JSON.stringify(projects) !== JSON.stringify(available)) {
       const id = scopeFor(select.value)
+      const revoked = projects.some(p => !available.some(a => a.id === p.id))
       projects = available
-      if (projects.some(p => p.id === id)) choices(id)
-      else {
+      if (projects.some(p => p.id === id)) {
+        choices(id)
+        // A revoked project may still have titles or checked IDs in the dependency list.
+        if (revoked) {
+          ctx.toast("项目权限已变化，请重新核对工单属性和指派。")
+          load(id, defaults.parentId ? defaults : undefined)
+        }
+      } else {
         // Never broaden a private draft to the entire workspace after revocation.
         choices()
         load()
       }
     }
-    if (target && loadedScope(next.board, target.projectId) &&
+    if (target && !next.board.view && loadedScope(next.board, target.projectId) &&
         watchKey !== JSON.stringify(editor.watch(next.board))) {
       const id = target.projectId
       bind(null)
@@ -197,7 +210,7 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
         trigger.title = select.selectedOptions[0].label
         load(scopeFor(select.value))
       }
-      if (initial && loadedScope(ctx.board, initial.id)) {
+      if (initial && !ctx.board.view && loadedScope(ctx.board, initial.id)) {
         try { bind(ctx.board, defaults) }
         catch (error) { bind(null); notice.append(hint(error.message)) }
       } else load(initial?.id, defaults)

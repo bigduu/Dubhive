@@ -26,6 +26,22 @@ export function createWorkflows(store, db, authorize) {
     return { revision, defaultId }
   }
 
+  // Compose may list a plan only when all of its agents are callable here.
+  // Resolve reviewer, checkout and revision changes with the same checks as dispatch.
+  function dispatchChoices(p, bots) {
+    const workflows = listFlows(p).filter(flow => {
+      if (!flow.steps.every(step => bots.has(step.botId))) return false
+      try {
+        if (!flow.workspace) bindings.verify(p,flow)
+        return true
+      } catch (error) {
+        if (error.status === 404 || error.status === 409) return false
+        throw error
+      }
+    })
+    return { workflows, workflowSettings:settings(p,workflows) }
+  }
+
   function snapshot(p, manage = false, actor) {
     const flows = bindings.visible(p, manage, actor)
     return {
@@ -94,5 +110,5 @@ export function createWorkflows(store, db, authorize) {
     })
   }
 
-  return { snapshot, command, resolve, list:listFlows, lookup, settings }
+  return { snapshot, command, resolve, list:listFlows, lookup, settings, dispatchChoices }
 }

@@ -25,8 +25,8 @@ function describe(resource, read) {
 
 // Only the same callable subset as the workspace queue belongs in the
 // directory. Do not put another owner's recipe in the studio's editable list.
-function sharedAgents(db,store,user) {
-  const agents=store.all(WORKSPACE_SCOPE,'bot').filter(bot=>bot.ownerId!==user.id &&
+function sharedAgents(db,store,bots,user) {
+  const agents=bots.filter(bot=>bot.ownerId!==user.id &&
     (canInvoke(bot,user.id) || canChat(bot,user.id)))
   if (!agents.length) return []
   const seen=runtimeSeen(db,WORKSPACE_SCOPE)
@@ -91,7 +91,9 @@ export function directory(db,store,access,{projects,user,users},agent) {
     result.items.push(item)
     rows.set(r.id,item)
   }
-  for (const item of sharedAgents(db,store,user)) {
+  const callable = store.all(WORKSPACE_SCOPE,'bot')
+  result.runnable = callable.filter(bot=>canInvoke(bot,user.id)).map(bot=>bot.id)
+  for (const item of sharedAgents(db,store,callable,user)) {
     result.items.push(item)
     rows.set(item.id,item)
   }

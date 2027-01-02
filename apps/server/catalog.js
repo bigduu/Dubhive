@@ -71,5 +71,5 @@ export function createCatalog(db, store, access, projectSkills) {
     }
   }
 
-  return { documentIndex:scope=>documentIndex(db,scope), snapshot, projectDocument:knowledge.command, privateDocument, privateDocuments, workspaceDocument, workspaceDocuments }
+  return { documents, documentActivity:knowledge.activity, documentIndex:scope=>documentIndex(db,scope), snapshot, projectDocument:knowledge.command, privateDocument, privateDocuments, workspaceDocument, workspaceDocuments }
 }
