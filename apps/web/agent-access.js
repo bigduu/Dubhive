@@ -1,3 +1,5 @@
+import { formError } from "./form-kit.js"
+import { sharingScope, sharingPayload } from "./agent-form.js"
 import { avatar, button, h, hint, icon } from "./ui.js"
 
 const titles = { project:"项目派工成员", private:"仅所有者", members:"指定成员" }
@@ -35,7 +37,7 @@ export function accessEditor(board, bot, api) {
     hint("开启后，符合调用范围的成员可在无项目工单、工作流和 Triage 中使用。关闭时只有你能派无项目工单。")))
   const info = hint("")
   const unavailableSharing = hint("")
-  let isolated = true
+  let sharing = { isolated:true, borrowed:false }
   const count = h("small", { "aria-live":"polite" })
   const options = h("div", { className:"agent-access-modes", role:"radiogroup", "aria-label":"调用范围" },
     Object.entries(choices).map(([value, label]) => h("label","",
@@ -44,11 +46,7 @@ export function accessEditor(board, bot, api) {
       h("span","",label))))
   function option(person) {
     const input = h("input", { type:"checkbox", name:"accessMember", value:person.id, checked:selected.has(person.id) })
-    input.onchange = () => {
-      if (input.checked) selected.add(person.id)
-      else selected.delete(person.id)
-      update()
-    }
+    input.onchange = update
     return { person, input, row:h("label","",avatar(person),h("span","grow truncate",person.name),input) }
   }
   const people = members.map(option)
@@ -99,14 +97,16 @@ export function accessEditor(board, bot, api) {
       if (current()) lookup.disabled = false
     }
   }
-  const error = h("p",{ role:"alert", className:"error", hidden:true },board.workspace ? "请至少选择一名工作空间成员，或更改调用范围。" : "请至少选择一名派工成员，或更改调用范围。")
+  const error = formError()
+  error.textContent = board.workspace ? "请至少选择一名工作空间成员，或更改调用范围。" : "请至少选择一名派工成员，或更改调用范围。"
   const panel = h("div","agent-access-picker",
     (lookup || people.length > 6) && h("div","row",h("label","search grow",icon("search"),search),lookup),
     list,
     unavailable.length > 0 && hint(unavailable.length + (board.workspace ? " 名成员已停用，保存时从名单移除。" : " 名成员已失去派工权限，保存时从名单移除。")),error)
-  const ids = () => people.filter(p => selected.has(p.person.id)).map(p => p.person.id)
+  const ids = () => people.filter(p => p.input.checked).map(p => p.person.id)
   function update() {
     if (board.workspace) {
+      const { isolated } = sharing
       share.disabled = chat.disabled = !isolated || mode === "private"
       if (share.disabled) share.checked = chat.checked = false
       scope.hidden = conversations.hidden = !isolated
@@ -120,26 +120,29 @@ export function accessEditor(board, bot, api) {
       (board.workspace ? "项目内仍需单独授权，调用范围不改变工单和交付物的可见性。" : "仍需项目派工权限。项目工单和交付物沿用原有可见范围。")
   }
   update()
+  const field = h("section","studio-section",h("div","row",h("h3","grow","调用权限"),count),
+    h("div","studio-card agent-access",options,info,panel,board.workspace && unavailableSharing,scope,conversations))
+  const limited = hint("使用他人授权的资源，仅限自己调用。保存后不能授权给成员或项目。")
+  limited.hidden = true
   return {
-    setDevice(device) {
+    fields:[field,limited],
+    setResources(device, pins) {
       if (!board.workspace) return
-      isolated = !!device?.sharedProjects
+      sharing = sharingScope(board, device, pins)
+      field.hidden = sharing.borrowed
+      limited.hidden = !sharing.borrowed
       unavailableSharing.textContent = device ? "此执行环境不支持隔离。更换执行环境后可使用无项目派工与个人对话。" :
         "绑定支持隔离的执行环境后，可开启派工和对话共享。"
       update()
     },
-    get allowChat() { return !chat.disabled && chat.checked },
-    get workspaceShared() { return !share.disabled && share.checked },
-    field: h("section","studio-section",h("div","row",h("h3","grow","调用权限"),count),
-      h("div","studio-card agent-access",options,info,panel,board.workspace && unavailableSharing,scope,conversations)),
     payload() {
       const memberIds = mode === "members" ? ids() : []
-      if (mode === "members" && !memberIds.length) {
+      if (!sharing.borrowed && mode === "members" && !memberIds.length) {
         error.hidden = false
         error.scrollIntoView({block:"center"})
         return null
       }
-      return { mode, memberIds }
+      return sharingPayload(board.workspace, sharing, { mode, memberIds }, share.checked, chat.checked)
     },
   }
 }

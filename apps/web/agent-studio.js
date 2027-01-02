@@ -1,108 +1,13 @@
 import { agentDraft } from "./agent-draft.js"
-import { agentStarters } from "./agent-starters.js"
+import { identity } from "./agent-identity.js"
 import { avatar, button, field, h, hint, icon, submit, warning } from "./ui.js"
 import { agentWriting } from "./agent-writing.js"
-import { agentPortrait } from "./agent-portrait.js"
+import { agentFormState, editorVersion, hasIdentity } from "./agent-form.js"
 import { bindings } from "./harnesses.js"
 import { chooseRuntime, runtimeSettings, studioSteps } from "./agent-runtime.js"
 import { workflowLibrary } from "./workflows.js"
 import { projectGrants } from "./skills.js"
 import { accessEditor } from "./agent-access.js"
-
-const templates = [
-  { id: "review", name: "代码审查员", description: "复核变更、测试覆盖和兼容性风险。",
-    instructions: "先阅读工单的验收标准，再逐项检查相关变更和测试。只做审查，不修改文件。\n按影响程度列出问题、文件位置、复现条件和修复建议。没有发现问题时，说明检查范围和未验证的场景。" },
-  { id: "delivery", name: "研发工程师", description: "根据工单实现需求并提交验证结果。",
-    instructions: "先理解现有实现和验收标准。复现问题并补充回归测试，再完成必要的修改。边界不清时请提出具体问题。\n交付时列出修改范围、验证命令和结果，标明尚未验证的场景。不要自行发布或操作生产数据。" },
-  { id: "qa", name: "质量验证员", description: "验证主要场景、边界条件和异常恢复。",
-    instructions: "将验收标准拆成可复现的检查步骤，使用独立测试数据。覆盖正常路径、边界输入和失败恢复。\n给出每项预期、实测结果和证据，区分通过、未通过与无法验证。遇到阻塞时说明原因，不改动产品代码。" },
-  { id: "research", name: "调研分析师", description: "归纳材料，整理可追溯的决策依据。",
-    instructions: "先确认问题、受众和材料范围，提取有依据的事实，交叉核对冲突信息。\n先给出结论，再列出证据和来源。明确区分事实、推断与待确认项，资料不足时说明缺口，不编造数据。" },
-]
-
-const textOf = item => ({
-  name: item?.name ?? "", description: item?.description ?? "", instructions: item?.instructions ?? "",
-})
-const duplicate = bot => ({ ...textOf(bot), name: Array.from(bot.name).slice(0, 116).join("").trimEnd() + "（副本）" })
-
-function templatePicker(board, bot, read, apply) {
-  const existing = board.bots.filter(b => b.id !== bot?.id)
-  const choices = new Map(templates.map(t => [t.id, t]))
-  const list = h("select", { id: "agent-template", "aria-label": "职责模板或已有智能体" },
-    new Option("选择模板或复制已有配置", ""),
-    h("optgroup", { label: "职责模板" }, templates.map(t => new Option(t.name, t.id))),
-    existing.length ? h("optgroup", { label: board.workspace ? "从我的智能体复制文字" : "从项目智能体复制文字" }, existing.map(item => {
-      choices.set(item.id, duplicate(item))
-      return new Option(item.name + " · v" + item.revision, item.id)
-    })) : null)
-  const note = hint("")
-  const use = button("套用", null, () => {
-    apply(textOf(choices.get(list.value)))
-    list.value = ""
-    list.onchange()
-  }, "light", "apply-agent-template")
-  list.onchange = () => {
-    const choice = choices.get(list.value)
-    use.disabled = note.hidden = !choice
-    use.textContent = choice && Object.values(read()).some(Boolean) ? "替换文字" : "套用"
-    note.textContent = choice ? (choice.description || choice.name) + " 仅替换名称、简介和指令。" : ""
-  }
-  list.onchange()
-  return h("div", "studio-templates", h("div", "row", list, use), note)
-}
-
-function identity(board, bot, initial, draft) {
-  const name = h("input", { name: "name", "aria-label":"名称", value: initial.name, maxLength: 120, required: true,
-    placeholder: "例如，前端审查员", autocomplete: "off" })
-  const description = h("textarea", { rows: 2, name: "description", value: initial.description,
-    placeholder: "向团队介绍它擅长的工作", maxLength: 500 })
-  const instructions = h("textarea", { name: "instructions", rows: 6, maxLength: 4000, required: true,
-    value: initial.instructions, placeholder: "写明职责、工作范围、检查方法和交付要求。每次派工都会附上这份指令。" })
-  const starters = agentStarters(initial.starters, update)
-  const read = () => ({ starters:starters.value, avatar:portrait.value, name: name.value, description: description.value, instructions: instructions.value })
-  const counter = h("small")
-  const length = h("small")
-  const portrait = agentPortrait(name, initial.avatar, update)
-  const status = draft.status
-  const conflict = h("span", "studio-conflict", "已有同名智能体，建议使用容易区分的名称。")
-  let restore
-  function update(store = true) {
-    const value = name.value.trim()
-    portrait.draw()
-    counter.textContent = description.value.length + " / 500"
-    length.textContent = instructions.value.length + " / 4000"
-    conflict.hidden = !board.bots.some(b => b.id !== bot?.id && b.name === value)
-    name.setCustomValidity(value ? "" : "请填写智能体名称。")
-    instructions.setCustomValidity(instructions.value.trim() ? "" : "请填写工作指令。")
-    if (!store) return
-    restore?.remove()
-    const text = read()
-    const empty = !text.starters?.length && !text.avatar && !text.name && !text.description && !text.instructions
-    draft.write(empty ? null : text)
-  }
-  function apply(text, store = true) {
-    if ("starters" in text) starters.restore(text.starters)
-    if ("avatar" in text) portrait.restore(text.avatar)
-    name.value = text.name
-    description.value = text.description
-    instructions.value = text.instructions
-    update(store)
-  }
-  for (const input of [name, instructions, description]) input.oninput = () => update()
-  update(false)
-  restore = draft.restore(value => apply(value, false))
-  return {
-    read, status, restore, apply,
-    identity: h("div", "studio-card",
-      h("div", "studio-property", h("span", "", "名称", h("small", "", "必填")), h("span", "studio-name", portrait.picker, name)),
-      conflict,
-      h("label", "studio-property", h("span", "", "简介", h("small", "", "用于展示，不加入任务指令")),
-        h("span", "studio-text", description, counter)), starters.field),
-    behavior: h("div", "studio-card", h("label", "studio-instructions",
-      h("span", "row", h("strong", "grow", "工作指令"), length), instructions)),
-    templates: templatePicker(board, bot, read, apply),
-  }
-}
 
 function completed(ctx, id, connect, open) {
   const { board } = ctx
@@ -151,36 +56,22 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
   const title = bot ? "编辑智能体" : source ? "复制智能体" : "新建智能体"
   const draft = agentDraft(ctx, bot, source)
   const access = accessEditor(ctx.board, bot, ctx.api)
-  const grants = new Map()
-  if (deviceSkill) grants.set(JSON.stringify([deviceId, "skill", deviceSkill.id, deviceSkill.version]), true)
-  const pins = new Map((bot?.projectSkills ?? [])
-    .filter(ref=>ctx.board.projectSkills?.some(s=>s.id===ref.id && !s.botOnly))
-    .map(s => [s.id, s.revision]))
-  if (projectSkill) pins.set(projectSkill.id, projectSkill.revision)
-  let text = source ? duplicate(source) : { ...textOf(proposal ?? bot), avatar: bot?.avatar, starters: bot?.starters }
-  let modelId = bot?.modelId ?? ""
+  const editor = agentFormState(ctx.board, { bot, source, proposal, projectSkill, deviceSkill, deviceId })
+  const {pins, grants} = editor
   function selectRuntime(current, state) {
     chooseRuntime(current, { title, project, state, configure, editing: !!bot, connect: (fresh, back) => connect(fresh, bot?.id, back),
-      resume: !bot && !source && !proposal && !Object.values(text).some(Boolean) &&
+      resume: !bot && !source && !proposal && !hasIdentity(editor.text) &&
         ((fresh, draftBot, selection) => agentStudio(fresh, { bot:draftBot, ...selection }, connect)),
-      restore: fresh => draft.restore(value => { text = value; configure(fresh, state) }) })
+      restore: fresh => draft.restore(value => { editor.text = value; configure(fresh, state) }) })
   }
   function configure(current, state) {
     const { board, dialog } = current
-    const fields = identity(board, bot, text, draft)
+    const fields = identity(board, bot, editor.text, draft)
     let selected
-    const borrowed = () => current.workspace && (selected?.borrowed ||
-      board.projectSkills.some(s=>s.borrowed && pins.has(s.id)))
-    const model = field("ACP 模型 ID","modelId",{optional:true,maxLength:120,value:modelId,placeholder:"默认使用执行端设置"})
-    model.oninput = e=>{ modelId=e.target.value.trim() }
+    const model = field("ACP 模型 ID","modelId",{optional:true,maxLength:120,value:editor.modelId,placeholder:"默认使用执行端设置"})
+    model.oninput = e=>{ editor.modelId=e.target.value.trim() }
     const shared = projectGrants(current, pins)
-    const limited = hint("使用他人授权的资源，仅限自己调用。保存后不能授权给成员或项目。")
-    const updateScope=()=>{
-      const locked=!!borrowed()
-      access.field.hidden=locked
-      limited.hidden=!locked
-      access.setDevice(locked ? null : selected)
-    }
+    const updateScope = () => access.setResources(selected, pins)
     shared.field.addEventListener("change",updateScope)
     const save = submit("", "check")
     save.id = "save-agent"
@@ -189,11 +80,11 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
       updateScope()
       save.replaceChildren(icon("check"), device ? bot ? current.workspace ? "保存更改" : "保存新版本" : "创建智能体" : ctx.workspace ? "保存至工作空间" : "保存并授权给项目")
     } })
-    const writing = agentWriting(current, runtime, fields, () => modelId)
+    const writing = agentWriting(current, runtime, fields, () => editor.modelId)
     for (const section of runtime.fields) section.addEventListener("change", () => writing.sync())
     model.addEventListener("input", () => writing.sync())
     const change = button("更换环境", "device", () => {
-      text = fields.read()
+      editor.text = fields.read()
       selectRuntime(current, runtime.selection())
     }, "quiet", "agent-change-runtime")
     const affected = bot && board.workflows.filter(flow => !flow.disabled && flow.steps.some(step => step.botId === bot.id))
@@ -215,7 +106,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
           h("div", "studio-card", runtime.fields,
             h("div","studio-model",model,hint("指定模型需要执行端支持 session/set_model。不可用时停止派工，不自动切换。")),
             shared.field)),
-        access.field,limited,
+        access.fields,
         hint(current.workspace ? "仅你可编辑配置。项目使用需要单独授权，设备凭据保留在执行机器上。" : "智能体归你所有，保存后将授权给当前项目。设备凭据保留在执行机器上。"),
       ],
       actions: [fields.status, save],
@@ -232,19 +123,21 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, fromLibrary
         } else form.elements.namedItem(focus==="instructions" ? "instructions" : "name")?.focus({preventScroll:!focus})
         focus = null
       }),
-      watch: b => [b.bots.find(item => item.id === bot?.id)?.revision,
-        b.bots.find(item => item.id === bot?.id)?.sharingRevision, b.members,
-        b.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp, d.sharedProjects, d.borrowed])],
+      authorized: b => !bot || b.bots.some(row => row.id === bot.id && row.canEdit !== false && !row.shared),
+      watch: b => editorVersion(b, bot?.id),
       sync: fresh => { runtime.sync(fresh.board); writing.sync(fresh.board) },
       onSubmit: data => {
-        const policy = borrowed() ? {mode:"private",memberIds:[]} : access.payload()
+        const policy = access.payload()
         if (!policy) return
         const target = runtime.payload(data)
         let savedId
         const profile = fields.read()
         return {
-          path: "bots", data: { ...(bot && { id: bot.id, revision: bot.revision }), ...profile, starters:profile.starters ?? [], sharingRevision:bot?.sharingRevision ?? 0, modelId, ...target,
-            projectSkills: shared.payload(), access: policy, ...(current.workspace && {workspaceShared:!borrowed() && access.workspaceShared,allowChat:!borrowed() && access.allowChat}) },
+          path: "bots", data: {
+            ...(bot && { id:bot.id, revision:bot.revision }), sharingRevision:bot?.sharingRevision ?? 0,
+            ...profile, starters:profile.starters ?? [], modelId:editor.modelId,
+            ...target, projectSkills:shared.payload(), ...policy,
+          },
           success: target.deviceId ? "智能体已保存" : current.workspace ? "已保存至工作空间" : "已授权给当前项目，绑定执行环境后即可派工",
           clearDraft: draft.clear,
           after: result => { savedId = result.id },

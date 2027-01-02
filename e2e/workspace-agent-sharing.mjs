@@ -169,7 +169,9 @@ test("workspace agents open without projects and consent does not change indepen
   assert.doesNotMatch(await profile.innerText(),/私人目录|内部指令|工作指令|尚未授权|模型/)
   assert.equal(await peer.locator("#profile-edit,#profile-grant").count(),0)
   await peer.locator("#profile-create-ticket").click()
-  await preview.locator("#save-ticket").waitFor()
+  // The disabled composer mounts before its scoped choices arrive.
+  await preview.locator("#confirm-create-dispatch").waitFor()
+  assert.equal(await preview.locator("#confirm-create-dispatch").isChecked(),false)
   assert.equal(await preview.locator("select[name=assigneeId]").inputValue(),"bot:"+agent.id)
   await peer.keyboard.press("Escape")
   await peer.goto(url+"/?view=myAgents")

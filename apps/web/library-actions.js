@@ -54,9 +54,10 @@ function workspaceEditor(ctx) {
     openChat:id=>personalChat(ctx,board.bots.find(b=>b.id===id)),
     createTicketForAgent:id=>board.runnable.includes(id) && ctx.createTicketForAgent(id),
     dialog(options) {
-      const {watch,live,sync,onSubmit}=options
+      const {authorized,watch,live,sync,onSubmit}=options
       const save=receipt()
       ctx.dialog({...options,
+        authorized:authorized && (next=>authorized(configuration(next))),
         watch:watch && (next=>watch(configuration(next))),
         live:live && (next=>live(workspaceEditor(next))),
         sync:sync && ((next,fields)=>sync(workspaceEditor(next),fields)),
