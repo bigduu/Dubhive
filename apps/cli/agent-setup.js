@@ -9,6 +9,8 @@ import { agentRecipes, setupRecipe } from '../../packages/agent-plugins/recipes.
 import { uuid } from './repositories.js';
 import { externalLauncher, scan } from './local.js';
 import { installOfficial, loginOfficial } from './official-agents.js';
+import { magpieCatalog } from './magpie-catalog.js';
+import { openConfiguration } from './setup-key.js';
 import { configureAccount } from './provider-setup.js';
 import { managedAgent } from './managed-agent.js';
 
@@ -97,9 +99,37 @@ export async function preinstallBamboo(journal) {
   console.warn('Bamboo 预装未完成，已保留设备配对。可在插件页检查并重试。');
 }
 
+// Only remove a private account created for a named model. Never remove
+// login/default accounts, session slots, checkouts or a path sent over the wire.
+export async function retireModels(journal,profile,sessions,ids) {
+  const prior = profile.modelAccounts ?? [];
+  const retired = prior.filter(a=>ids.includes(a.id));
+  if (!retired.length) return;
+  const parent = join(await realpath(journal.home),'accounts');
+  await privateDirectory(parent);
+  for (const {harness,pluginId} of retired) {
+    await sessions.retireAccount(harness.accountIdentity);
+    const path = harness.accountRoot;
+    if (path!==join(parent,basename(path)) || !basename(path).startsWith(pluginId+'-') ||
+        !/^[a-z]+-[A-Za-z0-9]{6}$/.test(basename(path))) continue;
+    if (await privateDirectory(path).catch(()=>null)===harness.accountIdentity)
+      await rm(path,{recursive:true,force:true});
+  }
+  journal.updateHarnesses(profile,{modelAccounts:prior.filter(a=>!ids.includes(a.id))});
+}
+
 export async function runAgentSetup(journal, profile, task, signal, report, provision = managedAgent) {
   if (!allowsAgentSetup(profile) || !uuid(task?.id) || signal.aborted) return;
   const { id, action, pluginId, revision, recipeId } = task;
+  if (action==='catalog') {
+    if (!uuid(task.operationId) || !sealedConfiguration(task.sealed)) return;
+    let catalog;
+    try {
+      const {baseUrl,apiKey} = await openConfiguration(profile,task);
+      catalog = await magpieCatalog({baseUrl,apiKey,signal});
+    } catch { catalog = {error:'unsupported'}; }
+    return report({id,catalog});
+  }
   let link;
   const authorize = async () => {
     const response = await report({ id, status:'running', ...(link && {link}) });
@@ -109,12 +139,14 @@ export async function runAgentSetup(journal, profile, task, signal, report, prov
   };
   await authorize();
   const recipe = typeof recipeId === 'string' && setupRecipe(pluginId, recipeId);
-  const configuring = action==='configure';
+  const binding = action==='bindModel';
+  const configuring = binding || action==='configure';
   const replacing = configuring || action==='login';
-  if (!Object.keys(task).every(key => fields.includes(key) || configuring && ['operationId','sealed'].includes(key)) || !isHarnessId(pluginId) || pluginId === 'custom' ||
-      !Number.isSafeInteger(revision) || revision < 1 || !['detect', 'install', 'login', 'configure'].includes(action) ||
+  if (!Object.keys(task).every(key => fields.includes(key) || binding && key==='modelProfile' || configuring && ['operationId','sealed'].includes(key)) || !isHarnessId(pluginId) || pluginId === 'custom' ||
+      !Number.isSafeInteger(revision) || revision < 1 || !['detect', 'install', 'login', 'configure', 'bindModel'].includes(action) ||
       (!recipe && (recipeId !== undefined || action !== 'detect')) ||
       (replacing && (!recipe?.builtin || profile.installations?.[pluginId]?.id !== recipeId)) ||
+      (binding && (!uuid(task.modelProfile?.id) || (profile.modelAccounts?.length ?? 0)>=128)) ||
       (configuring && (!configurableProviders.includes(pluginId) || !uuid(task.operationId) || !sealedConfiguration(task.sealed))) ||
       (action==='login' && (!webProviders.includes(pluginId) ||
         !profile.harnesses.some(h=>h.id===pluginId && (h.status==='login_required' ||
@@ -123,6 +155,9 @@ export async function runAgentSetup(journal, profile, task, signal, report, prov
   }
   const receipt = journal.claimSetup(id, JSON.stringify([pluginId, revision, action, recipeId]));
   if (receipt) return report(receipt);
+
+  if (binding && profile.modelAccounts?.some(a=>a.pluginId===pluginId && a.id===task.modelProfile.id))
+    return report({id,status:'ready'});
 
   // Package downloads may outlive a normal heartbeat. Stop the installer on
   // denial or loss of contact and require fresh permission before binding.
@@ -152,6 +187,11 @@ export async function runAgentSetup(journal, profile, task, signal, report, prov
       }
       stop.throwIfAborted();
       outcome = await prepare(journal.home, candidate, task, recipe, stop, provision);
+      if (binding && outcome.status==='ready') {
+        // Keep both the default installation and each other named account intact.
+        const harness = outcome.changes.harnesses.find(h=>h.id===pluginId);
+        outcome.changes = {modelAccounts:[...(profile.modelAccounts ?? []),{id:task.modelProfile.id,pluginId,harness}]};
+      }
     } catch (error) {
       outcome = failed(errors.includes(error?.code) ? error.code : 'unavailable');
     } finally {

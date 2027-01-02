@@ -14,9 +14,9 @@ import { sourceFiles } from './files.js';
 import { progressReporter } from './progress.js';
 import { authorizedJob, sharedProfile } from './shared.js';
 import { magpiePort } from './provider-setup.js';
-import { setupPublicKey } from './setup-key.js';
+import { modelPublicKey, setupPublicKey } from './setup-key.js';
 import { officialSetup } from './official-agents.js';
-import { allowsAgentSetup, runAgentSetup } from './agent-setup.js';
+import { allowsAgentSetup, runAgentSetup, retireModels } from './agent-setup.js';
 
 async function post(profile, action, body, signal) {
   const { server, token } = profile;
@@ -74,7 +74,9 @@ async function pollServer(journal, profile, stop, executing) {
     ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
     agentSetup: allowsAgentSetup(profile),
     ...(allowsAgentSetup(profile) && {officialSetup:{...officialSetup(profile),
-      ...(profile.installations && {setupKey:await setupPublicKey(profile).catch(()=>undefined),magpiePort:await magpiePort()})}}),
+      setupKey:await setupPublicKey(profile).catch(()=>undefined),magpiePort:await magpiePort(),
+      modelKey:await modelPublicKey(profile,journal.home).catch(()=>undefined),
+      bindings:profile.modelAccounts?.map(({id,pluginId})=>({id,pluginId}))}}),
     ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
   }, stop);
   return { ...result, publishing };
@@ -115,7 +117,7 @@ export async function execute(journal, registration, job, signal, sessions, inte
   const finish = async outcome => {
     const receipt = receiptFor(outcome);
     journal.finish(receipt);
-    await deliver(journal, profile, receipt, signal);
+    await deliver(journal, registration, receipt, signal);
   };
   if (claim.sessionId) {
     return finish({ sessionId: claim.sessionId, status: 'unknown', notice: '原会话已绑定，不能再次派工。' });
@@ -135,6 +137,7 @@ export async function execute(journal, registration, job, signal, sessions, inte
   // Retry a lost start acknowledgement with the same durable claim. An HTTP
   // failure here must not be treated as an ACP failure or release the job.
   await post(profile, 'start', { ...key, ...protocol, ...(job.modelId && {modelId:job.modelId}),
+    ...(job.modelProfileId && {modelProfileId:job.modelProfileId}),
     ...(job.harnessId && { harnessId: job.harnessId }),
     ...(job.pluginVersion && { pluginVersion:job.pluginVersion, pluginRevision:job.pluginRevision }),
     ...(job.nativeProjectKey && { nativeProjectKey:job.nativeProjectKey }) }, signal);
@@ -228,7 +231,7 @@ export async function execute(journal, registration, job, signal, sessions, inte
     const git = checkout && { ...await checkout.finish(), ...(proof && { check: proof }) };
     outcome = { sessionId, status: 'completed', summary, ...(git && { git }), ...(usage && { usage }) };
   } catch (error) {
-    if (error.code === 'ACP_AUTH' && profile.harnesses) {
+    if (error.code === 'ACP_AUTH' && profile.harnesses && !job.modelProfileId) {
       const harnesses = profile.harnesses.map(item => item.id === selected.harness.id
         ? { id: item.id, name: item.name, ...(item.pluginVersion && { pluginVersion:item.pluginVersion }), status: 'login_required', supportsMcp: false } : item);
       const harness = harnesses.find(item => item.id === profile.defaultHarnessId);
@@ -321,9 +324,11 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
     failures = 0;
   }
   async function poll(stop, executing) {
-    const { job, refreshId, publication, publishing, setupTask } = await pollServer(journal, profile, stop, executing);
+    const { job, refreshId, publication, publishing, setupTask, retiredModels } = await pollServer(journal, profile, stop, executing);
     check(job === null || (job && typeof job === 'object' && !Array.isArray(job)), '轮询回执无效。');
     journal.heartbeat();
+    if (!executing && !job && Array.isArray(retiredModels) && !stop.aborted)
+      await retireModels(journal,profile,sessions,retiredModels);
     if (!executing && !job && publishing && publication && !stop.aborted) {
       const {ruleId, assignmentId, sha, bindingId, repositoryKey} = publication;
       const shared = bindingId !== undefined || repositoryKey !== undefined;

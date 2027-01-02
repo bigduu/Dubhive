@@ -252,7 +252,10 @@ export function nativeHarness(profile, id) {
 export function inventory(profile) {
   if (profile.harnesses) return {
     defaultHarnessId: profile.defaultHarnessId,
-    harnesses: profile.harnesses.map(publicHarness),
+    harnesses: profile.harnesses.map(row=>{
+      const named = profile.agentSetup && row.status==='login_required' && profile.modelAccounts?.find(a=>a.pluginId===row.id);
+      return publicHarness(named ? {...named.harness,profileRequired:true} : row);
+    }),
   };
   if (!advertises(profile.harness)) return {};
   const entry = publicHarness({ ...profile.harness, status:'ready', supportsMcp:profile.supportsMcp });
@@ -288,7 +291,10 @@ export function preflight(profile, job, journal) {
     verify(profile.git.check.executable, false);
   }
   verify(profile.workspace, true);
-  let harness = available(profile, job.harnessId);
+  // Named accounts are never eligible as a fallback for an ordinary job.
+  const named = job.modelProfileId && profile.agentSetup && !job.modelId &&
+    profile.modelAccounts?.find(a=>a.id===job.modelProfileId && a.pluginId===job.harnessId);
+  let harness = job.modelProfileId===undefined ? available(profile,job.harnessId) : named?.harness;
   check(harness, '本机未授权或无法启动指定的执行端。');
   check(job.pluginVersion === harness.pluginVersion && (!harness.pluginVersion || job.harnessId === harness.id)
     && (job.pluginRevision === undefined || (Number.isSafeInteger(job.pluginRevision) && job.pluginRevision > 0)),

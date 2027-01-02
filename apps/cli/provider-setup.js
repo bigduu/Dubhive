@@ -6,6 +6,7 @@ import { privateDirectory } from '../../packages/acp/session-home.js';
 import { installedOfficial } from './official-agents.js';
 import { configureBamboo } from './bamboo-account.js';
 import { configureKimi } from './kimi-account.js';
+import { supportsProfile } from '../../packages/agent-plugins/login.js';
 import { openConfiguration } from './setup-key.js';
 
 // Read the advertised listener only, never Magpie accounts, routing or keys.
@@ -37,7 +38,15 @@ async function configureZCode(root,{baseUrl,model,apiKey},signal) {
 
 export async function configureAccount(profile,task,record,signal) {
   const {pluginId:id} = task;
-  const settings = providerSettings(id,await openConfiguration(profile,task));
+  let data = await openConfiguration(profile,task);
+  if (task.action==='bindModel') {
+    const ref = task.modelProfile;
+    if (!supportsProfile(ref,id) || !data || !Object.keys(data).every(k=>['baseUrl','apiKey'].includes(k)) ||
+        (ref.protocol==='gemini') !== (data.baseUrl==='')) throw Error('Invalid model profile');
+    data = {...data,model:ref.model,provider:['magpie','gemini'].includes(ref.protocol) ? ref.protocol : 'openai',
+      ...(id==='zcode' && data.apiKey && {trustBridge:ref.trustBridge})};
+  }
+  const settings = providerSettings(id,data);
   const {accountRoot,command} = await installedOfficial(id,record,signal);
   if (id==='codex' || id==='claude') {
     await writeFile(join(accountRoot,'.dubhive-model.json'),JSON.stringify(settings),{mode:0o600,flag:'wx',signal});

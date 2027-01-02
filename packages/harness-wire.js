@@ -14,7 +14,7 @@ export function advertisedModels(values) {
 }
 
 const statuses = ['ready', 'login_required', 'no_models', 'missing_adapter', 'unavailable', 'missing']
-const fields = ['id', 'name', 'status', 'version', 'supportsMcp', 'capabilities', 'pluginVersion']
+const fields = ['id', 'name', 'status', 'version', 'supportsMcp', 'capabilities', 'pluginVersion', 'profileRequired']
 
 function validCapabilities(value, id) {
   return typeof value?.resume === 'boolean' && typeof value.model === 'boolean' &&
@@ -24,8 +24,9 @@ function validCapabilities(value, id) {
 }
 
 // Project explicit fields only. Never spread a local launcher, even on errors.
-export function publicHarness({ id, name, status, supportsMcp, version, capabilities, pluginVersion }) {
+export function publicHarness({ id, name, status, supportsMcp, version, capabilities, pluginVersion, profileRequired }) {
   const row = { id, name, status, supportsMcp, ...(version && { version }) }
+  if (profileRequired===true) row.profileRequired=true
   if (isExternalPlugin(id) && isPluginVersion(pluginVersion)) row.pluginVersion = pluginVersion
   if (validCapabilities(capabilities, id)) {
     const { resume, model, nativeProject, projectSource } = capabilities
@@ -38,6 +39,7 @@ export function publicHarness({ id, name, status, supportsMcp, version, capabili
 // Its field validators also enforce display name and version limits.
 export function isHarnessEntry(item) {
   return isHarnessId(item?.id) && statuses.includes(item.status) &&
+    (item.profileRequired===undefined || item.profileRequired===true) &&
     (isExternalPlugin(item.id) ? isPluginVersion(item.pluginVersion) : !Object.hasOwn(item, 'pluginVersion')) &&
     typeof item.supportsMcp === 'boolean' && Object.keys(item).every(key => fields.includes(key)) &&
     (item.capabilities === undefined || validCapabilities(item.capabilities,item.id) &&

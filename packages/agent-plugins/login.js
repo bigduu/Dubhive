@@ -2,6 +2,12 @@
 export const webProviders = Object.freeze(['codex','claude','qoder','zcode','kimi'])
 export const configurableProviders = Object.freeze(['bamboo','kimi','codex','claude','zcode'])
 
+export function supportsProfile({protocol,trustBridge},id) {
+  if (!configurableProviders.includes(id) || id==='zcode' && trustBridge!==true) return false
+  return protocol==='magpie' || protocol==='openai' && id!=='claude' ||
+    protocol==='anthropic' && id==='claude' || protocol==='gemini' && id==='bamboo'
+}
+
 export function sealedConfiguration(value) {
   return typeof value==='string' && value.length<=8192 &&
     /^[a-zA-Z0-9+/]{342}==\.[a-zA-Z0-9+/]{16}\.[a-zA-Z0-9+/]{24,}={0,2}$/.test(value)
