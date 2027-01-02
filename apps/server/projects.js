@@ -50,6 +50,11 @@ export function createProjectProfiles(db) {
     }
   }
 
+  function forCommand(projectId) {
+    return db.query(`SELECT p.name,f.revision,f.leadId,f.overview
+      FROM access_projects p JOIN project_profiles f ON p.id=f.projectId WHERE p.id=?`).get(projectId)
+  }
+
   function details(projectId, manager) {
     const overview = projectId ? db.query('SELECT overview FROM project_profiles WHERE projectId=?')
       .get(projectId).overview : ''
@@ -91,5 +96,5 @@ export function createProjectProfiles(db) {
     db.query('UPDATE project_profiles SET revision=revision+1,updatedAt=? WHERE projectId=?').run(now(), projectId)
   }
 
-  return { list, details, create, replace, updateField, renamed, clearDepartedLeads }
+  return { list, forCommand, details, create, replace, updateField, renamed, clearDepartedLeads }
 }

@@ -1,9 +1,10 @@
 import { check, current } from './data.js'
+import { canRework, passedFinalStep, reworkLimit } from './workflow-run.js'
 
 export const repair = r => r.kind === 'ci' && r.ciMode === 'repair'
 
 function finalDelivery(a) {
-  check(a.git && a.outcome === 'pass' && !a.handoffStopped && a.workflow.index === a.workflow.steps.length - 1,
+  check(a.git && !a.handoffStopped && passedFinalStep(a),
     '请先完成 Git 工作流的所有步骤。',409)
 }
 
@@ -12,10 +13,10 @@ export function configureRepair(store, p, rule) {
   const writer = store.get(p,'assignment',rule.assignmentId)
   finalDelivery(latest)
   check(writer.git?.mode === 'write' && writer.git.head === rule.sha, '无法定位该提交的原开发会话。',409)
-  check((latest.workflow.reworks ?? 0) < (latest.workflow.maxReworks ?? 2),'已达工作流返工上限。',409)
+  check(canRework(latest.workflow),'已达工作流返工上限。',409)
   Object.assign(rule,{ name:'CI 自动修复', ciMode:'repair', phase:'checking', repairs:0,
     workflowRun:latest.workflow.runId, writerThread:writer.thread.id,
-    maxRepairs:Math.min(2, latest.workflow.maxReworks ?? 2), failedHeads:[] })
+    maxRepairs:Math.min(2, reworkLimit(latest.workflow)), failedHeads:[] })
 }
 
 // The ordinary continuation dispatches the original writer and replays the
@@ -56,6 +57,6 @@ export function bufferResult(store,p,r,input) {
 
 export function assertRepairBudget(store,p,r) {
   const flow = store.get(p,'assignment',r.latestId).workflow
-  check(r.repairs < r.maxRepairs && (flow.reworks ?? 0) < (flow.maxReworks ?? 2),
+  check(r.repairs < r.maxRepairs && canRework(flow),
     'CI 未通过，已达自动返工上限，请人工核对。',409)
 }

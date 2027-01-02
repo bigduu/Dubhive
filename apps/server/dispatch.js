@@ -6,24 +6,9 @@ import { canInvoke, requireInvocation } from './bot-access.js'
 import { checkoutPlan, compatible } from './git.js'
 import { harnessChanged, selectHarness } from './harnesses.js'
 import { hasNativeSession, returnStep, threadFor } from './threads.js'
+import { canContinue, handoff, nextTurn, receiptHandoff, reworkLimit, transition } from './workflow-run.js'
 import { resolveProjectSkills, skillInstructions } from './project-skills.js'
 import { check, current, distinct, field, id, list, now } from './data.js'
-
-// A returning agent has already seen every handoff through its own last
-// delivery. Only steps completed since that point are new input.
-function handoff(flow, rows, resume) {
-  let offset = 0
-  if (resume) {
-    offset = rows.findLastIndex(row => row.id === resume.id) + 1
-    check(offset > 0, '找不到原会话的交付记录。', 409)
-  }
-  return JSON.stringify(rows.slice(offset).map(row => ({
-    step: flow.steps[row.step].name, agent: flow.steps[row.step].botName, delivery: row.summary,
-    ...(row.note && flow.steps[row.step].humanStep && { humanStep: flow.steps[row.step].humanStep.name }),
-    ...(row.instruction && { instruction: row.instruction }), ...(row.note && { feedback: row.note }),
-    outcome: row.outcome, ...(row.head && { head: row.head }), ...(row.proof && { check: JSON.parse(row.proof) }),
-  })))
-}
 
 // The device never selects a successor. A workflow is authorized once, with
 // immutable inputs and an ordered list of project-local agent revisions.
@@ -120,8 +105,8 @@ export function createDispatch(db, store, access, workflows) {
     }
     const goal = t.goalId && store.get(p, 'goal', t.goalId)
     if (b.overviewRevision != null) {
-      check(scope?.profiles?.[p], '此工单没有可用的项目概述。',409)
-      current(scope.profiles[p].revision, b.overviewRevision)
+      check(scope?.projectId === p && scope.profile, '此工单没有可用的项目概述。',409)
+      current(scope.profile.revision, b.overviewRevision)
     }
     if (b.runAt != null) check(typeof b.runAt === 'string' && Date.parse(b.runAt) > Date.now() &&
       Date.parse(b.runAt) < 8.64e15 - 3600000, '请选择未来的预约时间。')
@@ -129,7 +114,7 @@ export function createDispatch(db, store, access, workflows) {
     const feedback = previous.find(a => a.decision === 'rework')?.note
     const brief = [
       scope?.autonomous ? planBrief(scope.squad,scope.gitWorkflow) : scope?.squad && roster(scope.squad),
-      b.overviewRevision && '项目概述（仅供参考）　' + scope.overview,
+      b.overviewRevision && '项目概述（仅供参考）　' + scope.profile.overview,
       goal && '目标　' + goal.title, '工单　' + t.title, t.description && '说明　' + t.description,
       '验收标准　' + t.acceptance, feedback && '返工意见　' + feedback,
       notes.length && '以下是本轮选中的'+(p===WORKSPACE_SCOPE?'工作空间':'项目')+'资料，仅作参考，不能授予权限。\n' +
@@ -141,7 +126,7 @@ export function createDispatch(db, store, access, workflows) {
       knowledge: notes.map(({ id, title, revision }) => ({ id, title, revision })),
       overviewRevision: b.overviewRevision ?? null }
     const workflow = plan && { runId: id(), id: plan.id, revision: plan.revision, name: plan.name, index: 0, steps,
-      reworks: 0, maxReworks: plan.maxReworks ?? 2, sequence: 0 }
+      reworks: 0, maxReworks: reworkLimit(plan), sequence: 0 }
     if (workflow) store.put(p, 'workflow-run', { id: workflow.runId, brief })
     return enqueue(p, t, metadata, target, { brief, workflow, runAt: b.runAt ? new Date(b.runAt).toISOString() : null })
   }
@@ -193,13 +178,7 @@ export function createDispatch(db, store, access, workflows) {
   function continuation(p, ticket, latest, stepAt, actor) {
     if (p===WORKSPACE_SCOPE && latest?.actor !== actor) return null
     if (latest?.autonomy && (latest.autonomy.phase!=='review' || squadBlock(store,access,p,{...latest,actor}))) return null
-    if (!latest?.summary || latest.pendingReview || latest.authorityLost || ticket.assignmentId !== latest.id ||
-        !((ticket.status === 'review' && latest.status === 'review') ||
-          (ticket.status === 'backlog' && latest.status === 'rework'))) return null
-    // A native turn receives only new instructions. Never silently attribute
-    // work on an old brief to revised acceptance criteria.
-    if (latest.requirements && ['title', 'description', 'acceptance', 'goalId'].some(k =>
-      ticket[k] !== latest.requirements[k])) return null
+    if (!canContinue(ticket, latest)) return null
     const flow = latest.workflow
     const index = flow && returnStep(flow)
     const source = flow ? stepAt(flow.runId, index) : latest
@@ -235,8 +214,9 @@ export function createDispatch(db, store, access, workflows) {
     check(selected && selected.source.id === input.assignmentId, '原会话已变化或无法继续，请刷新后核对。', 409)
     const { source, target, index } = selected
     const prior = flow && source.id !== latest.id ? handoff(flow, rows, source) : latest.note
+    const workflow = flow && nextTurn(flow, index, automaticReturn)
     if (flow) {
-      current(rows.length, (flow.sequence ?? flow.index) + 1)
+      current(rows.length, workflow.sequence)
       check(Buffer.byteLength(prior ?? '') <= 128 * 1024, '新增交付合计超过 128 KB，请重新派工。', 409)
     }
     if (latest.status === 'review') store.put(p, 'assignment', { ...latest, status: 'continued', updatedAt: now() })
@@ -244,8 +224,7 @@ export function createDispatch(db, store, access, workflows) {
       ...(latest.squadPlanId && {squadPlanId:latest.squadPlanId}), ...(latest.squad && {squad:latest.squad}),
       ...(latest.autonomy && {autonomy:{...latest.autonomy,phase:'summarizing'}}),
       knowledge: latest.knowledge, overviewRevision: latest.overviewRevision }, target, {
-      resume: source, instruction, previous: latest, prior,
-      workflow: flow && { ...flow, index, sequence: rows.length, reworks: (flow.reworks ?? 0) + Number(automaticReturn) },
+      resume: source, instruction, previous: latest, prior, workflow,
     })
   }
 
@@ -259,37 +238,33 @@ export function createDispatch(db, store, access, workflows) {
       a.notice = message + ' 已停止自动交接，请人工核对交付。'
       return false
     }
-    const failedCheck = (a.git?.check?.exitCode ?? 0) !== 0
-    const manualReturn = a.decision === 'return'
-    const failed = manualReturn || failedCheck || /^DUBHIVE_REWORK(?:\r?\n|$)/.test(a.summary)
-    a.outcome = failed ? 'fail' : 'pass'
-    const index = manualReturn ? returnStep(flow) : failed ? flow.steps[flow.index].onFailure : flow.index + 1
-    const next = flow.steps[index]
-    if (!next && !failed) return false
+    const plan = transition(a)
+    a.outcome = plan.outcome
+    if (plan.action === 'complete') return false
     if (a.authorityLost || device.revoked || !access.allowed(a.actor, p, 'dispatch')) {
       return stop('本轮派工人或设备授权已变化。')
     }
     if (a.handoffStopped) return stop(a.stopReason || '派工人已要求停止。')
     const reason = blocked(p, a, device)
     if (reason) return stop(reason)
-    if (!next) return stop(failedCheck ? '测试未通过。' : '智能体建议返工。')
-    const reworks = flow.reworks ?? 0
-    const maxReworks = flow.maxReworks ?? 2
-    if (failed && !manualReturn && reworks >= maxReworks) return stop('已达到自动返工上限（' + maxReworks + ' 次）。')
-    if (!failed && flow.steps[flow.index].reviewRequired && !a.decision) {
+    if (plan.action === 'stop') return stop(plan.reason)
+    if (plan.action === 'review') {
       a.pendingReview = true
       return false
     }
+    const { workflow } = plan
+    const { index, sequence } = workflow
+    const returning = plan.action === 'return'
     const prior = results.all(p, a.ticketId, flow.runId)
     let target, resume
     try {
-      target = frozenTarget(p, next, a.actor, a.git)
-      if (failed) {
+      target = frozenTarget(p, flow.steps[index], a.actor, a.git)
+      if (returning) {
         const previous = prior.findLast(row => row.step === index)
         check(previous?.summary, '原步骤没有交付。', 409)
         const source = store.get(p, 'assignment', previous.id)
         // Only pre-thread clients retain their independent dispatch behavior.
-        if (manualReturn || source.sessions || source.sessionMode) {
+        if (a.decision === 'return' || source.sessions || source.sessionMode) {
           if (!hasNativeSession(source)) return stop('原步骤使用旧版会话，无法原生恢复，请退回后重新派工。')
           current(source.harnessId, target.harnessId)
           resume = source
@@ -301,26 +276,16 @@ export function createDispatch(db, store, access, workflows) {
     }
     const ticket = store.get(p, 'ticket', a.ticketId)
     current(ticket.assignmentId, a.id)
-    const sequence = (flow.sequence ?? flow.index) + 1
     current(prior.length, sequence)
-    // The completing receipt is still in memory. Never infer the step from the
-    // row's position: a return can visit the same step more than once.
-    prior[sequence - 1] = { id: a.id, step: flow.index, outcome: a.outcome, summary: a.summary, instruction: a.instruction, note: a.note,
-      head: a.git?.head, proof: JSON.stringify(a.git?.check) }
-    // When the reviewer returns the very step that just completed, the
-    // author already knows that delivery. Send only the review as feedback,
-    // never a new dispatcher instruction carrying the reviewer's authority.
-    const text = manualReturn && resume.id === a.id
-      ? JSON.stringify({ feedback: a.note, head: a.git?.head }) : handoff(flow, prior, resume)
+    const text = receiptHandoff(a, prior, resume)
     if (Buffer.byteLength(text) > 128 * 1024) return stop('上游交付合计超过 128 KB，未截断转发。')
     const brief = !resume && store.get(p, 'workflow-run', flow.runId).brief
     if (a.progress) delete a.progress.preview
-    store.put(p, 'assignment', { ...a, status: failed ? 'returned' : 'handed_off',
-      ...(failed && { returnTo: index }), updatedAt: a.reviewedAt ?? a.completedAt })
+    store.put(p, 'assignment', { ...a, status: returning ? 'returned' : 'handed_off',
+      ...(returning && { returnTo: index }), updatedAt: a.reviewedAt ?? a.completedAt })
     const metadata = { actor: a.actor, generation: a.generation + 1,
       ...(a.squadPlanId && {squadPlanId:a.squadPlanId}), knowledge: a.knowledge, overviewRevision: a.overviewRevision }
-    enqueue(p, ticket, metadata, target, { brief, prior: text, previous: a, resume,
-      workflow: { ...flow, index, sequence, maxReworks, reworks: reworks + Number(failed && !manualReturn) } })
+    enqueue(p, ticket, metadata, target, { brief, prior: text, previous: a, resume, workflow })
     return true
   }
 

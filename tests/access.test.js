@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { WORKSPACE_SCOPE } from "../packages/resource-wire.js";
 import { createAccess } from "../apps/server/access.js";
 
 const password = "测试口令 for Dubhive";
@@ -65,6 +66,24 @@ test("first setup is atomic, sessions expire, and login rotates the browser cook
   db.run("UPDATE access_sessions SET expiresAt=0");
   expect(board(third.cookie).user).toBeNull();
   await expect(post("projects", { name: "过期" }, third.cookie)).rejects.toMatchObject({ status: 401 });
+});
+
+test("writes load only the authorized project, never a directory or an implicit project", async () => {
+  const { api, request, signIn, post, board } = fixture();
+  const owner = await signIn("管理");
+  const other = await signIn("同事", owner.cookie);
+  const { body: project } = await post("projects", { name: "交付", overview: "项目内说明" }, owner.cookie);
+  await post("projects", { name: "另一个项目" }, owner.cookie);
+  const actor = api.current(request(owner.cookie));
+  const scope = api.commandScope(actor, project.id);
+  expect(scope).toEqual({ projectId: project.id, user: actor,
+    permissions: board(owner.cookie, project.id).permissions,
+    profile: { name: "交付", leadId: owner.id, revision: 1, overview: "项目内说明" } });
+  expect(api.commandScope(actor, WORKSPACE_SCOPE)).toEqual({ projectId: WORKSPACE_SCOPE, user: actor,
+    permissions: board(owner.cookie, WORKSPACE_SCOPE).permissions, profile: null });
+  expect(() => api.commandScope(actor, null)).toThrow(expect.objectContaining({ status: 404 }));
+  expect(() => api.commandScope(api.current(request(other.cookie)), project.id))
+    .toThrow(expect.objectContaining({ status: 404 }));
 });
 
 test("a space admin manages accounts and teams without access to private projects", async () => {

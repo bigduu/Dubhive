@@ -3,25 +3,21 @@ import { squadAutonomy } from './squad-autonomy.js'
 import { createTickets, needsTriage } from './tickets.js'
 import { duplicateTickets } from './duplicates.js'
 import { createSubscriptions, personalFlags } from './subscriptions.js'
-import { evidence } from './git.js'
-import { harnessChanged } from './harnesses.js'
+import { createAssignmentClient } from './assignment-client.js'
+import { createAssignmentQueue, active, pending } from './assignment-queue.js'
+import { hasRoute, passedFinalStep } from './workflow-run.js'
 import { check, current, field, id, list, now, requireRole } from './data.js'
 import { createDispatch } from './dispatch.js'
 import { verifyStageMove } from './stage-move.js'
-import { bindSession, retainSession, returnStep, threadFor } from './threads.js'
+import { returnStep } from './threads.js'
 import { createColumns, manualColumn } from './columns.js'
 import { laneOf } from './order.js'
-import { progressReader, progressSnapshot } from './progress.js'
+import { progressReader } from './progress.js'
 import { createControls } from './controls.js'
 import { runtimeSeen } from './runtime-pool.js'
 import { createRouting } from './routing.js'
-import { isRouting } from './routing-client.js'
 import { canInvoke } from './bot-access.js'
 
-const pending = ['scheduled', 'queued']
-const active = ['running', 'unknown']
-const requiresNative = a => a.nativeSessions || a.thread?.previousId
-const hasRoute = flow => flow.index + 1 < flow.steps.length || flow.steps[flow.index].onFailure != null
 function publicAssignment(p, { prompt, claimId, actor, sessions, nativeSessions, sessionId, ...visible }) {
   if (visible.pendingReview) visible.returnIndex = returnStep(visible.workflow)
   if (p === WORKSPACE_SCOPE) {
@@ -59,9 +55,14 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
   const routing = createRouting(db, store, access, workflows, planning, dispatch, controls)
   const duplicate = duplicateTickets(db,store,access,rules,planning,routing)
   const squad = squadAutonomy(db,store,access,{createTicket,columns,dispatch,update,planning})
-  const openWork = db.query(`SELECT body FROM entities WHERE project=?1 AND kind='assignment'
-    AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')
-    AND (?2 IS NULL OR json_extract(body,'$.deviceId')=?2) ORDER BY rowid`)
+  const queue = createAssignmentQueue(db, store, access, { blocked:dispatch.blocked, update })
+  const client = createAssignmentClient(store, queue, { routing, controls, update, complete })
+
+  // Complete the current receipt and enqueue any successor atomically.
+  function complete(p, a, device) {
+    if (a.autonomy) squad.completed(p, a)
+    else if (!dispatch.advance(p, a, device)) update(p, a, 'review')
+  }
 
   function update(p, a, status, ticketStatus = status, columnId) {
     const t = store.get(p, 'ticket', a.ticketId)
@@ -81,75 +82,17 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
       ...(ticketStatus === 'backlog' ? { columnId } : {}), status: ticketStatus, runAt: ticketStatus === 'scheduled' ? a.runAt : null })
   }
 
-  // Time-based state is materialized at read and claim boundaries. No timer
-  // may launch an agent or bypass the current actor and device authorizations.
-  function stillAuthorized(p,a) {
-    const bot = store.get(p, 'bot', a.botId)
-    return canInvoke(bot,a.actor) && (p !== WORKSPACE_SCOPE ||
-      (a.botRevision === bot.revision && a.deviceId === bot.deviceId))
-  }
-  function reconcile(p, deviceId = null) {
-    const items = []
-    for (const { body } of openWork.all(p, deviceId)) {
-      const a = JSON.parse(body)
-      const device = store.get(p, 'device', a.deviceId)
-      const allowed = !device.revoked && access.allowed(a.actor, p, 'dispatch')
-      if (pending.includes(a.status)) {
-        const reason = dispatch.blocked(p, a, device)
-        if (reason || !allowed || Date.parse(a.expiresAt) <= Date.now()) {
-          a.notice = reason || (!allowed ? '派工人或设备授权已变化，请重新确认。' : '已过最晚开始时间，请重新安排。')
-          update(p, a, 'failed', 'backlog')
-          continue
-        }
-        if (a.status === 'scheduled' && Date.parse(a.runAt) <= Date.now()) update(p, a, 'queued')
-      } else if (!a.authorityLost && (!allowed || !stillAuthorized(p,a))) {
-        a.authorityLost = true
-        if (p===WORKSPACE_SCOPE) a.stopRequest ??= {by:'工作空间',at:now(),reason:'智能体或设备权限已变化。'}
-        a.notice = '派工人或设备授权已变化，原任务可能仍在执行，请核对原执行端。'
-        update(p, a, 'unknown')
-      } else if (a.workflow && !a.handoffStopped && hasRoute(a.workflow)) {
-        const reason = dispatch.blocked(p, a, device)
-        if (reason) {
-          a.handoffStopped = true
-          a.stopReason = reason
-          a.notice = reason + ' 本步结束后转人工核对。'
-          update(p, a, a.status)
-        }
-      }
-      items.push(a)
-    }
-    return items
-  }
-
   function recheck(projectId) {
     routing.recheck(projectId)
     squad.recheck(projectId)
-    // A suspended handoff is still bound to the original dispatch grant.
-    // Revoking it even briefly must prevent a later approval from resuming it.
-    for (const { project, body } of db.query(`SELECT project, body FROM entities
-      WHERE kind='assignment' AND json_extract(body,'$.pendingReview')=1
-      AND (?1 IS NULL OR project=?1)`).all(projectId ?? null)) {
-      const a = JSON.parse(body)
-      if (a.authorityLost || a.handoffStopped) continue
-      const device = store.get(project, 'device', a.deviceId)
-      const revoked = device.revoked || !access.allowed(a.actor, project, 'dispatch')
-      const reason = revoked ? '原派工人或设备授权已变化。' : dispatch.blocked(project, a, device)
-      if (!reason) continue
-      if (revoked) a.authorityLost = true
-      a.handoffStopped = true
-      a.notice = reason + ' 请退回待办并重新派工。'
-      update(project, a, 'review')
-    }
-    if (projectId) return reconcile(projectId)
+    queue.checkReviews(projectId)
+    if (projectId) return queue.reconcile(projectId)
     planning.clearDeparted()
-    for (const { project } of db.query(`SELECT DISTINCT project FROM entities WHERE kind='assignment'
-      AND json_extract(body,'$.status') IN ('scheduled','queued','running','unknown')`).all()) {
-      reconcile(project)
-    }
+    queue.reconcileAll()
   }
 
   function snapshot(p, canDispatch, scope) {
-    if (p) reconcile(p)
+    if (p) queue.reconcile(p)
     const tickets = store.all(p, 'ticket')
     const assignments = store.all(p, 'assignment')
     if (canDispatch) {
@@ -429,10 +372,10 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
       check(!accept || !a.autonomy || a.autonomy.phase==='review','小队尚未完成汇总，请退回待办后处理。',409)
       if (accept && a.workflow) check(!rules.gated(p,t.id,a.workflow.runId),'请先等待 CI 通过或取消自动修复。',409)
       if (accept && a.workflow?.steps.some(step => step.reviewRequired)) {
-        check(a.outcome === 'pass' && a.workflow.index + 1 === a.workflow.steps.length,
+        check(passedFinalStep(a),
           '必须完成审查和后续步骤才能验收。', 409)
       }
-      check(!accept || !a.git || (a.outcome === 'pass' && a.workflow.index + 1 === a.workflow.steps.length),
+      check(!accept || !a.git || passedFinalStep(a),
         'Git 工作流尚未通过，请退回后重新派工。', 409)
       check(accept || input.decision === 'rework', '验收决定无效。')
       Object.assign(a, { decision: input.decision, reviewer: user.name, reviewerId: user.id, reviewedAt: now(),
@@ -442,169 +385,6 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
       squad.accepted(p,accepted)
       return accepted
     })
-  }
-
-  // A claim can outlive a Bot edit. Check again before the client binds its
-  // session, without preventing an already bound execution from reporting.
-  function launchBlocked(p, a, device) {
-    if (device.repositoryUnavailable || a.checkoutId!==device.checkoutId) return true
-    if (a.sessionId) return false
-    return a.thread?.previousId || a.autonomy || a.squadPlanId ? !!dispatch.blocked(p, a, device) : harnessChanged(device, a)
-  }
-
-  function poll(p, device, advertised, sessions, native) {
-    const items = reconcile(p, device.id)
-    // Keep an active claim exclusive, including across a client downgrade.
-    // Legacy clients can take the oldest queued default job only.
-    const eligible = a => (advertised || !a.harnessId || a.harnessId === device.defaultHarnessId) &&
-      (sessions || !a.sessions) && (native || !requiresNative(a))
-    const a = items.find(x => active.includes(x.status)) ?? items.find(x => x.status === 'queued' && eligible(x))
-    if (!a || !active.includes(a.status)) {
-      const analysis = routing.offer(p, device, advertised, sessions, !a)
-      if (analysis) return analysis
-    }
-    if (!a || !eligible(a) || (a.status === 'queued' && controls.intake(p).paused)) return { job: null }
-    const revoked = !!a.stopRequest || !!a.authorityLost || !access.allowed(a.actor, p, 'dispatch') || launchBlocked(p, a, device)
-    return { job: { id: a.id, projectId: p, generation: a.generation, started: !!a.claimId,
-      ...(a.stopRequest && { stopRequested: true }),
-      ...(!revoked && sessions && (!a.claimId || a.sessions) && {
-        thread: a.thread ?? threadFor(a), retainSession: retainSession(a.workflow),
-        ...(native && (!a.claimId || a.nativeSessions) && { nativeSessions: true }),
-        ...(a.instruction && { instruction: a.instruction }),
-      }),
-      ...(!revoked && a.harnessId && { harnessId: a.harnessId }),
-      ...(!revoked && a.git && { git: a.git }), revoked, prompt: revoked ? '' : a.prompt, skills: revoked ? [] : a.skills, mcp: revoked ? [] : a.mcp } }
-  }
-
-  function client(operation, { project: p, device }, b) {
-    const sessions = b.sessions === true
-    const native = sessions && b.nativeSessions === true
-    if (operation === 'poll') {
-      // A human may have closed an orphan while the Client was offline.
-      // Tell that process to stop as well, even after this queue has moved on.
-      if (isRouting(b.executing?.id)) {
-        const stop = routing.heartbeat(p, device, b.executing)
-        if (stop) return stop
-      } else if (b.executing) {
-        const currentRun = store.get(p, 'assignment', b.executing.id)
-        check(currentRun.deviceId === device.id, '没有此派工。', 404)
-        current(currentRun.generation, b.executing.generation)
-        if (currentRun.status === 'resolved') return { job: {
-          id: currentRun.id, projectId: p, generation: currentRun.generation,
-          started: true, revoked: true, stopRequested: true, prompt: '', skills: [], mcp: [],
-        } }
-      }
-      return poll(p, device, !!b.harnesses, sessions, native)
-    }
-    check(['start', 'progress', 'report'].includes(operation), '操作不存在。', 404)
-    if (isRouting(b.id)) return routing.client(operation, p, device, b,
-      () => poll(p, device, b.harnessId != null, sessions, native).job)
-    const a = store.get(p, 'assignment', b.id)
-    check(a.deviceId === device.id, '没有此派工。', 404)
-    current(a.generation, b.generation)
-    const claimId = field(b.claimId, '启动编号', 160)
-    if (a.claimId) current(a.claimId, claimId)
-
-    if (operation !== 'report') {
-      check(!device.revoked && !a.authorityLost && access.allowed(a.actor, p, 'dispatch'), '委派已失效。', 403)
-    }
-    if (operation === 'progress') {
-      check(a.status === 'running' && a.claimId === b.claimId && a.sessionId && a.sessionId === b.sessionId,
-        '当前会话无法上报活动。', 409)
-      const ticket = store.get(p, 'ticket', a.ticketId)
-      check(ticket.assignmentId === a.id && ticket.status === 'running', '工单已切换至其他派工。', 409)
-      const next = progressSnapshot(a.progress, b)
-      if (next !== a.progress) store.put(p, 'assignment', { ...a, progress: next })
-      return { ok: true }
-    }
-
-    if (operation === 'start') {
-      check(!a.stopRequest, '本轮已请求停止。', 409)
-      check(native || !requiresNative(a), '请使用支持原生续接的客户端。', 409)
-      check(!launchBlocked(p, a, device), '执行端已变化，请重新确认。', 409)
-      if (a.status === 'running' && a.claimId === claimId) {
-        current(!!a.sessions, sessions)
-        current(!!a.nativeSessions, native)
-        return { ok: true }
-      }
-      check(a.status === 'queued' && Date.parse(a.expiresAt) > Date.now() && !a.claimId &&
-        (poll(p, device, true, sessions, native).job?.id === a.id ||
-          (a.harnessId === device.defaultHarnessId && !b.harnessId && poll(p, device, false, sessions, native).job?.id === a.id)),
-      '该工作未轮到或已取消。', 409)
-      if (b.harnessId !== undefined) current(b.harnessId, a.harnessId)
-      if (sessions) {
-        a.sessions = true
-        if (native) a.nativeSessions = true
-        a.thread ??= threadFor(a)
-      }
-      Object.assign(a, { claimId, startedAt: now() })
-      update(p, a, 'running')
-      return { ok: true }
-    }
-
-    if (a.status === 'resolved') return controls.lateReceipt(p, a, b)
-    if (b.status === 'stopped' || (a.stopRequest && b.status === 'not_started' && !a.sessionId)) {
-      return controls.stopped(p, a, b)
-    }
-    if (b.status === 'not_started') {
-      if (a.status === 'failed' && a.claimId === claimId) return { ok: true }
-      // A revoked poll redacts the protocol along with the thread. The
-      // original, already verified claim can still confirm it never launched.
-      check(a.claimId || native || !requiresNative(a), '原生会话需要新版客户端确认。', 409)
-      check((['queued', 'running'].includes(a.status) || (a.status === 'unknown' && a.authorityLost)) && !a.sessionId,
-        '已绑定原执行，无法释放。', 409)
-      a.claimId = claimId
-      a.notice = field(b.notice, '未启动原因', 2000)
-      update(p, a, 'failed', 'backlog')
-      return { ok: true }
-    }
-    check(a.claimId && a.claimId === claimId, '没有启动凭据。', 409)
-    if (b.status === 'unknown') {
-      check(active.includes(a.status), '原执行已结束。', 409)
-      const notice = field(b.notice, '待核对原因', 2000)
-      if (a.status !== 'unknown' || a.notice !== notice) {
-        a.notice = notice
-        update(p, a, 'unknown')
-      }
-      return { ok: true }
-    }
-    const sessionId = field(b.sessionId, '会话编号', 160)
-    current(b.sessionId, sessionId)
-    if (b.status === 'running') {
-      check(a.status === 'running' && !a.stopRequest && !device.revoked && access.allowed(a.actor, p, 'dispatch'),
-        '当前派工已停止接收启动请求。', 409)
-      check(!launchBlocked(p, a, device), '执行端已变化，请重新确认。', 409)
-      bindSession(store, p, a, b)
-      return { ok: true }
-    }
-    check(b.status === 'completed', '状态不正确。')
-    current(a.sessionId, sessionId)
-    if (b.sessionMode !== undefined) current(a.sessionMode, b.sessionMode)
-    if (b.resumable !== undefined) current(a.resumable, b.resumable)
-    const summary = field(b.summary, '交付正文', 262144)
-    const git = evidence(device, a, b.git)
-    if (a.summary) {
-      current(a.summary, summary)
-      return { ok: true }
-    }
-    check(active.includes(a.status), '本轮已结束。', 409)
-    if (git) a.git = git
-    if (b.usage !== undefined) {
-      const { totalTokens, cost } = b.usage ?? {}
-      check(Number.isSafeInteger(totalTokens) && totalTokens >= 0,'用量格式错误。')
-      a.usage = {totalTokens}
-      if (cost !== undefined) {
-        check(Number.isFinite(cost?.amount) && cost.amount >= 0 && typeof cost.currency === 'string' && /^[A-Z]{3}$/.test(cost.currency),'费用格式错误。')
-        a.usage.cost = {amount:cost.amount,currency:cost.currency}
-      }
-    }
-    a.summary = summary
-    a.completedAt = now()
-    if (!a.handoffStopped) delete a.notice
-    if (a.stopRequest) a.notice = '原设备已交付。停止请求未中断本轮，请人工核对。'
-    if (a.autonomy) squad.completed(p,a)
-    else if (!dispatch.advance(p, a, device)) update(p, a, 'review')
-    return { ok: true }
   }
 
   function previewDispatch(project, actor, dispatchInput) {

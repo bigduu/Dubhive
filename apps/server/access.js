@@ -211,17 +211,33 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     return permissionsFor(userId, projectId).includes(permission);
   }
 
+  function scopePermissions(user, projectId) {
+    if (user.guest && projectId === WORKSPACE_SCOPE) fail(403, "访客只能查看已获授权的项目");
+    const permissions = permissionsFor(user.id, projectId);
+    if (projectId !== null && !permissions.length) fail(404, "未找到项目");
+    if (projectId === WORKSPACE_SCOPE && user.admin) permissions.push("manage");
+    return permissions;
+  }
+
+  // Called inside the write transaction. Read only the selected project's
+  // dispatch inputs, never the directory, invitations or other projects.
+  function commandScope(user, projectId) {
+    if (!user) fail(401, "请先登录。");
+    if (!projectId) fail(404, "未找到项目");
+    const permissions = scopePermissions(user, projectId);
+    if (user.guest) fail(403, "访客只能查看项目内容。");
+    const profile = projectId === WORKSPACE_SCOPE ? null : projectProfiles.forCommand(projectId);
+    return { user, projectId, permissions, profile };
+  }
+
   function snapshot(request, selected = null) {
     const user = current(request);
     if (!user) return { setup: needsSetup(), user: null };
     const { projects, profiles } = projectProfiles.list(user.id);
     const projectId = selected ?? projects[0]?.id ?? null;
-    if (user.guest && projectId === WORKSPACE_SCOPE) fail(403, "访客只能查看已获授权的项目");
-    const permissions = permissionsFor(user.id, projectId);
-    if (projectId !== null && !permissions.length) fail(404, "未找到项目");
+    const permissions = scopePermissions(user, projectId);
     // Managing workspace queue settings grants no project administration.
-    const manager = permissions.includes("manage");
-    if (projectId === WORKSPACE_SCOPE && user.admin) permissions.push("manage");
+    const manager = projectId !== WORKSPACE_SCOPE && permissions.includes("manage");
     const grants = manager ? db.query(`SELECT subjectType,subjectId,role FROM access_grants
       WHERE projectId=? ORDER BY rowid`).all(projectId) : [];
     // Owners can select names for grants. Only space admins or a team's own
@@ -342,5 +358,5 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     }).immediate();
   }
 
-  return { auth, snapshot, allowed, current };
+  return { auth, snapshot, commandScope, allowed, current };
 }

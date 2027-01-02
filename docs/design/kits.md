@@ -1,6 +1,6 @@
 # DubHive 内部 Kit
 
-这四组模块随应用一起开发和测试。Web 直接使用浏览器 ES 模块，服务端和执行客户端使用 Bun。共享代码保留在实际消费它的层级，当前没有独立发布的 SDK。
+这六组模块随应用一起开发和测试。Web 直接使用浏览器 ES 模块，服务端和执行客户端使用 Bun。共享代码保留在实际消费它的层级，当前没有独立发布的 SDK。
 
 | 目标 | 开始位置 | 现有调用方 |
 | --- | --- | --- |
@@ -8,6 +8,8 @@
 | 添加页面或调整权限可见性 | [App 页面定义](../../apps/web/pages.js) | [导航](../../apps/web/shell.js)、[应用入口](../../apps/web/app.js) |
 | 接入执行端 | [本机执行端声明](../../packages/acp/providers.js)、[公开清单](../../packages/harness-wire.js)、[ACP](../../packages/acp/index.js) | 客户端发现、配置、会话启动、服务端派工 |
 | 接入外部系统 | [Integration Kit](../../packages/integration-kit.js)、[项目请求](../../packages/project-link.js) | [管理工具和 MCP](../../apps/manage/index.js)、[消息渠道](../../apps/integrations/channels.js)、[GitHub Actions](../../apps/integrations/github-actions.js) |
+| 新增服务端接口 | [HTTP 入口](../../apps/server/http.js)、[命令分发](../../apps/server/commands.js)、[访问控制](../../apps/server/access.js) | 成员操作、工作空间与项目命令、设备回执 |
+| 调整派工或工作流 | [任务队列](../../apps/server/assignment-queue.js)、[流程决策](../../apps/server/workflow-run.js)、[派工](../../apps/server/dispatch.js) | 预约、交接、人工审查、QA 和 CI 返工 |
 
 主应用从 [apps/server/index.js](../../apps/server/index.js) 启动。浏览器代码在 [apps/web](../../apps/web/)，执行客户端在 [apps/cli](../../apps/cli/)。`start:demo` 使用的 `src/` 和 `web/` 属于独立演示。
 
@@ -44,12 +46,38 @@ repositories: project("Git 仓库","git",repositoryList,{permission:"manage"}),
 
 GitHub 适配器负责验签与工作流匹配，`hookDelivery(env)` 对临时失败重发相同载荷。请求目标与凭据在创建连接时绑定，不能由单条事件覆盖。
 
+## Server Kit
+
+[服务入口](../../apps/server/index.js) 负责装配依赖、启动监听端口和定时任务、关闭数据库。新增操作先按请求来源选择入口。
+
+| 请求 | 处理位置 | 边界 |
+| --- | --- | --- |
+| 看板读取 | [board.js](../../apps/server/board.js) | 按权限生成快照。访客使用受限字段，按页面加载工作空间资源。 |
+| 账号、个人资源、跨项目操作 | [commands.js](../../apps/server/commands.js) 的 `memberCommands` | 从当前请求读取用户。批量更新、撤销和移动按实际来源与目标复核授权。 |
+| 单一作用域内的操作 | [workspace-context.js](../../apps/server/workspace-context.js) 和 `scopedCommands` | 支持无项目时显式列入工作空间允许的路径。项目专属设置只走项目路径。 |
+| 设备注册、轮询与回执 | [client-commands.js](../../apps/server/client-commands.js) | 注册使用配对码，后续操作校验设备身份，再由 [runtime-pool.js](../../apps/server/runtime-pool.js) 解析绑定。 |
+
+`access.commandScope(user, projectId)` 在写事务中取得当前权限和单个目标项目资料。无项目操作显式使用 `WORKSPACE_SCOPE`，项目资料为 `null`。工作空间管理员权限不赋予任何私有项目权限。具体动作仍由业务模块检查角色、资源归属和版本。
+
+在 `commandTransaction` 中同步执行写操作。处理函数只记录受影响的范围和事件，自动化在事务中检查触发条件，提交后才发出页面通知。不要在事务内等待网络请求。
+
+## Workflow Kit
+
+1. [工作流配置](../../apps/server/workflows.js) 校验步骤、条件和人员绑定。[派工](../../apps/server/dispatch.js) 冻结执行计划及版本。
+2. [任务队列](../../apps/server/assignment-queue.js) 处理预约到期、撤权和选择任务。活跃或待核对的任务占用设备，即使重连的客户端暂时不支持原会话，也不能绕过它领取新任务。
+3. [设备协议](../../apps/server/assignment-client.js) 校验领取、启动、进度与回执。完成回执通过 [work.js](../../apps/server/work.js) 交给流程或小队。原任务结束和后续派工在同一事务内完成。
+4. [流程决策](../../apps/server/workflow-run.js) 的 `transition` 根据冻结计划与回执决定推进、等待人工审查、打回、停止或完成。派工模块再次核对当前授权、目标版本和原生会话，续接只传上次交付之后的增量信息。
+5. 自动打回与 [CI 修复](../../apps/server/ci-repair.js) 共用工作流返工上限，人工打回不扣自动次数。`passedFinalStep` 统一判断最后一步是否通过。工作流完成后仍须满足 CI 和人工验收条件。
+
 ## 针对性验证
 
 ```sh
 node --test e2e/select.mjs e2e/workspace-navigation.mjs
 bun test tests/agent-kit.test.js tests/discovery.test.js tests/harness-routing.test.js tests/session-isolation.test.js tests/acp-resume.test.js
 bun test tests/channels.test.js tests/automations.test.js tests/wait-conditions.test.js
+bun test tests/server-routing.test.js tests/access.test.js tests/stream.test.js tests/assignment-queue.test.js
+bun test tests/workflow-run-kit.test.js tests/workflow-sessions.test.js tests/manual-review.test.js
+node --test e2e/manual-review.mjs e2e/workspace-workflows.mjs e2e/workspace-dispatch.mjs
 ```
 
 导航回归会逐个打开已注册页面，并单独验证只读访问、工作空间与项目切换、浏览器前进和后退。完整浏览器回归使用 `npm run test:browser`。

@@ -3,7 +3,7 @@ import { check, distinct, field, id as newId, list, requireRole } from './data.j
 
 // Run all edits within the same immediate transaction as a single-ticket write.
 // Reuse its role, revision, workflow, activity, idempotency and triage checks.
-export function tableEdit(req, body, access, work, store, event) {
+export function tableEdit(user, body, access, work, store, event) {
   const { rows, key, value } = body
   check(Array.isArray(rows) && rows.length > 0 && rows.length <= 100, '每次可以更新 1 至 100 张工单。')
   check(['priority','startDate','dueDate','labels','assigneeId','goalId'].includes(key) &&
@@ -24,9 +24,7 @@ export function tableEdit(req, body, access, work, store, event) {
     check(!seen.has(id), '请勿重复选择同一张工单。')
     seen.add(id)
     if (!scopes.has(projectId)) {
-      const scope = access.snapshot(req, projectId)
-      check(scope.user, '请先登录。', 401)
-      check(scope.projectId === projectId, '未找到项目。', 404)
+      const scope = access.commandScope(user, projectId)
       requireRole(scope.permissions, 'dispatch')
       scopes.set(projectId, scope)
     }
@@ -58,16 +56,14 @@ export function tableEdit(req, body, access, work, store, event) {
 // The browser holds a reference only. Values and exact post-edit versions come
 // from the actor's last successful edit. No partial restore on stale grants,
 // a later edit, or an assignment change. Uses the outer immediate transaction.
-export function tableUndo(req, body, access, work, store, event) {
-  const actor = access.current(req)?.id
-  check(actor, '请先登录。', 401)
+export function tableUndo(user, body, access, work, store, event) {
+  const actor = user.id
   const saved = store.get('', 'tableUndo', actor)
   check(saved.op === body.undo, '已有其他批量操作，无法撤销。', 409)
   const scopes = new Map()
   for (const { projectId } of saved.rows) {
     if (scopes.has(projectId)) continue
-    const scope = access.snapshot(req, projectId)
-    check(scope.projectId===projectId, '未找到项目。', 404)
+    const scope = access.commandScope(user, projectId)
     requireRole(scope.permissions, 'dispatch')
     scopes.set(projectId, scope)
   }

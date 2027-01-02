@@ -235,7 +235,7 @@ export function createCatalog(db, store, access) {
         if (resource) current(resource.revision,data.revision)
       })
     }
-    if (path === 'pair') return pair(board.user,origin,p,board.projects.find(pr=>pr.id===p).name)
+    if (path === 'pair') return pair(board.user,origin,p,board.profile.name)
     const refreshRequest = /^devices\/([^/]+)\/refresh$/.exec(path)
     if (refreshRequest) {
       check(Object.keys(data).every(key => key === 'operationId'), '重新发现不接受任何参数。')

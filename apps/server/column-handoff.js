@@ -8,7 +8,7 @@ export function binding(scope, store, access, rule) {
   const { kind } = rule
   check(['member', 'lead', 'bot', 'workflow'].includes(kind), '请选择有效的交接对象。')
   if (kind === 'member' || kind === 'lead') {
-    const key = kind === 'lead' ? scope.profiles[p].leadId : field(rule.id, '成员', 64)
+    const key = kind === 'lead' ? scope.profile.leadId : field(rule.id, '成员', 64)
     check(key && access.allowed(key, p, 'dispatch'), '交接对象必须是当前项目中有派工权限的成员。', 409)
     return kind === 'lead' ? { kind } : { kind, id:key }
   }
@@ -29,7 +29,7 @@ export function handoff(scope, work, ticket, column, input, intake) {
     check(!input.handoff, '交接规则已移除，请刷新。', 409)
     return
   }
-  const lead = rule.kind === 'lead' && scope.profiles[scope.projectId].leadId
+  const lead = rule.kind === 'lead' && scope.profile.leadId
   const key = lead || rule.id
   check(key && input.handoff?.kind === rule.kind && input.handoff.id === key &&
     input.handoff.revision === rule.revision, '交接安排已变化，请重新确认。', 409)

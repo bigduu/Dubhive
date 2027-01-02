@@ -52,8 +52,7 @@ export function ticketContexts(db,store,access,work,layout,rules) {
     const {scope,...result} = lookup(access.current(req),id)
     return result
   }
-  function move(req,id,input,event) {
-    const user = access.current(req)
+  function move(user,id,input,event) {
     const source = lookup(user,id)
     const {projectId,version} = input
     check(Object.keys(input).every(k=>['operationId','projectId','version','proposal'].includes(k)) &&
@@ -65,7 +64,7 @@ export function ticketContexts(db,store,access,work,layout,rules) {
       const from = source.scope
       current(source.version,version)
       check(from !== to,'工单已在此范围。',409)
-      const board = access.snapshot(req,from)
+      const board = access.commandScope(user,from)
       const ticket = store.get(from,'ticket',id)
       check(ticket.status==='backlog','只能移动待办工单。',409)
       const events = store.all(from,'activity')
