@@ -183,6 +183,17 @@
 .plugin-model-form { display: grid; gap: 10px; min-width: 0; }
 .plugin-model-form .icon { color: var(--muted); }
 .plugin-model-form .choice { font-weight: 400; padding: 4px 0; }
+.model-manager .profile-content { display: grid; gap: 15px; font-size: 13px; min-width: 0; }
+.model-manager .empty { border: 0; background: none; padding: 24px 10px; }
+.model-manager .profile-rows { display: grid; gap: 3px; }
+.model-manager .profile-rows .plugin-client { font-size: 13px; white-space: normal; }
+.model-manager .profile-content small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.model-manager .grow > small { margin-top: 4px; }
+.model-manager .profile-device { border-top: 1px solid var(--line); padding-top: 14px; }
+.model-manager .profile-device > :not(:first-child) { padding: 7px 0 0 26px; }
+.model-manager .profile-device .light { min-height: 26px; padding: 4px 10px; font-size: 12px; }
+.model-manager .dialog-foot .row { width: 100%; }
+.model-manager .dialog-foot .row > .quiet:first-child { margin-right: auto; }
 #plugin-user-code { letter-spacing: .08em; font-weight: 600; user-select: all; }
 .plugin-editor .dialog-foot :is(.actions, .row) { flex-wrap: wrap; }
 .plugin-editor .dialog-foot .row { justify-content: flex-end; }

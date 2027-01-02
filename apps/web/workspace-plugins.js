@@ -3,6 +3,7 @@ import { formError, message } from "./form-kit.js"
 import { copyButton } from "./guide-kit.js"
 import { pluginBrowser, pluginSource, sourceDetails } from "./plugin-browser.js"
 import { clientSetup } from "./plugin-setup.js"
+import { workspaceModels } from "./workspace-models.js"
 import { button, choice, h, hint, submit, warning } from "./ui.js"
 
 const permissions = [
@@ -143,5 +144,5 @@ function connect(ctx,plugin) {
 }
 
 export function workspacePlugins(ctx,bar) {
-  return pluginBrowser(ctx,bar,{install,review,configure,permissions,connect:plugin=>connect(ctx,plugin)})
+  return pluginBrowser(ctx,bar,{install,review,configure,permissions,workspaceModels,connect:plugin=>connect(ctx,plugin)})
 }

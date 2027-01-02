@@ -68,13 +68,14 @@ function discoveryList(ctx,items,review) {
   }))
 }
 
-export function pluginBrowser(ctx,bar,{install,review,configure,permissions,connect}) {
+export function pluginBrowser(ctx,bar,{install,review,configure,permissions,workspaceModels,connect}) {
   const {filters,board} = ctx
   const npm = filters.pluginNpm ??= {items:[],next:0}
   const search = h("input",{type:"search",id:"library-search",name:"pluginSearch",value:filters.pluginSearch || "",
     placeholder:"搜索插件","aria-label":"搜索插件"})
   const count = h("span",{className:"lib-count","aria-live":"polite"})
   bar.append(h("label","lib-search",icon("search"),search),count,h("span","grow"),
+    button("模型配置","cube",()=>workspaceModels(ctx),"quiet","workspace-models"),
     button("安装插件","plus",()=>install(ctx),"primary","library-create"))
   const choices = tabs.map(([tab,label])=>button(label,null,()=>{
     filters.pluginTab = tab
