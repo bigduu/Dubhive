@@ -1,9 +1,9 @@
-import { contextRoot } from "./workspace-context.js"
+import { contextRoot, projectLabel } from "./workspace-context.js"
 import { knowledgeIntro, emptyFolder } from "./knowledge-intro.js"
 import { discussion } from "./knowledge-comments.js"
 import { picker } from "./triage-picker.js"
 import { receipt } from "./ticket-edit.js"
-import { badge, block, button, empty, field, h, hint, icon, projectLabel, stamp, submit, tool } from "./ui.js"
+import { badge, block, button, empty, field, h, hint, icon, stamp, submit, tool } from "./ui.js"
 
 const byName = (a,b) => a.title.localeCompare(b.title,"zh",{numeric:true})
 const ref = item => item ? { id:item.id, revision:item.revision } : {}

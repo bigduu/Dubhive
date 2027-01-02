@@ -1,9 +1,3 @@
-// Project names can repeat. Make destinations unambiguous before publishing.
-export function projectLabel(project, projects) {
-  return projects.some(p => p.id !== project.id && p.name === project.name)
-    ? project.name + " · " + project.id.slice(0,8) : project.name
-}
-
 // Only text nodes receive values from the server.
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag)
@@ -160,24 +154,6 @@ export function avatar(item, className = "") {
     portrait(item))
 }
 export const badge = (text, color = "") => h("span", "badge " + color, text)
-// A device can be one of several execution profiles on the same machine.
-function transportOf(source) {
-  if (source.gitTransport) return source.gitTransport
-  if (source.git) return source.git.transport ?? "local"
-  return ["write", "read", "test"].includes(source.mode) ? "local" : null
-}
-export const gitTransportName = source => transportOf(source) === "ssh" ? "Git · SSH" : "Git · 本机"
-export function executionLocation(source, previousMachine) {
-  if (!source) return null
-  const { machine } = source
-  const transport = transportOf(source)
-  if (!machine && !transport) return null
-  const changed = machine && previousMachine && machine !== previousMachine
-  return h("span", { className: "execution-location", "data-machine": machine, "data-git-transport": transport },
-    changed && h("span", { className: "machine-switch", title: "从 " + previousMachine + " 交接到 " + machine }, icon("arrow"), "跨机"),
-    machine && h("span", "machine-name", icon("device"), machine),
-    transport && h("span", "git-transport", gitTransportName(source)))
-}
 export const hint = text => h("p", "hint", text)
 export const warning = text => h("div", "warning", icon("warning"), h("span", "", text))
 export const stamp = value => value && new Intl.DateTimeFormat("zh-CN", {

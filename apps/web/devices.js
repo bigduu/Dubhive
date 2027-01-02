@@ -1,4 +1,5 @@
-import { badge, block, button, empty, executionLocation, h, hint, icon, stamp } from "./ui.js"
+import { badge, block, button, empty, h, hint, icon, stamp } from "./ui.js"
+import { executionLocation } from "./execution-location.js"
 import { activeClients, clientKey } from "./client-groups.js"
 import { inventory } from "./harnesses.js"
 

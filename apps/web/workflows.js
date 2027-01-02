@@ -1,4 +1,5 @@
-import { badge, button, executionLocation, field, gitTransportName, h, hint, icon, select, submit, tool } from "./ui.js"
+import { badge, button, field, h, hint, icon, select, submit, tool } from "./ui.js"
+import { executionLocation, gitTransportName } from "./execution-location.js"
 import { impactPreview } from "./workflow-impact.js"
 import { dismiss, popup } from "./popup.js"
 import { bindings, boundStep, mayInvoke } from "./harnesses.js"

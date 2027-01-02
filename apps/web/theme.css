@@ -54,6 +54,7 @@
 :root[data-theme] {
   --radius-control: 10px;
   --radius-menu: 13px;
+  --shadow-menu: 0 5px 22px #0002, 0 2px 6px #0001;
   --radius-option: 8px;
   --radius-chip: 999px;
   --copy: color-mix(in srgb, var(--ink) 77%, var(--muted));

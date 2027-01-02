@@ -2,23 +2,13 @@ import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, s
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { probeAcp } from '../../packages/acp/index.js';
-
-// Only these fixed ACP entrypoints may run. The original Codex, Claude and
-// ZCode CLIs use other protocols and are presence hints only.
-const harnesses = [
-  { id: 'bamboo', name: 'Bamboo', commands: ['bamboo'], args: ['acp', '--isolated'] },
-  { id: 'codex', name: 'Codex', commands: ['codex-acp'], raw: 'codex' },
-  { id: 'claude', name: 'Claude Code', commands: ['claude-agent-acp', 'claude-code-acp'], raw: 'claude' },
-  { id: 'qoder', name: 'Qoder', commands: ['qodercli', 'qoder'], args: ['--acp'] },
-  { id: 'zcode', name: 'ZCode', commands: ['zcode-acp'], raw: 'zcode' },
-  { id: 'kimi', name: 'Kimi Code', commands: ['kimi'], args: ['acp'] },
-];
+import { providers, supportsSessionMcp } from '../../packages/acp/providers.js';
 
 // Keep explicit and legacy single-harness profiles narrow. Recognize the
 // user-selected launcher (including npm's .bin link) before resolving it.
 export function identifyLauncher(harness) {
   const name = basename(harness.executable?.path ?? harness.command).replace(/\.(exe|cmd)$/i, '');
-  const match = harnesses.find(item => item.commands.includes(name));
+  const match = providers.find(item => item.commands.includes(name));
   if (match && (!match.args || match.args[0] === harness.args?.[0])) return match.id;
   if (harness.name === 'Bamboo ACP' && harness.args?.[0] === 'acp') return 'bamboo';
   return 'custom';
@@ -137,7 +127,7 @@ export async function scanLocations(workspace, options = {}) {
 async function discover({ find, desktop, temp, searchPath }, options) {
   const skip = new Set(options.skipIds ?? []);
   const timeoutMs = Number.isSafeInteger(options.timeoutMs) ? Math.min(10000, Math.max(100, options.timeoutMs)) : 5000;
-  return Promise.all(harnesses.filter(item => !skip.has(item.id)).map(async ({ id, name, commands, args = [], raw }) => {
+  return Promise.all(providers.filter(item => !skip.has(item.id)).map(async ({ id, name, commands, args = [], raw }) => {
     const inactive = status => ({ id, name, status, supportsMcp: false });
     const command = find(commands);
     if (!command) return inactive(raw && (find([raw]) || desktop(id)) ? 'missing_adapter' : 'missing');
@@ -149,7 +139,7 @@ async function discover({ find, desktop, temp, searchPath }, options) {
       if (!/^[\p{L}\p{N}_. -]{1,100}$/u.test(agent.name)) agent.name = name;
       if (!/^v?\d+(?:\.\d+){0,5}(?:[-+][\w.-]+){0,2}$/.test(agent.version)) agent.version = '';
       return {
-        id, name, status: 'ready', supportsMcp: id !== 'bamboo' && agent.name.toLowerCase() !== 'bamboo',
+        id, name, status: 'ready', supportsMcp: supportsSessionMcp(id, agent.name),
         ...(agent.version && { version: agent.version }), command, args: [...args], agent, searchPath, ...adapter,
       };
     } catch (error) {

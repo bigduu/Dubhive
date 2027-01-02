@@ -109,14 +109,42 @@ test("workspace navigation drops project permissions and restores explicit desti
   await view("scheduled")
   assert.equal(await el("#dock [aria-current]").innerText(),"工作")
 
+  // Exercise each registered destination through the address bar, including
+  // cold loads where no previous page has populated a workspace library.
+  const errors = []
+  page.on("pageerror", error => errors.push(error.message))
+  const ticket = await post("workspace/tickets",{title:"核对导航",operationId:crypto.randomUUID()})
+  const routes = await page.evaluate(async () => {
+    const { pages } = await import("/pages.js")
+    return Object.entries(pages).map(([key,{scope,section}]) => ({key,scope,section}))
+  })
+  for (const route of routes) {
+    const params = new URLSearchParams({view:route.key})
+    if (route.key === "ticket") params.set("ticket",ticket.id)
+    else if (route.scope !== "workspace") params.set("project",project)
+    await page.goto(url + "/?" + params)
+    await view(route.key)
+    assert.ok(await el("#page > *").count(),route.key)
+    assert.equal(await el("#dock [aria-current]").getAttribute("data-section"),route.section,route.key)
+    assert.equal(scope(),params.get("project"),route.key)
+  }
+  assert.deepEqual(errors,[])
+
   const reader = await post("users", { name: "Reader", password })
   await post("projects/" + project + "/grants", {role:"viewer", subjectType:"user", subjectId:reader.id})
   await post("logout", {})
   await post("login", { name:"Reader", password })
-  await page.goto(url + "/?project=" + project + "&view=connections")
-  await view("overview")
-  assert.equal(await el("#first-issue,#edit-project,#project-git,[data-tab=connections]").count(), 0)
-  assert.equal(new URL(page.url()).searchParams.get("view"), "overview")
+  for (const key of ["connections","repositories","access","chat"]) {
+    await page.goto(url + "/?project=" + project + "&view=" + key)
+    await view("overview")
+    assert.equal(await el("#first-issue,#edit-project,#project-git,[data-tab=" + key + "]").count(), 0)
+    assert.equal(new URL(page.url()).searchParams.get("view"), "overview")
+  }
+  reads.length = 0
+  await page.goto(url + "/?project=" + project + "&view=teams")
+  await view("projects")
+  assert.equal(scope(),null)
+  assert.ok(!reads.some(p => p.has("project")))
   await el("#dock-bots").click()
   await view("agents")
   assert.equal(await el("#rail [data-view=teams]").count(),0)

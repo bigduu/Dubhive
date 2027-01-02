@@ -1,3 +1,4 @@
+import { chooseOption, moveOption, placeMenu } from "./menu-kit.js"
 // Preserve the original select, including its label, validation, focus, and form value.
 // The native picker handles layout and accessibility where available.
 const desktop = matchMedia("(min-width: 760px) and (hover: hover) and (pointer: fine) and (forced-colors: none)")
@@ -81,18 +82,13 @@ function showMenu(select) {
 
   // Use the top layer to escape overflow containers. Stay inside the owner's
   // DOM so popup outside-click handling and modal inertness still work.
-  const { width, left, top, bottom } = select.getBoundingClientRect()
-  const above = top - 12
-  const below = innerHeight - bottom - 12
-  menu.style.minWidth = Math.min(width, innerWidth - 16) + "px"
-  menu.style.maxWidth = Math.min(Math.max(width, 448), innerWidth - 16) + "px"
-  menu.style.maxHeight = Math.min(340, Math.max(above, below)) + "px"
+  const rect = select.getBoundingClientRect()
+  menu.style.minWidth = Math.min(rect.width, innerWidth - 16) + "px"
+  menu.style.maxWidth = Math.min(Math.max(rect.width, 448), innerWidth - 16) + "px"
   const owner = select.closest(".pop-body, dialog") ?? document.body
   owner.append(menu)
   menu.showPopover()
-  const up = menu.offsetHeight > below && above > below
-  menu.style.top = (up ? top - menu.offsetHeight - 4 : bottom + 4) + "px"
-  menu.style.left = Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8)) + "px"
+  placeMenu(menu, rect, 340)
   const previous = ["aria-expanded", "aria-controls", "aria-activedescendant"].map(key => [key, select.getAttribute(key)])
   select.setAttribute("aria-expanded", "true")
   select.setAttribute("aria-controls", menu.id)
@@ -129,24 +125,19 @@ function showMenu(select) {
   }
   function commit(option) {
     close()
-    if (!eligible(select) || option.selected || !select.contains(option) || option.matches(":disabled")) return
-    select.selectedIndex = option.index
-    select.dispatchEvent(new Event("input", { bubbles: true, composed: true }))
-    select.dispatchEvent(new Event("change", { bubbles: true }))
+    if (eligible(select)) chooseOption(select, option)
   }
   let prefix = ""
   let last = 0
   function keydown(event) {
     const key = event.key
     if (key === "Tab") return close()
-    const index = enabled.indexOf(current)
-    const jumps = { Home: 0, End: enabled.length - 1, ArrowUp: index - 1, ArrowDown: index + 1,
-      PageUp: index - 8, PageDown: index + 8 }
+    const next = moveOption(key, enabled, current)
     event.preventDefault()
     event.stopPropagation()
     if (key === "Escape") close()
     else if (key === "Enter" || key === " ") commit(options[rows.indexOf(current)])
-    else if (Object.hasOwn(jumps, key)) focus(enabled[Math.max(0, Math.min(enabled.length - 1, jumps[key]))])
+    else if (next) focus(next)
     else if (key.length === 1) {
       prefix = (event.timeStamp - last < 700 ? prefix : "") + key.toLocaleLowerCase()
       last = event.timeStamp

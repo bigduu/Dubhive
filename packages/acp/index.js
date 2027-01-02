@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { basename, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { supportsSessionMcp } from './providers.js';
 import { sessionHome } from './session-home.js';
 import { toolActivity } from './progress.js';
 
@@ -278,8 +279,8 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       version: typeof version === 'string' ? version.slice(0, 128) : '',
     };
     if (probing && !verifySession) return info;
-    if (mcpServers.length && typeof name === 'string' && name.toLowerCase() === 'bamboo') {
-      throw failure('MCP', 'Bamboo ACP 不接受本次任务指定的 MCP 连接。');
+    if (mcpServers.length && !supportsSessionMcp(kind, name)) {
+      throw failure('MCP', '此执行端不接受本次任务指定的 MCP 连接。');
     }
     const method = resumeMethod(init.agentCapabilities);
     resumable = persistent && !!method;

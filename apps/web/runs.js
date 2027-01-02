@@ -1,4 +1,5 @@
-import { badge, button, executionLocation, h, hint, icon, select, stamp, warning } from "./ui.js"
+import { badge, button, h, hint, icon, select, stamp, warning } from "./ui.js"
+import { executionLocation } from "./execution-location.js"
 import { unscoped } from "./workspace-context.js"
 import { workflowLibrary } from "./workflows.js"
 import { bindings, boundStep as bound, mayInvoke } from "./harnesses.js"

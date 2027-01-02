@@ -1,4 +1,5 @@
-import { button, empty, h, hint, icon, projectLabel, stamp, tool } from "./ui.js"
+import { button, empty, h, hint, icon, stamp, tool } from "./ui.js"
+import { projectLabel } from "./workspace-context.js"
 import { editor, folderMap, knowledgeHub, preview, searchNotes } from "./knowledge.js"
 
 function privateScope(ctx) {

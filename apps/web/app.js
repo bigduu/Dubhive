@@ -1,31 +1,25 @@
 import { contextRoot, contextParams } from "./workspace-context.js"
-import { applyPreferences, followSystem, preferenceCommand, preferencePage, settingsPages, shortcutAction } from "./preferences.js"
+import { applyPreferences, followSystem, preferenceCommand, shortcutAction } from "./preferences.js"
 import { accountForm, readAccountLink } from "./account.js"
 import { button, h, hint, icon, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
-import { activity, directory, inbox, overview, properties, chatPanel } from "./projects.js"
+import { properties, chatPanel } from "./projects.js"
 import { projectForm } from "./onboarding.js"
-import { libraryPage, showWorkspaceAgent } from "./library.js"
+import { showWorkspaceAgent } from "./library.js"
 import { libraryCreate, libraryOpen } from "./library-actions.js"
-import { libraryTabs, navigation, workspace, workList, renderShell, findWork } from "./shell.js"
-import { notificationPage } from "./notifications.js"
+import { pages, projectLinks, workspaceTabs, canOpen, localView, routeProject, resolveView, pageReady, pageParams } from "./pages.js"
+import { navigation, renderShell, findWork } from "./shell.js"
 import { workspaceTicket } from "./ticket-entry.js"
-import { documentsPage } from "./workspace-documents.js"
-import { chatPage, personalPage } from "./chat.js"
-import { repositoryList } from "./repositories.js"
-import { statisticsPage } from "./statistics.js"
-import { connectionsPage, usagePage } from "./connections.js"
-import { squadPage } from "./collaboration.js"
-import { automationPage, automationEditor } from "./automations.js"
-import { renderWork, detail } from "./work.js"
-import { triageList, triageKey } from "./triage.js"
-import { ticketHeader, ticketPage, ticketProperties, ticketUrl, issueCode } from "./ticket.js"
+import { automationEditor } from "./automations.js"
+import { detail } from "./work.js"
+import { triageKey } from "./triage.js"
+import { ticketHeader, ticketProperties, ticketUrl, issueCode } from "./ticket.js"
 import { disconnect, subscribe, updateFeeds, agents } from "./live.js"
 import { isDragging, cancelDrag } from "./dnd.js"
 import { editColumns, workflow } from "./columns.js"
-import { workspaceWorkflows, workflowLibrary } from "./workflows.js"
-import { configureAgent, renderSettings } from "./settings.js"
-import { allViews, isCollection, viewState } from "./saved-views.js"
+import { workflowLibrary } from "./workflows.js"
+import { configureAgent } from "./settings.js"
+import { isCollection, viewState } from "./saved-views.js"
 import { ticketModes, shape } from "./view-model.js"
 
 const $ = selector => document.querySelector(selector)
@@ -33,12 +27,6 @@ const modal = $("#modal")
 const session = $("#session")
 const shell = $("#shell")
 const page = $("#page")
-const tabs = {
-  overview: ["概览", "dashboard"], board: ["工单", "board"], activity: ["动态", "history"], goals: ["目标", "target"], bots: ["智能体", "bot"],
-  chat: ["项目对话", "chat"],
-  automations: ["自动化", "clock"], usage: ["运行统计","pulse"], repositories: ["Git 仓库","git"], connections: ["项目连接","workflow"],
-  skills: ["Skill", "skill"], knowledge: ["知识库", "book"], devices: ["执行设备", "device"], cli: ["设备接入", "terminal"], access: ["项目权限", "lock"],
-}
 let board, edit, timer, toastTimer
 let projectId = new URL(location.href).searchParams.get("project")
 const narrow = matchMedia("(max-width: 1099px)")
@@ -70,22 +58,10 @@ async function toggleTheme(event) {
     button.disabled = false
   }
 }
-function resolveView(params) {
-  const view = params.get("view")
-  if (!params.has("project") && view === "knowledge") return "documents"
-  if (!params.has("project") && view === "chat") return "personal"
-  return view
-}
 const requested = resolveView(new URL(location.href).searchParams)
 let libraryProject = requested === "workflows" ? projectId : null
-let tab = libraryProject ? "overview" : Object.hasOwn(workspace, requested) || Object.hasOwn(tabs, requested) ? requested : projectId ? "overview" : "projects"
-const needsLibrary = key => Object.hasOwn(libraryTabs,key) || key==="teams" || key==="personal" || key==="squads"
-const hubKey = view => view === "personal" ? "chat" : view === "documents" ? "doc" : null
-const localView = key => key === "ticket" || Object.hasOwn(tabs, key)
+let tab = libraryProject ? "overview" : requested
 let ticketId = new URL(location.href).searchParams.get("ticket")
-// Only project pages and explicit resource selections can carry a project.
-const routeProject = (key, id) => localView(key) || hubKey(key) ? id : null
-if (ticketId) tab = "ticket"
 projectId = routeProject(tab, projectId)
 function triageFilter(params) {
   return { deferred: params.get("queue") === "deferred", project: params.get("project") || (params.get("scope") === "workspace" ? "without" : "") }
@@ -182,12 +158,12 @@ function chooseProject(id, push = false) {
   projectId = id
   const url = new URL(location.href)
   const previous = url.searchParams.get("view") || "projects"
-  const hub = hubKey(tab)
+  const hub = pages[tab].detail
   const scopedHub = hub && previous === tab && url.searchParams.get("project") === id
   const mine = tab==="documents" && url.searchParams.get("private")==="1"
   if (!mine) url.searchParams.delete("private")
   if (!(hub === "chat" && scopedHub) && (tab !== "chat" || url.searchParams.get("project") !== id)) url.searchParams.delete("chat")
-  const workspaceAgent = ["agents","myAgents"].includes(tab) && previous === tab && !push
+  const workspaceAgent = pages[tab].agent && previous === tab && !push
   if (!workspaceAgent && (tab !== "bots" || url.searchParams.get("project") !== id)) url.searchParams.delete("agent")
   if (!mine && !(hub === "doc" && scopedHub) && (tab !== "knowledge" || url.searchParams.get("project") !== id)) url.searchParams.delete("doc")
   if (tab !== "devices" || url.searchParams.get("project") !== id) url.searchParams.delete("device")
@@ -210,7 +186,7 @@ function chooseProject(id, push = false) {
   if (triage === "without") url.searchParams.set("scope","workspace")
   else url.searchParams.delete("scope")
   if (triage && triage !== "without") url.searchParams.set("project", triage)
-  else if (id && (Object.hasOwn(tabs, tab) || scopedHub)) url.searchParams.set("project", id)
+  else if (id && (localView(tab) && tab !== "ticket" || scopedHub)) url.searchParams.set("project", id)
   else url.searchParams.delete("project")
   if (tab === "projects") url.searchParams.delete("view")
   else url.searchParams.set("view", tab)
@@ -366,7 +342,7 @@ function newTicket() {
 // Selecting a result changes the scope of its detail only. The workspace list,
 // filters and private drafts stay mounted in the same navigation context.
 function selectInHub(id, key, value, {refresh:reload = true, privateMode = false} = {}) {
-  if (key !== hubKey(tab) || saving || guardEditor()) return
+  if (key !== pages[tab].detail || saving || guardEditor()) return
   if (id && !board.projects.some(p => p.id === id)) return
   closeModal()
   const url = new URL(location.href)
@@ -415,7 +391,7 @@ async function openTicket(row, target = "board", event) {
     const source = tab
     const origin = board.projectId
     if (origin !== row.projectId) {
-      const list = !localView(tab) && !hubKey(tab) && !needsLibrary(tab) && tab !== "rules"
+      const list = !localView(tab) && !pages[tab].hub && !pages[tab].library
       await activate(row.projectId, list ? source : row.projectId === null && target === "board" ? "issues" : target)
       if (list && tab === source && board?.projectId === row.projectId) {
         const actor = board.user.id
@@ -445,17 +421,16 @@ window.addEventListener("popstate", async () => {
   if (!board?.user) return
   if (saving || busyEditing()) { chooseProject(projectId); return }
   const params = new URL(location.href).searchParams
-  const view = resolveView(params)
   const position = history.state
   ticketId = params.get("ticket")
-  const key = ticketId ? "ticket" : localView(view) || Object.hasOwn(workspace, view) ? view : params.get("project") ? "overview" : "projects"
-  if (board.user.guest && !guestViews.has(key)) return navigate("projects")
+  const key = resolveView(params)
+  if (board.user.guest && !pages[key].guest) return navigate("projects")
   if (key === "triage") filters.triageScope = triageFilter(params)
   if (key === "ticket") {
     closeModal()
     tab = key
     await refresh(true)
-  } else if (hubKey(key)) {
+  } else if (pages[key].detail) {
     tab = key
     await loadHub(params.get("project"))
   } else await activate(routeProject(key, params.get("project")), key, false)
@@ -483,7 +458,7 @@ async function triageProject(row) {
 
 function navigate(name, push = true) {
   if (saving || guardEditor()) return
-  if (board.user.guest && !guestViews.has(name)) return
+  if (board.user.guest && !pages[name].guest) return
   cancelDrag()
   menu(false)
   closeModal()
@@ -491,11 +466,11 @@ function navigate(name, push = true) {
   // the project's snapshot, never switching the queue or its filter.
   const target = tab === "triage" && name === tab ? projectId : routeProject(name,projectId)
   tab = name
-  if (hubKey(tab)) return selectInHub(null,hubKey(tab),null)
+  if (pages[tab].detail) return selectInHub(null,pages[tab].detail,null)
   if (target !== projectId && !board.user.guest) return activate(target, name, push)
   chooseProject(target, push)
-  if (["agents","myAgents"].includes(tab) && new URL(location.href).searchParams.has("agent")) return refresh(true)
-  if (tab==="rules" || tab==="statistics" || (needsLibrary(tab) && !board.library) || board.projectId !== projectId ||
+  if (pages[tab].agent && new URL(location.href).searchParams.has("agent")) return refresh(true)
+  if (pages[tab].hub || (pages[tab].library && !board.library) || board.projectId !== projectId ||
       (tab === "ticket" && !board.tickets.some(t => t.id === ticketId))) return refresh(true)
   display()
   page.scrollTo(0, 0)
@@ -577,17 +552,12 @@ function context() {
     } }
 }
 
-const guestViews = new Set(["overview","board","activity","goals","ticket","projects",...Object.keys(settingsPages)])
-
 function projectTabs(manage, ctx) {
-  const primary = ["overview", "board", "chat"]
   const tabsBar = h("nav", { id: "tabs", "aria-label": "项目导航" })
   const secondary = h("div", "view-choices")
-  for (const [key, [label, glyph]] of Object.entries(tabs)) {
-    if (ctx.board.user.guest && !guestViews.has(key)) continue
-    if (["access","connections","repositories"].includes(key) && !manage) continue
-    if (key === "chat" && !ctx.can("dispatch")) continue
-    const pin = ctx.board.user.guest || primary.includes(key) || tab === key
+  for (const [key, {label,glyph,pinned}] of projectLinks) {
+    if (!canOpen(key, ctx.board)) continue
+    const pin = ctx.board.user.guest || pinned || tab === key
     const text = key === "board" ? "工单" + ticketModes[ctx.view?.value.mode ?? "board"] : label
     const el = navigation(text, pin ? null : glyph, () => navigate(key), tab === key)
     el.dataset.tab = key
@@ -632,15 +602,13 @@ function projectAside(ctx) {
 }
 
 function display() {
-  if (!board?.user || (tab==="rules" && !board.ruleDirectory) || (tab==="statistics" && !board.statistics) || (needsLibrary(tab) && !board.library) || (hubKey(tab) && !board[tab])) return
+  if (!board?.user || !pageReady(tab,board)) return
   applyPreferences(board.preferences)
   const { projects, permissions } = board
   const manage = permissions.includes("manage")
-  if (tab === "teams" && !board.user.admin) tab = "projects"
-  if (["access","repositories","connections"].includes(tab) && !manage) tab = "overview"
-  if (tab === "chat" && !permissions.includes("dispatch")) tab = "overview"
   const item = projects.find(p => p.id === projectId)
-  if (!item && tab !== "ticket" && !Object.hasOwn(workspace, tab)) tab = "projects"
+  if (!canOpen(tab,board)) tab = item && localView(tab) ? "overview" : "projects"
+  if (!item && pages[tab].scope === "project") tab = "projects"
   const ticket = tab === "ticket" && board.tickets.find(t => t.id === ticketId)
   if (tab === "ticket" && !ticket) {
     tab = item ? "board" : "issues"
@@ -650,7 +618,7 @@ function display() {
   if (!libraryProject) chooseProject(projectId)
   const project = localView(tab) && item
   const guestHome = board.user.guest && tab === "projects"
-  const title = project?.name ?? (ticket ? "无项目" : workspace[tab === "created" ? "mine" : tab][0])
+  const title = project?.name ?? (ticket ? "无项目" : pages[tab].unscopedLabel ?? pages[tab === "created" ? "mine" : tab].label)
   document.title = (ticket ? issueCode(ticket) + " · " + ticket.title : title) + " · Dubhive"
   const focus = document.activeElement
   const lastSearch = $("main input[type=search]")
@@ -702,41 +670,28 @@ function display() {
       topbar.append(panel)
       if (ctx.can("dispatch")) topbar.append(tool("新建工单", "new", newTicket, "new-ticket"))
     }
-  } else if (Object.hasOwn(settingsPages,tab)) {
+  } else if (pages[tab].section === "preferences") {
     topbar.append(h("span","hint","个人设置"),icon("right"),h("strong","",title))
   } else if (guestHome) {
     topbar.append(h("strong","","已授权项目"),h("span","grow"),h("span","role","只读"))
   } else {
-    const titleButton = button([h("strong", "truncate", title), icon("chevron")], workspace[tab][1], null, "header-title")
-    const choices = Object.entries(workspace).filter(([key]) => !Object.hasOwn(settingsPages,key) && key!=="automations" && (key !== "teams" || board.user.admin))
-      .map(([key, [label, glyph]]) => navigation(label, glyph, () => {
+    const titleButton = button([h("strong", "truncate", title), icon("chevron")], pages[tab].glyph, null, "header-title")
+    const choices = workspaceTabs.filter(([key]) => canOpen(key,board))
+      .map(([key, {label,glyph}]) => navigation(label, glyph, () => {
         if (key === "triage") filters.triageScope = {}
         navigate(key)
       }, key === tab))
     topbar.append(popup(titleButton, h("div", "view-choices", choices)))
-    if (!hubKey(tab) && !ctx.view && !["views","workflows","squads","statistics"].includes(tab) && !Object.hasOwn(libraryTabs,tab)) {
+    if (!ctx.view && !pages[tab].ownToolbar) {
       topbar.append(tool("搜索工作空间", "search", () => findWork(ctx)), h("span", "grow"))
       if (tab !== "teams") topbar.append(tool("新建工单", "plus", newTicket))
     }
   }
-  const content = Object.hasOwn(settingsPages,tab) ? [preferencePage(ctx)] : guestHome ? [h("div","overview",projects.length ? projects.map(p =>
+  const rendered = guestHome ? [h("div","overview",projects.length ? projects.map(p =>
     button(h("span","truncate",p.name),"folder",()=>activate(p.id),"resource")) :
-    [h("h3","","暂无可查看的项目"),hint("请联系项目管理员授权。")])] : Object.hasOwn(libraryTabs, tab) ? [libraryPage(ctx,topbar)] : ticket ? [ticketPage(ctx, ticket)] : tab === "views" ? allViews(ctx,topbar) : tab === "projects" ? directory(ctx, topbar) : tab === "overview" ? overview(ctx)
-    : tab === "notifications" ? notificationPage(ctx)
-    : tab === "workflows" ? [workspaceWorkflows(ctx,topbar)]
-    : tab === "personal" ? [personalPage(ctx,topbar)]
-    : tab === "documents" ? documentsPage(ctx,topbar,$("#rail"))
-    : tab === "chat" ? [chatPage(ctx)]
-    : tab === "squads" ? [squadPage(ctx,topbar)]
-    : ["automations","rules"].includes(tab) ? [automationPage(ctx)]
-    : tab === "statistics" ? [statisticsPage(ctx,topbar)]
-    : tab === "usage" ? [usagePage(ctx)]
-    : tab === "repositories" ? [repositoryList(ctx)]
-    : tab === "connections" ? [connectionsPage(ctx)]
-    : tab === "inbox" ? inbox(ctx) : tab === "activity" ? activity(ctx)
-    : tab === "triage" ? triageList(ctx, triageProject)
-    : ["issues", "unfiled", "mine", "checks", "running", "scheduled", "subscribed", "created"].includes(tab) ? workList(ctx,topbar)
-    : ["board", "goals"].includes(tab) ? renderWork(ctx) : renderSettings(ctx)
+    [h("h3","","暂无可查看的项目"),hint("请联系项目管理员授权。")])]
+    : pages[tab].render(ctx,topbar,{ticket,triageProject,rail:$("#rail")})
+  const content = Array.isArray(rendered) ? rendered : [rendered]
   page.dataset.view = tab
   if (page.firstChild !== content[0] || content.length !== 1) page.replaceChildren(...content)
   if (!board.user.guest && ticket?.unread && document.visibilityState==="visible") markRead(ticket)
@@ -819,17 +774,14 @@ async function loadSnapshot(request) {
     }
   }
   // Discover guests without ever requesting workspace resources on their behalf.
-  if (!ticket && !board?.user && (!projectId || needsLibrary(tab) || hubKey(tab))) {
+  if (!ticket && !board?.user && (!projectId || pages[tab].library || pages[tab].detail)) {
     const initial = await api("/board")
     if (!current()) return
     if (!initial.user || initial.user.guest) return initial
   }
   const target = resolving ? request.destination.projectId : projectId
   const params = new URLSearchParams(board?.user?.guest && !target ? {} : contextParams(target))
-  if (needsLibrary(tab)) params.set("library","1")
-  const agent = new URL(location.href).searchParams.get("agent")
-  if (agent && ["agents","myAgents"].includes(tab)) params.set("agent",agent)
-  if (hubKey(tab) || tab==="rules" || tab==="statistics") params.set("hub", tab)
+  pageParams(tab, params, new URL(location.href).searchParams)
   let next
   try {
     next = await api("/board" + (params.size ? "?"+params : ""))
@@ -876,7 +828,7 @@ async function readBoard(request, force) {
     }
     if (next.user.guest) {
       libraryProject = null
-      if (!guestViews.has(tab) || (!board?.user && tab === "projects") || (!next.projectId && !Object.hasOwn(settingsPages,tab))) {
+      if (!pages[tab].guest || (!board?.user && tab === "projects") || (!next.projectId && pages[tab].section !== "preferences")) {
         tab = next.projectId ? "overview" : "projects"
         chooseProject(next.projectId)
       }
@@ -928,7 +880,7 @@ async function readBoard(request, force) {
     if (error.status === 401 || (projectId && [403, 404].includes(error.status))) {
       const destination = tab
       reset()
-      if (error.status !== 401 && hubKey(destination)) tab = destination
+      if (error.status !== 401 && pages[destination].detail) tab = destination
       chooseProject(null)
       toast("登录或项目权限已变化，已清除原项目内容。")
       if (error.status !== 401) return refresh()

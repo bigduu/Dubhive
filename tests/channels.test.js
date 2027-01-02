@@ -1,6 +1,32 @@
 import { test,expect } from 'bun:test'
 import { createHmac,randomBytes } from 'node:crypto'
 import { slackHandler,feishuHandler } from '../apps/integrations/channels.js'
+import { channelTicket, projectReader, hookDelivery } from '../packages/integration-kit.js'
+
+test('kit preserves Unicode titles, hides upstream IDs and enforces input limits',()=>{
+  const text='📌'.repeat(161)+'\r\n说明'
+  const ticket=channelTicket('chat','tenant/private-id',text)
+  expect(ticket.title).toBe('📌'.repeat(160))
+  expect(ticket.description).toBe(text)
+  expect(ticket.eventId).not.toContain('private-id')
+  expect(channelTicket('chat','tenant/private-id',text)).toEqual(ticket)
+  for(const bad of ['', ' ', '\0','文'.repeat(4001)]) expect(()=>channelTicket('chat','id',bad)).toThrow()
+  expect(()=>channelTicket('chat','',text)).toThrow()
+})
+
+test('project tools cannot use automation callbacks and both transports reject remote HTTP',()=>{
+  const id=crypto.randomUUID(), token=randomBytes(32).toString('base64url')
+  const reader=url=>projectReader({DUBHIVE_LINK_URL:url,DUBHIVE_LINK_TOKEN:token})
+  const hook=url=>hookDelivery({DUBHIVE_HOOK_URL:url,DUBHIVE_HOOK_TOKEN:token})
+  const local='http://127.0.0.1/api/hooks/'+id
+  expect(()=>reader(local)).toThrow()
+  expect(hook(local).project).toBe(false)
+  for(const factory of [reader,hook]){
+    expect(()=>factory('http://example.org/api/links/'+id)).toThrow()
+    expect(()=>factory('https://example.org/api/links/'+id+'?key=a')).toThrow()
+    expect(()=>factory('https://example.org/api/board')).toThrow()
+  }
+})
 
 test('only a fresh Slack slash command signed for the allowed team and channel builds a repeatable intake',async()=>{
   const secret=randomBytes(32).toString('hex')
@@ -21,7 +47,7 @@ test('only a fresh Slack slash command signed for the allowed team and channel b
   await request()
   expect(calls).toHaveLength(2)
   expect(calls[0]).toEqual(calls[1])
-  expect(calls[0]).toMatchObject({action:'create',title:'检查项目'})
+  expect(calls[0]).toEqual({eventId:expect.stringMatching(/^slack:[a-f0-9]{64}$/),title:'检查项目',description:'检查项目\n说明'})
 })
 test('Feishu only takes explicitly prefixed text commands from people in one chat', async()=>{
   const calls=[]

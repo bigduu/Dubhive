@@ -1,17 +1,7 @@
 import { access, lstat, mkdir, mkdtemp, readlink, realpath, rm, symlink, unlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-
-// Every conversation has its own profile. Only the client can select a
-// durable one. Probes and one-shot invocations still use disposable homes.
-const layouts = {
-  bamboo: ['BAMBOO_DATA_DIR', '.bamboo', []],
-  codex: ['CODEX_HOME', '.codex', ['auth.json']],
-  claude: ['CLAUDE_CONFIG_DIR', '.claude', ['.credentials.json', 'settings.json']],
-  kimi: ['KIMI_CODE_HOME', '.kimi-code', ['config.toml', 'credentials', 'oauth', 'device_id']],
-  qoder: ['QODER_HOME', '.qoder', []],
-  zcode: ['ZCODE_HOME', '.zcode', []],
-};
+import { providers } from './providers.js';
 
 export async function privateDirectory(path) {
   const info = await lstat(path, { bigint: true });
@@ -65,13 +55,9 @@ export async function sessionHome({ id, args, claudeExecutable }, searchPath, st
     // A shared service can serve several providers. Do not pass a vendor's
     // shell login to unrelated built-in launchers.
     if (id && id !== 'custom') {
+      const excluded = providers.filter(provider => provider.id !== id).flatMap(provider => provider.prefixes);
       for (const key of Object.keys(env)) {
-        if ((id !== 'claude' && /^(ANTHROPIC|CLAUDE)_/.test(key)) ||
-            (id !== 'codex' && /^(OPENAI|CODEX)_/.test(key)) ||
-            (id !== 'bamboo' && /^BAMBOO_/.test(key)) ||
-            (id !== 'kimi' && /^(KIMI|MOONSHOT)_/.test(key)) ||
-            (id !== 'qoder' && /^QODER_/.test(key)) ||
-            (id !== 'zcode' && /^ZCODE_/.test(key))) delete env[key];
+        if (excluded.some(prefix => key.startsWith(prefix))) delete env[key];
       }
     }
     if (searchPath) env.PATH = searchPath;
@@ -85,7 +71,7 @@ export async function sessionHome({ id, args, claudeExecutable }, searchPath, st
     env.XDG_DATA_HOME = join(root, '.local', 'share');
     env.XDG_STATE_HOME = join(root, '.local', 'state');
     env.XDG_CACHE_HOME = join(root, '.cache');
-    for (const [kind, [key, dir, files]] of Object.entries(layouts)) {
+    for (const { id: kind, home: key, dir, files } of providers) {
       const path = join(root, dir);
       env[key] = path;
       if (id !== kind) continue;

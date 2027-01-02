@@ -1,6 +1,7 @@
 import { workspaceTicket } from "./ticket-entry.js"
 import { ticketContent } from "./ticket-content.js"
-import { badge, block, button, choice, empty, executionLocation, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
+import { badge, block, button, choice, empty, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
+import { executionLocation } from "./execution-location.js"
 import { agentPreview, decisionLabel, gitRecord, requiresRework, planPreview, resources, runTimeline, stepLabel, workflowPicker } from "./runs.js"
 import { execution, liveCard } from "./live.js"
 import { laneControls } from "./columns.js"

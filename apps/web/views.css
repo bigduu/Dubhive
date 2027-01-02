@@ -17,8 +17,8 @@
 #page:is([data-view=projects],[data-view=board],:has(.view-table,.gantt-header,.table-actions)) { isolation:isolate; }
 #topbar .view-pop { flex:none; }
 #topbar .view-pop > .pop-body {
-  position:fixed; inset:auto; z-index:12; color:var(--copy); border-radius:10px; border-color:var(--border);
-  box-shadow:0 12px 30px #0003,0 2px 4px #0001; padding:6px; background:var(--panel); scrollbar-width:thin;
+  position:fixed; inset:auto; z-index:12; color:var(--copy);
+  padding:6px; scrollbar-width:thin;
 }
 [data-theme=dark] #topbar .view-pop > .pop-body { background:#212121; --active:#353535; --hover:#2d2d2d; --line:#303030; }
 #topbar #display { width:30px; padding:0; }

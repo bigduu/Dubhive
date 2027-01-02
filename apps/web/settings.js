@@ -1,11 +1,10 @@
-import { knowledge } from "./knowledge.js"
+import { gitLabel, gitTransportName } from "./execution-location.js"
 import { devicesPage } from "./devices.js"
 import { memberDirectory } from "./team.js"
 import { agentDirectory } from "./agent-directory.js"
-import { badge, block, button, choice, field, gitTransportName, h, hint, listRow, submit, tool, warning } from "./ui.js"
+import { badge, block, button, choice, field, h, hint, listRow, submit, tool, warning } from "./ui.js"
 import { picker } from "./triage-picker.js"
-import { agentForm, clientDownload, gitLabel, registerDevice } from "./device-pairing.js"
-import { projectGuide } from "./device-guide.js"
+import { agentForm, clientDownload, registerDevice } from "./device-pairing.js"
 import { skills } from "./skills.js"
 
 const roles = {
@@ -18,7 +17,7 @@ const group = (...rows) => h("div", "panel row-group", ...rows)
 const choices = (label, items) => h("fieldset", "choices", h("legend", "", label), items)
 const destination = d => [d.name, d.machine, d.workspace, !d.harnesses && d.harness, d.git && gitTransportName(d), gitLabel(d)].filter(Boolean).join(" / ")
 
-function teams(ctx) {
+export function teams(ctx) {
   const { board, dialog } = ctx
   function configure(team) {
     dialog({
@@ -39,7 +38,7 @@ function teams(ctx) {
   return memberDirectory(ctx, roles, configure)
 }
 
-function access({ board, dialog, navigate }) {
+export function access({ board, dialog, navigate }) {
   const options = { user: board.users, team: board.teams }
   const candidates = kind => options[kind].filter(item => !item.disabled &&
     !board.grants.some(g => g.subjectId === item.id && g.subjectType === kind))
@@ -116,7 +115,7 @@ function access({ board, dialog, navigate }) {
   ]
 }
 
-function devices(ctx) {
+export function devices(ctx) {
   const { board, can, dialog } = ctx
   const revoke = item => dialog({
     title: "撤销设备授权", fields: [h("strong", "", destination(item)),
@@ -132,12 +131,10 @@ export function configureAgent(ctx, after, proposal) {
   agentForm(ctx, { after, proposal })
 }
 
-function bots(ctx) {
+export function bots(ctx) {
   return agentDirectory(ctx, options => agentForm(ctx, options), id => registerDevice(ctx, id))
 }
 
-export function renderSettings(ctx) {
-  if (ctx.tab === "skills") return skills(ctx, agentForm)
-  if (ctx.tab === "cli") return projectGuide(ctx)
-  return ({ teams, access, devices, bots, knowledge })[ctx.tab](ctx)
+export function projectSkills(ctx) {
+  return skills(ctx, agentForm)
 }

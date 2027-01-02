@@ -1,21 +1,17 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
+import { hookDelivery } from '../../packages/integration-kit.js'
 
 function configure(env) {
   const { GITHUB_REPOSITORY: repo, GITHUB_WORKFLOW_PATH: path, GITHUB_BRANCH_PREFIX: prefix,
-    GITHUB_WEBHOOK_SECRET: secret, DUBHIVE_HOOK_URL: endpoint, DUBHIVE_HOOK_TOKEN: token } = env
+    GITHUB_WEBHOOK_SECRET: secret, DUBHIVE_HOOK_TOKEN: token } = env
   const port = Number(env.PORT ?? 43951)
-  const url = URL.parse(endpoint)
-  if (!url || url.username || url.password || url.hash || url.search ||
-      !/^\/api\/(?:hooks|links)\/[a-f0-9-]{36}$/.test(url.pathname) ||
-      !(url.protocol === 'https:' || (url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname))))
-    throw new Error('DUBHIVE_HOOK_URL must be a local or HTTPS DubHive hook')
-  if (!/^[\w-]{43}$/.test(token) || !secret || secret.length < 32 || secret === token)
+  if (!secret || secret.length < 32 || secret === token)
     throw new Error('Provide distinct GITHUB_WEBHOOK_SECRET (32+ characters) and DUBHIVE_HOOK_TOKEN')
   if (!/^[\w-]+\/[\w.-]+$/.test(repo) || ['.','..'].includes(repo.split('/')[1]) ||
       !/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) || !/^(?:[\w.-]+\/)+$/.test(prefix))
     throw new Error('Check GITHUB_REPOSITORY, GITHUB_WORKFLOW_PATH and GITHUB_BRANCH_PREFIX (ending with /)')
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid PORT')
-  return { repo, path, prefix, secret, url, token, port }
+  return { repo, path, prefix, secret, port, ...hookDelivery(env) }
 }
 
 function authentic(raw, signature, secret) {
@@ -41,23 +37,6 @@ function signal(payload, { repo, path, prefix }) {
     status:run.conclusion, runUrl:'https://github.com/' + repo + '/actions/runs/' + run.id }
 }
 
-// Keep attempts inside a single webhook request. DubHive deduplicates the run
-// and attempt even if a response is lost after the transaction commits.
-async function deliver({ url, token }, event) {
-  const body = JSON.stringify(event)
-  const headers = { authorization:'Bearer ' + token, 'content-type':'application/json' }
-  let status
-  for (const delay of [0,200,600]) {
-    if (delay) await Bun.sleep(delay)
-    const response = await fetch(url,{ method:'POST',headers,body,redirect:'manual',
-      signal:AbortSignal.timeout(2000) }).catch(() => null)
-    status = response?.status ?? 503
-    await response?.body?.cancel().catch(() => {})
-    if (status < 500 && status !== 408 && status !== 429) break
-  }
-  return status
-}
-
 const reply = status => new Response(null,{ status })
 
 export function startGitHubActions(env = process.env, log = console.info) {
@@ -71,7 +50,7 @@ export function startGitHubActions(env = process.env, log = console.info) {
       if (!authentic(raw,request.headers.get('x-hub-signature-256'),config.secret)) return reply(401)
       const kind = request.headers.get('x-github-event')
       if (kind === 'ping') return reply(200)
-      const project = config.url.pathname.startsWith('/api/links/')
+      const {project,deliver} = config
       if (kind !== 'workflow_run' && !(project && kind === 'pull_request')) return reply(204)
       let payload
       try { payload = JSON.parse(raw.toString('utf8')) } catch { return reply(400) }
@@ -90,7 +69,7 @@ export function startGitHubActions(env = process.env, log = console.info) {
           eventId:'pr:'+pr.number+':'+Date.parse(pr.updated_at)+':'+pr.head.sha+':'+pr.state}
       }
       if (!event) return reply(204)
-      const status = await deliver(config,event)
+      const status = await deliver(event)
       log(event.eventId,event.sha,event.status,'DubHive HTTP',status)
       return reply(status >= 200 && status < 300 ? 200 : 502)
     },

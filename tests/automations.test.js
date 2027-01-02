@@ -147,6 +147,7 @@ test('a temporary loss of membership invalidates active rules and project dispat
 
 import { rpc } from '../apps/manage/index.js'
 import { projectLink } from '../packages/project-link.js'
+import { projectReader, projectIntake, channelTicket } from '../packages/integration-kit.js'
 
 test('manual runs preserve the cron cadence, stale edits fail and changes apply to future runs only',async()=>{
   await using f=await fixture()
@@ -188,8 +189,10 @@ test('project CLI and MCP read views are scoped, intake is idempotent, tokens ro
   const other=await f.owner.request('projects',{name:'另一个项目'})
   const foreign=await f.owner.project(other,'tickets',{title:'仅项目内',operationId:crypto.randomUUID()})
   await expect(send({action:'get',ticketId:foreign.id})).rejects.toThrow('404')
-  const call=params=>rpc({id:1,jsonrpc:'2.0',method:'tools/call',params},send)
+  const reader=projectReader(env(read))
+  const call=params=>rpc({id:1,jsonrpc:'2.0',method:'tools/call',params},reader)
   expect((await call({name:'create_ticket'})).error.code).toBe(-32602)
+  expect((await call({name:'get_ticket',arguments:{id:[ticket.id]}})).error.code).toBe(-32602)
   const result=await call({name:'get_ticket',arguments:{id:ticket.id}})
   expect(JSON.parse(result.result.content[0].text).tickets[0].description).toBe('记录')
   const proc=Bun.spawn([process.execPath,'apps/manage/index.js','mcp'],{env:env(read),stdin:'pipe',stdout:'pipe'})
@@ -207,6 +210,30 @@ test('project CLI and MCP read views are scoped, intake is idempotent, tokens ro
   expect((await query({action:'list'})).tickets).toHaveLength(1)
   await f.post('connections',{action:'revoke',revision:2,id:read.id})
   await expect(query({action:'list'})).rejects.toThrow('401')
+})
+
+test('channel intake deduplicates by source and delivery, and grants do not transfer across operations',async()=>{
+  await using f=await fixture()
+  const grant=async kind=>{
+    const link=await f.post('connections',{name:kind,action:'create',kind})
+    return {DUBHIVE_LINK_URL:f.app.url+'/api/links/'+link.id,DUBHIVE_LINK_TOKEN:link.token}
+  }
+  const intake=await grant('intake'), read=await grant('read')
+  const submit=projectIntake(intake), query=projectReader(read)
+  const message=channelTicket('slack','team/123','检查文档\n修正示例')
+  const ticket=await submit({...message,action:'list',dispatch:f.dispatch})
+  expect(await submit(message)).toEqual(ticket)
+  const cli=Bun.spawn([process.execPath,'apps/manage/index.js','create',message.eventId,message.title,message.description],
+    {env:intake,stdout:'pipe'})
+  expect(await new Response(cli.stdout).json()).toEqual(ticket)
+  expect(await cli.exited).toBe(0)
+  expect((await query.get(ticket.id)).tickets[0].description).toBe('检查文档\n修正示例')
+  const another=await submit(channelTicket('feishu','team/123',message.description))
+  expect(another.id).not.toBe(ticket.id)
+  await expect(projectReader(intake).list()).rejects.toThrow('403')
+  await expect(projectIntake(read)(message)).rejects.toThrow('403')
+  expect((await query.list()).tickets).toHaveLength(2)
+  expect((await f.board()).assignments).toHaveLength(0)
 })
 
 test('webhook exact event filters handle mismatched deliveries without triggering or allowing replay',async()=>{

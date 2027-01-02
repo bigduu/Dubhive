@@ -3,27 +3,12 @@ import { workspaceTicket } from "./ticket-entry.js"
 import { scopeActions, ticketDestinations } from "./workspace-context.js"
 import { activeClients } from "./client-groups.js"
 import { ticketCode } from "./ticket-code.js"
-import { renderWork } from "./work.js"
+import { canOpen, pages, teamGroups, workspaceTabs } from "./pages.js"
 import { accountDialog } from "./account.js"
-import { avatar, button, empty, h, hint, icon, stamp, tool } from "./ui.js"
+import { avatar, button, h, hint, icon, tool } from "./ui.js"
 import { phases } from "./work.js"
 import { saveView, sidebarViews } from "./saved-views.js"
 
-export const libraryTabs = {
-  agents:["全部智能体","bot"], myAgents:["我的智能体","person"],
-  runtimes:["执行环境","device"], librarySkills:["Skills","skill"], mcp:["MCP","workflow"],
-}
-export const workspace = {
-  ...libraryTabs, ...settingsPages, statistics:["统计","levels"],
-  squads:["智能体小队","group"], rules:["自动化","clock"], automations:["无项目自动化","clock"],
-  personal:["个人对话","chat"], documents:["知识库","doc"],
-  notifications:["通知","bell"], workflows:["工作流","workflow"],
-  views: ["全部视图", "stack"],
-  created:["我创建的","new"], subscribed:["已订阅","star"],
-  unfiled:["无项目","inbox"], projects: ["全部项目", "portfolio"], inbox: ["待我验收", "inbox"], issues: ["全部工单", "tasks"],
-  mine: ["我的工作", "person"], triage: ["待分配 · Triage", "triage"], checks: ["待核对", "warning"],
-  running: ["运行中", "bot"], scheduled: ["已预约", "calendar"], teams: ["成员与团队", "group"],
-}
 const code = row => ticketCode(row.number)
 const point = row => h("span", { className: "point " + row.status, title: phases[row.status] })
 const projectNames = b => new Map(b.projects.map(p => [p.id, p.name])).set(null,"无项目")
@@ -117,10 +102,6 @@ export function findWork(ctx, initial = "") {
     watch: next => [next.projects, next.workIndex], live: fresh => findWork(fresh, input.value) })
 }
 
-export function workList(ctx,topbar) {
-  return renderWork(ctx,topbar)
-}
-
 function ticketLink(ctx, row) {
   const link = navigation([point(row), h("span", "truncate", row.title)], null,
     event => ctx.openTicket(row, "board", event), ctx.currentTicket === row.id)
@@ -179,14 +160,6 @@ function tree(ctx, project) {
 
 // A section owns the second column. Individual destinations live in that
 // column only. Reopening a section must not reset an active view or draft.
-function sectionFor(tab) {
-  if (Object.hasOwn(settingsPages, tab)) return "preferences"
-  if (Object.hasOwn(libraryTabs, tab) || ["teams","squads","statistics"].includes(tab)) return "bots"
-  if (tab === "personal") return "chat"
-  if (tab === "documents") return "knowledge"
-  return "work"
-}
-
 function dock(ctx, section) {
   const { board, navigate } = ctx
   const { user } = board
@@ -259,7 +232,7 @@ function workLinks(ctx, nav, project) {
 function secondary(ctx, section, project) {
   const { board:b, tab, navigate, menu } = ctx
   const nav = key => {
-    const [name,glyph] = workspace[key]
+    const {label:name,glyph} = pages[key]
     const el = navigation(name,glyph,() => {
       if (ctx.view?.saved && key === tab) {
         const url = new URL(location.href)
@@ -281,10 +254,13 @@ function secondary(ctx, section, project) {
   ]
   if (section === "bots") return [
     railHeader("团队管理",menu),
-    h("div","rail-label","智能体",!["agents","myAgents"].includes(tab) && b.library?.canCreate && tool("新建智能体","plus",()=>ctx.libraryCreate("bot"))),
-    nav("agents"),nav("myAgents"),nav("squads"),
-    h("div","rail-label","资源"), nav("runtimes"),nav("librarySkills"),nav("mcp"),
-    h("div","rail-label","管理"),b.user.admin && nav("teams"),nav("statistics"),
+    ...teamGroups.flatMap(group => {
+      const links = workspaceTabs.filter(([key,page])=>page.group === group && canOpen(key,b))
+      if (!links.length) return []
+      const create = links.some(([,page])=>page.agent) && !pages[tab].agent && b.library?.canCreate
+      return [h("div","rail-label",group,create && tool("新建智能体","plus",()=>ctx.libraryCreate("bot"))),
+        ...links.map(([key])=>nav(key))]
+    }),
   ]
   // The knowledge tree and personal history are rendered by their pages.
   if (section === "knowledge" || section === "chat") return []
@@ -293,7 +269,7 @@ function secondary(ctx, section, project) {
 
 export function renderShell(ctx, project) {
   const {board:b,navigate} = ctx
-  const section = sectionFor(ctx.tab)
+  const section = pages[ctx.tab].section
   const rail = document.querySelector("#rail")
   const scroll = rail.dataset.section === section ? rail.scrollTop : 0
   rail.dataset.section = section

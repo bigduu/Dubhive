@@ -1,3 +1,4 @@
+import { placeMenu } from "./menu-kit.js"
 import { button, h, icon, select, tool } from "./ui.js"
 import { dismiss, popup } from "./popup.js"
 import { visibleRows, workScopes } from "./view-model.js"
@@ -228,11 +229,7 @@ export function floating(trigger,body,end=false) {
   const wrap = popup(trigger,body,"view-pop")
   trigger.addEventListener("click",()=>{
     if (body.hidden) return
-    const r=trigger.getBoundingClientRect()
-    const x = end ? r.right-body.offsetWidth : r.left
-    body.style.left=Math.max(8,Math.min(x,innerWidth-body.offsetWidth-8))+"px"
-    body.style.top=r.bottom+5+"px"
-    body.style.maxHeight=Math.max(130,innerHeight-r.bottom-16)+"px"
+    placeMenu(body, trigger.getBoundingClientRect(), Infinity, end)
   })
   return wrap
 }

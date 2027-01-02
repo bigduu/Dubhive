@@ -1,4 +1,5 @@
-import { avatar, button, empty, executionLocation, h, hint, icon, stamp, tool } from "./ui.js"
+import { avatar, button, empty, h, hint, icon, stamp, tool } from "./ui.js"
+import { executionLocation } from "./execution-location.js"
 import { harnessFor, harnessState, bindings } from "./harnesses.js"
 import { settingsButton } from "./routing-settings.js"
 import { versionOf } from "./skills.js"

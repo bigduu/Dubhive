@@ -3,7 +3,8 @@ import { hostname } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
 import { identifyLauncher, scanLocations } from './discovery.js';
 import { configureGit } from './git.js';
-import { HARNESS_IDS } from '../../packages/harness-wire.js';
+import { supportsSessionMcp } from '../../packages/acp/providers.js';
+import { HARNESS_IDS, publicHarness, readyHarness } from '../../packages/harness-wire.js';
 import { probeAcp } from '../../packages/acp/index.js';
 
 export function check(ok, notice) {
@@ -129,7 +130,7 @@ export async function configure(options) {
     '不支持此本地执行端类型。');
   const harness = explicit({ name: local.name, id: local.id, ...program(local) });
   const agent = await probeAcp(harness, workspace.real);
-  const supportsMcp = mcp.length > 0 && config.harness !== undefined && agent.name.toLowerCase() !== 'bamboo';
+  const supportsMcp = mcp.length > 0 && config.harness !== undefined && supportsSessionMcp(harness.id, agent.name);
   return { ...profile, harness, agent, supportsMcp };
 }
 
@@ -187,8 +188,7 @@ export function inventory(profile) {
   if (!profile.harnesses) return {};
   return {
     defaultHarnessId: profile.defaultHarnessId,
-    harnesses: profile.harnesses.map(({ id, name, version, status, supportsMcp }) =>
-      ({ id, name, status, supportsMcp, ...(version && { version }) })),
+    harnesses: profile.harnesses.map(publicHarness),
   };
 }
 
@@ -221,8 +221,8 @@ export function preflight(profile, job) {
     verify(profile.git.check.executable, false);
   }
   verify(profile.workspace, true);
-  const target = profile.harnesses?.find(item => item.id === (job.harnessId ?? profile.defaultHarnessId));
-  check(profile.harnesses ? target?.status === 'ready' : job.harnessId === undefined,
+  const target = readyHarness(profile, job.harnessId);
+  check(profile.harnesses ? target : job.harnessId === undefined,
     '本机未授权或无法启动指定的执行端。');
   const harness = target ?? explicit(profile.harness);
   verify(harness.executable, false);

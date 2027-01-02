@@ -1,8 +1,5 @@
 import { check, current, distinct, field, list } from './data.js'
-import { HARNESS_IDS } from '../../packages/harness-wire.js'
-
-const statuses = ['ready', 'login_required', 'missing_adapter', 'unavailable', 'missing']
-const keys = ['id', 'name', 'status', 'version', 'supportsMcp']
+import { HARNESS_IDS, isHarnessEntry, publicHarness, readyHarness } from '../../packages/harness-wire.js'
 
 // Commands and launch arguments belong to the local profile, never the project.
 export function inventory(data, device) {
@@ -10,12 +7,11 @@ export function inventory(data, device) {
   if (defaultHarnessId === undefined && data.harnesses === undefined) return null
   check(HARNESS_IDS.includes(defaultHarnessId), '默认执行端无效。')
   const entries = list(data.harnesses, '执行端', HARNESS_IDS.length).map(item => {
-    check(HARNESS_IDS.includes(item?.id) && statuses.includes(item.status) && typeof item.supportsMcp === 'boolean' &&
-      Object.keys(item).every(key => keys.includes(key)), '执行端清单无效。')
+    check(isHarnessEntry(item), '执行端清单无效。')
     const name = field(item.name, '执行端名称')
     const version = item.version === undefined ? null : field(item.version, '执行端版本', 128)
     check(!/\p{Cc}/u.test(name) && !/\p{Cc}/u.test(version ?? ''), '执行端名称或版本无效。')
-    return { id: item.id, name, status: item.status, ...(version && { version }), supportsMcp: item.supportsMcp }
+    return publicHarness({ ...item, name, version })
   })
   const harnesses = distinct(entries, '执行端', item => item.id)
   const primary = harnesses.find(item => item.id === defaultHarnessId)
@@ -31,7 +27,7 @@ function available(device, id) {
     if (id == null) return { name: device?.harness, supportsMcp: device?.supportsMcp }
     return null
   }
-  return device.harnesses.find(item => item.id === (id ?? device.defaultHarnessId) && item.status === 'ready')
+  return readyHarness(device, id)
 }
 
 export function selectHarness(device, binding) {

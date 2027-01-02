@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { projectLink } from '../../packages/project-link.js'
+import { projectReader, projectIntake } from '../../packages/integration-kit.js'
 
 const tools = [
   {name:'list_tickets',description:'列出此项目的工单摘要',inputSchema:{type:'object',properties:{},additionalProperties:false}},
@@ -7,7 +7,7 @@ const tools = [
     properties:{id:{type:'string'}},required:['id'],additionalProperties:false}}
 ].map(t=>({...t,annotations:{readOnlyHint:true}}))
 
-export async function rpc(request,send) {
+export async function rpc(request,reader) {
   const {id,method,params} = request ?? {}
   const base = {jsonrpc:'2.0',id:id??null}
   const error = (code,message)=>({...base,error:{code,message}})
@@ -25,10 +25,10 @@ export async function rpc(request,send) {
   const args=params?.arguments??{}
   const get=params?.name==='get_ticket'
   if(!tools.some(t=>t.name===params?.name)||Array.isArray(args)||typeof args!=='object'||
-    (get ? Object.keys(args).length!==1||!/^[a-f0-9-]{36}$/.test(args.id) : Object.keys(args).length!==0))
+    (get ? Object.keys(args).length!==1||typeof args.id!=='string'||!/^[a-f0-9-]{36}$/.test(args.id) : Object.keys(args).length!==0))
     return error(-32602,'Invalid tool or arguments')
   try {
-    const data=await send(get?{action:'get',ticketId:args.id}:{action:'list'})
+    const data=await (get ? reader.get(args.id) : reader.list())
     return ok({content:[{type:'text',text:JSON.stringify(data)}]})
   } catch {
     return ok({isError:true,content:[{type:'text',text:'无法查询工单，请检查项目连接和工单编号。'}]})
@@ -36,11 +36,16 @@ export async function rpc(request,send) {
 }
 
 async function main([action,...args]) {
-  const send=projectLink(process.env)
+  if(action==='create'&&[2,3].includes(args.length)){
+    const [eventId,title,description]=args
+    const submit=projectIntake(process.env)
+    return console.log(JSON.stringify(await submit({eventId,title,description})))
+  }
+  const reader=projectReader(process.env)
   if(action==='mcp'){
     for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){
       let reply
-      try { reply=await rpc(JSON.parse(line),send) }
+      try { reply=await rpc(JSON.parse(line),reader) }
       catch { reply={jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}} }
       if(reply) process.stdout.write(JSON.stringify(reply)+'\n')
     }
@@ -48,17 +53,13 @@ async function main([action,...args]) {
   }
   if(action==='publish' && args.length===5){
     const [ticketId,mirror,repo,branch,sha]=args
-    const {tickets}=await send({action:'get',ticketId})
+    const {tickets}=await reader.get(ticketId)
     const {publish}=await import('./publish.js')
     publish(tickets[0]?.ci,{mirror,repo,branch,sha})
     return console.log(JSON.stringify({ticketId,repo,branch,sha}))
   }
-  if(action==='list'&&!args.length) return console.log(JSON.stringify(await send({action})))
-  if(action==='get'&&args.length===1) return console.log(JSON.stringify(await send({action,ticketId:args[0]})))
-  if(action==='create'&&[2,3].includes(args.length)){
-    const [eventId,title,description]=args
-    return console.log(JSON.stringify(await send({action,eventId,title,description})))
-  }
+  if(action==='list'&&!args.length) return console.log(JSON.stringify(await reader.list()))
+  if(action==='get'&&args.length===1) return console.log(JSON.stringify(await reader.get(args[0])))
   throw Error('dubhive-manage list | get <id> | create <event-id> <title> [description] | publish <ticket-id> <mirror> <owner/repo> <branch> <sha> | mcp')
 }
 

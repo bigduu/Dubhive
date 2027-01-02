@@ -1,4 +1,5 @@
-import { avatar, badge, block, button, field, h, hint, icon, listRow, projectLabel, stamp, submit, tool, warning } from "./ui.js"
+import { avatar, badge, block, button, field, h, hint, icon, listRow, stamp, submit, tool, warning } from "./ui.js"
+import { projectLabel } from "./workspace-context.js"
 import { picker } from "./triage-picker.js"
 
 function linkReceipt(ctx, result, reset) {

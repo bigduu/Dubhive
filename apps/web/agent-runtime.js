@@ -1,4 +1,5 @@
-import { badge, button, choice, executionLocation, filterBox, h, hint, icon, select, warning } from "./ui.js"
+import { badge, button, choice, filterBox, h, hint, icon, select, warning } from "./ui.js"
+import { executionLocation } from "./execution-location.js"
 import { authHint, harnessFor, harnessPicker, harnessState } from "./harnesses.js"
 
 const active = board => board.devices.filter(d => !d.revoked && !d.botOnly)

@@ -124,6 +124,33 @@ test("desktop single-selects in a modal and a scrollable table popup", { timeout
     await page.keyboard.press("Escape")
     assert.ok(await long.isHidden())
 
+    // The searchable picker shares geometry, styles and keyboard navigation
+    // with the select fallback but Home/End still edit the search text.
+    await page.evaluate(async () => {
+      const { picker } = await import("/triage-picker.js")
+      const field = picker("测试设备", "device", Array.from({length:20}, (_,i) => [String(i), "设备 " + i]), "0", true)
+      field.id = "test-picker"
+      field.style.cssText = "position:fixed;right:8px;bottom:10px;width:145px;z-index:1000"
+      field.querySelector("select").options[1].disabled = true
+      document.body.append(field)
+    })
+    const field = page.locator("#test-picker")
+    const trigger = field.getByRole("combobox")
+    await trigger.click()
+    const search = field.getByRole("searchbox")
+    const menu = field.locator(".triage-picker-menu")
+    const menuStyle = element => [getComputedStyle(element).borderRadius, getComputedStyle(element).boxShadow]
+    assert.deepEqual(await menu.evaluate(menuStyle), await page.locator("#open-table + .pop-body").evaluate(menuStyle))
+    const box = await menu.boundingBox()
+    assert.ok(box.y + box.height <= (await trigger.boundingBox()).y && box.x + box.width <= 1280)
+    await search.fill("设备")
+    await search.press("PageDown")
+    await search.press("Home")
+    assert.equal(await search.evaluate(el => el.selectionStart), 0)
+    await search.press("Enter")
+    assert.equal(await field.locator("select").inputValue(), "9")
+    assert.ok(await trigger.evaluate(el => el === document.activeElement))
+
     // A stale dialog can become disabled or disappear during a live update.
     if (fallback) {
       await table.click()

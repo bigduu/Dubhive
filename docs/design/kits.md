@@ -1,27 +1,55 @@
-# DubHive 的代码结构与扩展入口
+# DubHive 内部 Kit
 
-当前可以复用 Web 组件、ACP 会话和项目连接。它们随 DubHive 一起开发，尚未发布供第三方独立安装的 SDK。新增页面内组件、接入已有协议的渠道比较直接。新增整页、跨作用域功能或原生执行端时，仍需同时检查多个模块。
+这四组模块随应用一起开发和测试。Web 直接使用浏览器 ES 模块，服务端和执行客户端使用 Bun。共享代码保留在实际消费它的层级，当前没有独立发布的 SDK。
 
-## 从哪里开始
-
-| 需求 | 现有代码 | 边界 |
+| 目标 | 开始位置 | 现有调用方 |
 | --- | --- | --- |
-| 表单、弹层、列表、选择器 | [ui.js](../../apps/web/ui.js)、[popup.js](../../apps/web/popup.js)、[select.js](../../apps/web/select.js)、[theme.css](../../apps/web/theme.css) | 组件负责展示和输入。调用方提供数据与动作，服务端复核权限。 |
-| 接入步骤、命令示例、复制反馈 | [guide-kit.js](../../apps/web/guide-kit.js)、[Git 接入](../../apps/web/repository-guide.js)、[设备接入](../../apps/web/device-guide.js) | 静态内容用通用组件。会过期的配对命令由 [device-pairing.js](../../apps/web/device-pairing.js) 管理，保留倒计时与连接状态。 |
-| 探测执行端、发起与续接会话 | [packages/acp](../../packages/acp/index.js) 中的 `probeAcp`、`runAcp`、`acpConversation` | [会话目录](../../packages/acp/session-home.js) 和启动参数归客户端，服务端只接收执行所需的状态与标识。 |
-| 项目查询和外部建单 | [project-link.js](../../packages/project-link.js)、[管理工具](../../apps/manage/index.js)、[渠道](../../apps/integrations/channels.js) | 共用请求和错误处理。按连接用途分别授权，管理工具的 MCP 只提供查询。 |
-| 执行端标识、工作空间范围 | [harness-wire.js](../../packages/harness-wire.js)、[resource-wire.js](../../packages/resource-wire.js) | 仅共享协议常量。工作空间登记、无项目执行和项目授权各有自己的语义。 |
+| 添加控件或调整交互 | [UI 基础组件](../../apps/web/ui.js)、[菜单](../../apps/web/menu-kit.js)、[引导](../../apps/web/guide-kit.js)、[主题](../../apps/web/theme.css) | 表单、Triage、视图筛选、设备与 Git 接入 |
+| 添加页面或调整权限可见性 | [App 页面定义](../../apps/web/pages.js) | [导航](../../apps/web/shell.js)、[应用入口](../../apps/web/app.js) |
+| 接入执行端 | [本机执行端声明](../../packages/acp/providers.js)、[公开清单](../../packages/harness-wire.js)、[ACP](../../packages/acp/index.js) | 客户端发现、配置、会话启动、服务端派工 |
+| 接入外部系统 | [Integration Kit](../../packages/integration-kit.js)、[项目请求](../../packages/project-link.js) | [管理工具和 MCP](../../apps/manage/index.js)、[消息渠道](../../apps/integrations/channels.js)、[GitHub Actions](../../apps/integrations/github-actions.js) |
 
-主应用从 [apps/server/index.js](../../apps/server/index.js) 启动，浏览器代码在 [apps/web](../../apps/web/)，执行客户端在 [apps/cli](../../apps/cli/)。`start:demo` 使用的 `src/` 和 `web/` 属于独立演示。
+主应用从 [apps/server/index.js](../../apps/server/index.js) 启动。浏览器代码在 [apps/web](../../apps/web/)，执行客户端在 [apps/cli](../../apps/cli/)。`start:demo` 使用的 `src/` 和 `web/` 属于独立演示。
 
-## 三种常见改动
+## UI Kit
 
-- **添加资源页**。先决定资源归属以及项目能使用哪些操作。检查 [app.js](../../apps/web/app.js) 的路由、加载与渲染，再检查 [shell.js](../../apps/web/shell.js) 的导航。从项目跳到工作空间时清除项目上下文，参考 [library-actions.js](../../apps/web/library-actions.js)。在服务端检查资源所有权与目标项目权限。验证无项目进入、项目间切换、后退、撤权和只读访问。
-- **新增内置执行端**。在共享标识表登记 ID，在 [discovery.js](../../apps/cli/discovery.js) 明确可启动程序，在 [local.js](../../apps/cli/local.js) 检查显式配置。核对会话目录、登录状态和原生续接。新 ID 本身不提供启动能力。`custom` 只接受显式配置。跑 discovery、harness-routing、session-isolation 和 acp-resume 测试。
-- **新增消息渠道**。复用项目连接请求，单独处理渠道的身份校验、事件去重和回复格式。使用独立连接验证跨项目拒绝、撤销、轮换和重复投递。跑 channels、automations 测试。
+优先使用 [select.js](../../apps/web/select.js) 增强的表单选择框。带搜索时可用 [triage-picker.js](../../apps/web/triage-picker.js)。两者共用菜单定位、键盘导航和表单事件。样式使用 `--radius-menu`、`--radius-option` 和 `--shadow-menu`。项目重名提示归 [workspace-context.js](../../apps/web/workspace-context.js)，设备位置和 Git 信息归 [execution-location.js](../../apps/web/execution-location.js)。
 
-## 接下来优先整理的边界
+静态接入示例可用 `guideStep`、`command` 和 `copyButton`。一次性配对命令交给 [device-pairing.js](../../apps/web/device-pairing.js) 处理，保留倒计时与连接状态。
 
-1. 把页面标识、作用域、导航分组、加载和渲染入口放在同一份页面定义中。从设备接入和执行环境两页开始，验证深链接和前进后退。服务端继续单独鉴权。
-2. 逐步把 Web 基础组件中的 Git、设备和项目展示逻辑移回业务模块。只对已有多个调用方的交互提炼组件。
-3. 按功能拆开服务端的 HTTP 分发，保留统一的上下文解析与事务边界。等有独立消费方和版本需求时，再确定对外 SDK 的兼容范围。
+## App Kit
+
+在 `pages.js` 注册页面。以下三项来自现有实现。
+
+```js
+runtimes: team("执行环境","device",libraryPage,"资源"),
+cli: project("设备接入","terminal",projectGuide),
+repositories: project("Git 仓库","git",repositoryList,{permission:"manage"}),
+```
+
+- `space` 用于工作空间页面。`team` 会把页面加入团队二级菜单，默认读取工作空间资源。无项目也能进入，项目 URL 里的旧上下文会被清除。个人对话和知识库用 `detail` 表示明确选择的上下文。
+- `project` 默认需要项目，自动加入项目导航。工单详情与自动化使用 `scope:"optional"`。工单详情先按工单 ID 确认当前归属与访问权限。Triage 的项目筛选仅影响工作空间列表。
+- `library`、`agent`、`hub` 决定请求哪些数据。`render(ctx, topbar, extra)` 返回一个或多个页面节点。需要特定布局的树、已保存视图和计数仍由对应组件绘制。
+- `guest`、`admin`、`permission` 同时控制菜单和直达页面。服务端独立校验当前用户、项目授权和资源访问范围。新增数据类型还需要在服务端实现对应的查询和授权。
+
+## Agent Kit
+
+1. 在 `harness-wire.js` 登记公开 ID。在 `providers.js` 声明本机 ACP 入口、参数、MCP 能力、独立目录和可继承的环境。`custom` 只接受显式配置。
+2. [发现逻辑](../../apps/cli/discovery.js) 负责探测。[session-home.js](../../packages/acp/session-home.js) 负责为执行会话准备独立环境。新增执行端时核对临时探测、并发会话和重启后的原生续接。
+3. `publicHarness` 仅发送公开字段，`isHarnessEntry` 检查清单结构，服务端复核显示字段和权限。`readyHarness` 查找指定执行端，不可用时拒绝派工。启动路径、登录信息和会话目录留在设备上。
+
+## Integration Kit
+
+查询适配器只接收 `projectReader(env)` 的 `list` 和 `get`。消息适配器验证来源和用户后，用租户范围内稳定的事件 ID 调用 `channelTicket(source, id, text)`，再交给 `projectIntake(env)`。每个渠道使用独立连接。服务端校验用途并对重复投递去重。
+
+GitHub 适配器负责验签与工作流匹配，`hookDelivery(env)` 对临时失败重发相同载荷。请求目标与凭据在创建连接时绑定，不能由单条事件覆盖。
+
+## 针对性验证
+
+```sh
+node --test e2e/select.mjs e2e/workspace-navigation.mjs
+bun test tests/agent-kit.test.js tests/discovery.test.js tests/harness-routing.test.js tests/session-isolation.test.js tests/acp-resume.test.js
+bun test tests/channels.test.js tests/automations.test.js tests/wait-conditions.test.js
+```
+
+导航回归会逐个打开已注册页面，并单独验证只读访问、工作空间与项目切换、浏览器前进和后退。完整浏览器回归使用 `npm run test:browser`。

@@ -1,3 +1,4 @@
+import { chooseOption, moveOption, placeMenu } from "./menu-kit.js"
 import { button, filterBox, h, icon, select } from "./ui.js"
 
 let sequence = 0
@@ -39,22 +40,14 @@ export function picker(label, name, options, value = "", searchable = false) {
 
   function choose(option) {
     close(true)
-    if (control.matches(":disabled") || option.matches(":disabled") || option.selected) return
-    control.selectedIndex = option.index
-    control.dispatchEvent(new Event("input", { bubbles: true }))
-    control.dispatchEvent(new Event("change", { bubbles: true }))
+    chooseOption(control, option)
   }
 
   function align() {
-    const { top, bottom, width, left } = trigger.getBoundingClientRect()
-    const above = top - 12, below = innerHeight - bottom - 12
-    if (bottom <= 0 || top >= innerHeight || !width) return close()
-    menu.style.width = Math.min(innerWidth - 16, Math.max(200, width)) + "px"
-    menu.style.maxHeight = Math.min(320, Math.max(above, below)) + "px"
-    const height = menu.offsetHeight
-    const up = height > below && above > below
-    menu.style.top = (up ? top - height - 4 : bottom + 4) + "px"
-    menu.style.left = Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8)) + "px"
+    const rect = trigger.getBoundingClientRect()
+    if (rect.bottom <= 0 || rect.top >= innerHeight || !rect.width) return close()
+    menu.style.width = Math.min(innerWidth - 16, Math.max(200, rect.width)) + "px"
+    placeMenu(menu, rect, 320)
   }
 
   function highlight(row, reveal = true) {
@@ -130,13 +123,12 @@ export function picker(label, name, options, value = "", searchable = false) {
     } else if (key === "Enter" || (key === " " && focusTarget === trigger)) {
       event.preventDefault()
       current?.click()
-    } else if (key === "ArrowDown" || key === "ArrowUp" ||
-      (focusTarget === trigger && (key === "Home" || key === "End"))) {
-      event.preventDefault()
+    } else if (["ArrowDown", "ArrowUp", "Home", "End", "PageUp", "PageDown"].includes(key)) {
       const rows = [...menu.querySelectorAll('[role=option]:not([hidden])')]
-      const index = rows.indexOf(current)
-      const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: rows.length - 1 }
-      highlight(rows[Math.max(0, Math.min(next[key], rows.length - 1))])
+      const next = moveOption(key, rows, current, focusTarget !== trigger)
+      if (!next) return
+      event.preventDefault()
+      highlight(next)
     }
   }
   return field

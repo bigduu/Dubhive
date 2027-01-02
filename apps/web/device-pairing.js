@@ -1,4 +1,5 @@
-import { button, executionLocation, h, hint, icon, stamp, submit, warning } from "./ui.js"
+import { button, h, hint, icon, stamp, submit, warning } from "./ui.js"
+import { executionLocation, gitLabel } from "./execution-location.js"
 import { guideStep as step } from "./guide-kit.js"
 import { picker } from "./triage-picker.js"
 import { inventory } from "./harnesses.js"
@@ -7,8 +8,6 @@ import { agentStudio } from "./agent-studio.js"
 export function agentForm(ctx, options) {
   agentStudio(ctx, options, registerDevice)
 }
-
-export const gitLabel = device => device.git && device.git.repository + "@" + device.git.base.slice(0, 8)
 
 export function clientDownload(board) {
   return board.cliAvailable

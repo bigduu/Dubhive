@@ -1,4 +1,8 @@
-import { projectLabel } from "./ui.js"
+// Project names can repeat. Make destinations unambiguous before publishing.
+export function projectLabel(project, projects) {
+  return projects.some(p => p.id !== project.id && p.name === project.name)
+    ? project.name + " · " + project.id.slice(0,8) : project.name
+}
 
 const workspaceQueue = { id: null, name: "无项目" }
 export const unscoped = id => id === null

@@ -1,5 +1,5 @@
-import { contextRoot } from "./workspace-context.js"
-import { avatar, button, field, h, hint, icon, projectLabel, stamp, submit, tool, warning } from "./ui.js"
+import { contextRoot, projectLabel } from "./workspace-context.js"
+import { avatar, button, field, h, hint, icon, stamp, submit, tool, warning } from "./ui.js"
 import { picker as agentPicker } from "./triage-picker.js"
 import { proposal } from "./agent-builder.js"
 import { bindings } from "./harnesses.js"

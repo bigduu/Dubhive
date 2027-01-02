@@ -38,7 +38,7 @@ html[data-picker=native] select::picker(select) {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-menu);
-  box-shadow: 0 5px 22px #0002, 0 2px 6px #0001;
+  box-shadow: var(--shadow-menu);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -70,7 +70,7 @@ html[data-picker=fallback] :is(#topbar,#modal,#page,body) select:where(:not([mul
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius-menu);
-  box-shadow: 0 5px 22px #0002, 0 2px 6px #0001;
+  box-shadow: var(--shadow-menu);
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
