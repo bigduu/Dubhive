@@ -42,6 +42,17 @@ repositories: project("Git 仓库","git",{permission:"manage"}),
 
 [前端数据访问](../../apps/web/data.js) 负责登录探测、页面读取、工单定位和编辑器选项。切换账号、上下文或页面时取消旧请求。工单预览会在目标范围重新读取完整详情。精简页面通过 `/api/events?view=changes` 接收变更和撤权通知，执行面板才订阅运行进度。
 
+### 编辑器和详情页
+
+| 业务 | 页面和组件 | 数据与权限边界 |
+| --- | --- | --- |
+| 智能体 | [配置步骤](../../apps/web/agent-studio.js)、[身份与指令](../../apps/web/agent-identity.js) | [表单](../../apps/web/agent-form.js) 仅从复制来源读取文字。项目保存不提交 Workspace 共享开关。[资源授权](../../apps/web/resource-access.js) 分别筛选项目与成员，借用的能力不能再次分享。 |
+| 工单 | [正文](../../apps/web/ticket.js)、[页头和侧栏](../../apps/web/ticket-frame.js) | [表单](../../apps/web/ticket-form.js) 统一创建、编辑和行内修改的字段转换。跨项目依赖按可见范围展示，修改时单独检查派工权。 |
+| 项目 | [详情](../../apps/web/project-detail.js)、[嵌入的工单列表](../../apps/web/project-work.js)、[表单](../../apps/web/project-form.js) | [项目数据](../../apps/web/project-model.js) 为编辑弹窗和行内操作提供同一份版本与字段。项目卡片只提交目标项目的单字段更新。搜索和折叠状态归当前账号和项目。 |
+| 工作流 | [工作流库](../../apps/web/workflows.js)、[步骤编辑器](../../apps/web/workflow-editor.js) | [步骤转换](../../apps/web/workflow-draft.js) 在提交前检查执行能力、人工处理人和返工目标。模板只保留可复用的步骤内容，启用时由目标范围绑定执行者。 |
+
+弹窗的 `authorized(board)` 在打开、刷新和提交时校验关联资源的访问权。授权失效会关闭弹窗。数据版本冲突由 `watch` 处理，允许用户保留仍有权查看的草稿。日期区间使用 `bindDateRange`，行内日期选择器由调用方显式提供上下限。
+
 ## Agent Kit
 
 1. 在 `harness-wire.js` 登记公开 ID。在 `providers.js` 声明本机 ACP 入口、参数、MCP 能力、独立目录和可继承的环境。`custom` 只接受显式配置。
@@ -124,6 +135,7 @@ SQLite 连接、建表、索引、查询和行解码集中在 [storage](../../ap
 ```sh
 bun test tests/web*.test.js
 node --test e2e/select.mjs e2e/workspace-navigation.mjs e2e/ui-scope.mjs
+node --test --test-concurrency=3 e2e/agent-studio.mjs e2e/library.mjs e2e/ticket-inline.mjs e2e/project-detail.mjs e2e/workflows.mjs e2e/workspace-workflows.mjs
 bun test tests/agent-kit.test.js tests/discovery.test.js tests/harness-routing.test.js tests/session-isolation.test.js tests/acp-resume.test.js
 bun test tests/channels.test.js tests/automations.test.js tests/wait-conditions.test.js
 bun test tests/server-routing.test.js tests/access.test.js tests/stream.test.js tests/assignment-queue.test.js

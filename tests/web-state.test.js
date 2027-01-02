@@ -16,6 +16,13 @@ test('web modules are acyclic and UI controls and navigation policy are independ
   for (const name of kit) {
     for (const target of graph.get(name)) expect(kit.has(target),name+' imports '+target).toBe(true)
   }
+  // Data conversion and authorization must be usable without mounting a screen.
+  const models = ['agent-form.js','resource-access.js','ticket-form.js','project-model.js','workflow-draft.js']
+  for (const name of models) {
+    for (const target of graph.get(name)) {
+      expect(['command.js','workspace-context.js','harnesses.js'],name+' imports '+target).toContain(target)
+    }
+  }
   expect(graph.get('pages.js')).toEqual([])
   expect(graph.get('page-state.js')).toEqual(['pages.js'])
   for (const [name, imports] of graph) {
