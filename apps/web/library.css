@@ -123,7 +123,36 @@
 }
 .lib-scope .icon { margin-top: 3px; }
 .lib-scope .hint { margin-top: 4px; font-size: 12px; }
-.lib-table[data-resource=plugin] th:nth-child(2) { width: 142px; }
+.plugin-nav, .plugin-trust, .plugin-catalog li, .plugin-more {
+  display: flex; align-items: center; gap: 12px;
+}
+.plugin-nav, .plugin-catalog li {
+  padding: 12px var(--gutter); border-bottom: 1px solid var(--line);
+}
+.plugin-nav { flex-wrap: wrap; }
+.plugin-nav .hint { flex: 1 1 270px; font-size: 12px; }
+.plugin-nav .quiet { min-height: 27px; padding: 4px 11px; font-size: 12px; border-radius: var(--radius-option); }
+.plugin-official {
+  display: inline-flex; align-items: center; flex: none; gap: 3px; color: var(--ink);
+  font: 550 11px/1.45 system-ui; padding: 1px 6px; border-radius: var(--radius-chip);
+  background: var(--layer); border: 1px solid var(--border);
+}
+.plugin-official .icon { width: 13px; height: 13px; stroke-width: 2; }
+.plugin-package { display: grid; gap: 6px; font-size: 13px; overflow-wrap: anywhere; }
+.plugin-package a { width: fit-content; max-width: 100%; color: var(--ink); }
+.plugin-package .icon { width: 12px; height: 12px; margin-left: 6px; }
+.plugin-package summary, .plugin-package code { font-size: 12px; color: var(--muted); }
+.plugin-catalog { list-style: none; margin: 0; padding: 0; }
+.plugin-catalog li { padding-block: 16px; }
+.plugin-catalog .grow { min-width: 0; }
+.plugin-catalog .lib-open { width: auto; min-height: 25px; }
+.plugin-catalog .hint, .plugin-meta { margin: 4px 0 0 35px; }
+.plugin-meta, .plugin-version { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.plugin-meta span + span::before { content:" · "; }
+.plugin-catalog .light { flex: none; font-size: 12px; }
+.plugin-more { justify-content: center; padding: 32px; font-size: 13px; color: var(--muted); }
+.lib-table[data-resource=plugin] th:first-child { width: 34%; }
+.lib-table[data-resource=plugin] th:nth-child(2) { width: 152px; }
 .lib-table[data-resource=plugin] th:nth-child(4) { width: 100px; }
 .lib-table[data-resource=plugin] th:last-child { width: 122px; }
 .lib-table[data-resource=plugin] .quiet { min-height: 26px; padding: 4px 9px; font-size: 12px; }

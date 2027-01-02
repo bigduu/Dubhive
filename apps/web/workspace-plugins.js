@@ -1,7 +1,8 @@
 import { receipt } from "./command.js"
 import { formError, message } from "./form-kit.js"
 import { copyButton } from "./guide-kit.js"
-import { button, choice, h, hint, icon, submit, tool, warning } from "./ui.js"
+import { pluginBrowser, pluginSource, sourceDetails } from "./plugin-browser.js"
+import { button, choice, h, hint, submit, warning } from "./ui.js"
 
 const permissions = [
   ["allowModel","指定模型","允许智能体选择执行端提供的模型。"],
@@ -9,7 +10,7 @@ const permissions = [
   ["allowNativeProjects","原生项目","允许项目管理员绑定设备提供的原生项目。"],
 ]
 const authorized = board => board.user.admin && !board.projectId && board.view === "plugins"
-const example = { apiVersion:1, id:"x-opencode", name:"OpenCode", version:"1.0.0" }
+const example = { apiVersion:1, id:"x-example", name:"Example", version:"1.0.0" }
 
 function manifest(text) {
   let data
@@ -20,6 +21,29 @@ function manifest(text) {
     Object.keys(data).some(key => !Object.hasOwn(example,key) && key !== "description"))
     throw Error("只接受公开的插件清单。请按示例填写，启动命令和登录信息仅在设备上配置。")
   return data
+}
+
+function installCommand(ctx,send,manifest,npm) {
+  const data = npm ? {action:"installNpm",manifest,npm} : {action:"install",manifest}
+  return { ...send("/plugins",data), success:"已安装 "+manifest.name,
+    after:()=>{ ctx.filters.pluginSearch = ""; ctx.filters.pluginTab = "installed" },
+    reopen(next) {
+      const plugin = next.board.plugins?.find(p => p.id === manifest.id)
+      if (plugin) configure(next,plugin)
+    } }
+}
+
+function review(ctx,item) {
+  const send = receipt()
+  const {name,version,id,description,npm} = item
+  ctx.dialog({
+    title:name,eyebrow:[pluginSource(item),id,"v"+version].join("  /  "),authorized,className:"plugin-editor",
+    watch:b=>b.plugins.some(p=>p.id===id),
+    fields:[sourceDetails(item),description && hint(description),
+      hint("工作空间只保存清单，不下载或运行程序。安装后默认停用，启用前请核对权限。")],
+    actions:[submit("确认安装","download")],
+    onSubmit:()=>installCommand(ctx,send,publicManifest(item),npm),
+  })
 }
 
 function install(ctx) {
@@ -54,20 +78,18 @@ function install(ctx) {
       hint("清单只包含插件标识、名称、版本和公开说明。安装后默认停用，请核对权限再启用。"),
     ],actions:[save],
     onSubmit(form) {
-      const item = manifest(form.get("manifest"))
-      return { ...send("/plugins",{action:"install",manifest:item}), success:"已安装 "+item.name,
-        after:()=>{ ctx.filters.pluginSearch = "" },
-        reopen(next) {
-          const plugin = next.board.plugins?.find(p => p.id === item.id)
-          if (plugin) configure(next,plugin)
-        } }
+      return installCommand(ctx,send,manifest(form.get("manifest")))
     },
   })
 }
 
-function localGuide({id,name,version,description}) {
-  const manifest = {apiVersion:1,id,name,version,...(description && {description})}
-  const project = id === "x-opencode-project"
+function publicManifest({id,name,version,description}) {
+  return {apiVersion:1,id,name,version,...(description && {description})}
+}
+
+function localGuide(plugin) {
+  const manifest = publicManifest(plugin)
+  const project = plugin.official && plugin.id === "x-opencode-project"
   const config = {harness:project
     ? {manifest,command:"/absolute/path/to/opencode",args:["acp","--pure"],projectAdapter:"opencode"}
     : {manifest,command:"/absolute/path/to/agent",args:["acp"]}}
@@ -92,10 +114,10 @@ function configure(ctx, plugin, enabled = plugin.enabled) {
   state.onchange = sync
   sync()
   ctx.dialog({
-    title:name,eyebrow:[builtin ? "内置" : "第三方",id,"v"+version].join("  /  "),authorized,
+    title:name,eyebrow:[pluginSource(plugin),id,"v"+version].join("  /  "),authorized,
     className:"plugin-editor",watch:b=>b.plugins.find(p=>p.id===id)?.revision,
     fields:[
-      description && hint(description),state,notice,
+      sourceDetails(plugin),description && hint(description),state,notice,
       h("section","plugin-permissions",h("h3","","允许的能力"),
         hint("实际可用能力取决于执行端支持和设备授权。"),
         permissions.map(([key,title,note])=>choice(key,"1",config[key],title,note))),
@@ -111,44 +133,6 @@ function configure(ctx, plugin, enabled = plugin.enabled) {
   })
 }
 
-function pluginRow(ctx, item) {
-  const {id,name,builtin,enabled,version,config} = item
-  const open = () => configure(ctx,item)
-  const edit = tool("配置 "+name,"settings",open)
-  const status = button(enabled ? "停用" : "启用",null,()=>configure(ctx,item,!enabled),"quiet")
-  const selected = permissions.filter(([key])=>config[key])
-  const allowed = selected.length === permissions.length ? "由执行端决定" : selected.map(([,title])=>title).join(" · ") || "基础会话"
-  return h("tr",{className:"library-item","data-plugin":id,onclick:e=>{ if (!e.target.closest("button")) open() }},
-    h("td","",button(h("span","lib-identity",h("span","lib-icon",icon(builtin ? "cube" : "terminal")),
-      h("strong","truncate",name)),null,open,"lib-open")),
-    h("td","",h("span","lib-origin",builtin ? "内置" : "第三方",h("small","","v"+version))),
-    h("td",{title:allowed},allowed),
-    h("td","",h("span",{className:"lib-state","data-online":enabled},enabled ? "已启用" : "已停用")),
-    h("td","lib-action",h("div","row",edit,status)))
-}
-
 export function workspacePlugins(ctx,bar) {
-  const items = ctx.board.plugins
-  const search = h("input",{type:"search",id:"library-search",name:"pluginSearch",value:ctx.filters.pluginSearch || "",
-    placeholder:"搜索插件","aria-label":"搜索插件"})
-  const count = h("span",{className:"lib-count","aria-live":"polite"})
-  bar.append(h("label","lib-search",icon("search"),search),count,h("span","grow"),
-    button("安装插件","plus",()=>install(ctx),"primary","library-create"))
-  const body = h("tbody")
-  const empty = h("div","lib-empty",icon("search"),hint("没有匹配的插件"),
-    button("清除搜索",null,()=>{ search.value=""; search.oninput() }))
-  search.oninput = () => {
-    ctx.filters.pluginSearch = search.value
-    const query = search.value.trim().toLowerCase()
-    const matches = items.filter(p => [p.name,p.id,p.description].join(" ").toLowerCase().includes(query))
-    count.textContent = matches.length
-    empty.hidden = !!matches.length
-    body.replaceChildren(...matches.map(item=>pluginRow(ctx,item)))
-  }
-  search.oninput()
-  return h("section","library",
-    h("p","lib-runtime-note","启用插件后，请在执行设备接入对应程序。项目使用智能体和执行环境时仍需单独授权。"),
-    h("table",{className:"lib-table","data-resource":"plugin","aria-label":"工作空间插件"},
-      h("thead","",h("tr","",["插件","来源与版本","允许的能力","状态","操作"].map(name=>h("th",{scope:"col"},name)))),body),
-    empty)
+  return pluginBrowser(ctx,bar,{install,review,configure,permissions})
 }
