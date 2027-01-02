@@ -1,6 +1,7 @@
 import { access, lstat, mkdir, mkdtemp, readlink, realpath, rm, symlink, unlink } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { configureModel } from './local-model.js';
 import { isolationFor, providers } from './providers.js';
 
 export async function privateDirectory(path) {
@@ -43,7 +44,7 @@ export async function sessionHome(client, searchPath, storage) {
   const root = storage ?? await mkdtemp(join(await realpath(tmpdir()), 'dubhive-acp-'));
   const identity = await privateDirectory(root);
   const links = [];
-  let scratch;
+  let scratch, localModel;
   const close = async () => {
     if (await privateDirectory(root) !== identity) throw new Error('ACP home changed');
     if (storage === undefined) return rm(root, { recursive: true, force: true, maxRetries: 2 });
@@ -99,14 +100,16 @@ export async function sessionHome(client, searchPath, storage) {
         throw new Error('Client account directory changed');
       const original = client.accountRoot ? join(client.accountRoot,dir) : process.env[key] || join(user, dir);
       if (!isAbsolute(original)) throw new Error('Invalid local profile');
+      localModel = await configureModel(client, id, root, env);
+      plugin.environment?.(env, client);
+      if (localModel) continue;
       if (plugin.configurationOnly?.(args)) {
         if (client.accountRoot) await privateDirectory(original);
         env[key] = original;
       } else if (client.accountRoot) await settings(original, path, plugin.managedFiles ?? files, links, true);
       else await settings(original, path, files, links);
-      plugin.environment?.(env, client);
     }
-    return { env, close };
+    return { env, close, localModel };
   } catch (error) {
     await close();
     throw error;

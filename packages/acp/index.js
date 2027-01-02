@@ -87,9 +87,16 @@ async function release(child, closed) {
       // On macOS an exiting group can reject a signal just before close.
       // Require both the launcher close and a now-absent process group.
       if (process.platform === 'darwin' && error.code === 'EPERM' &&
-          await Promise.race([closed, delay(250, false)])) {
-        try { process.kill(-child.pid, 0); }
-        catch (probe) { if (probe.code === 'ESRCH') return false; }
+          await Promise.race([closed, delay(1000, false)])) {
+        // Claude's launcher can close before macOS retires the group.
+        for (let attempt = 0; attempt < 10; attempt++) {
+          try { process.kill(-child.pid, 0); }
+          catch (probe) {
+            if (probe.code === 'ESRCH') return false;
+            if (probe.code !== 'EPERM') break;
+          }
+          await delay(50);
+        }
       }
       throw failure('STOP', '无法确认 ACP 客户端已退出，请手动核对。');
     }
@@ -274,7 +281,9 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     }
     if (resumeId !== undefined && (!persistent || !validSessionId(resumeId))) throw resumeFailed();
     home = sessionHome(client, searchPath ?? client.searchPath, storage);
-    const { env } = await home.catch(() => { throw failure('ISOLATION', '无法创建隔离的 ACP 会话目录，未启动执行端。'); });
+    const { env, localModel } = await home.catch(() => { throw failure('ISOLATION', '无法创建隔离的 ACP 会话目录，未启动执行端。'); });
+    if (localModel && modelId && modelId !== localModel)
+      throw failure('MODEL', '此执行端已绑定其他本地模型，请重新检测。');
     // The launching shell may itself be inside a different project's checkout.
     // Do not let its PWD or Git overrides redirect tools out of the assigned cwd.
     for (const key of Object.keys(env)) {
@@ -327,7 +336,7 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     if (mcpServers.length && !supportsSessionMcp(kind, name)) {
       throw failure('MCP', '此执行端不接受本次任务指定的 MCP 连接。');
     }
-    if (modelId && !capabilities.model) throw failure('MODEL', '此执行端不支持指定模型。');
+    if (modelId && !localModel && !capabilities.model) throw failure('MODEL', '此执行端不支持指定模型。');
     resumable = persistent && capabilities.resume;
     if (openCode && !probing && !nativeProjectId) throw invalidProject();
     if (openCode && resumeId !== undefined) await confirmProject(resumeId);
@@ -350,6 +359,10 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       await delay(0);
     }
     if (openCode && probing) info.projectId = await confirmProject(sessionId);
+    if (localModel) {
+      if (probing) info.models = [localModel];
+      return info;
+    }
     // ACP config options supersede set_model. Only send the advertised
     // model selector, never a mode/permission switch supplied by a peer.
     const selector = Array.isArray(result.configOptions) && result.configOptions.find(option =>
