@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from '../apps/server/index.js'
+import { enableOfficial } from './official-plugins.js'
 import { connection } from './http.js'
 
 const inventory = { defaultHarnessId:'codex', harnesses:[{ id:'codex', name:'Codex', status:'ready', supportsMcp:true }] }
@@ -38,6 +39,7 @@ async function setup() {
     const site = { get url() { return server.url } }
     const owner = connection(site)
     await owner.request('setup', credentials)
+    await enableOfficial(owner,'codex')
     return { site, owner, restart, [Symbol.asyncDispose]:close }
   } catch (error) {
     await close()

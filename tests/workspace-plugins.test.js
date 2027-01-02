@@ -65,7 +65,7 @@ test('plugin settings are admin-only, workspace-local, versioned, declarative an
   expect(await f.set(true,2)).toEqual(saved)
   await f.restart()
   expect((await f.list()).find(p=>p.id===id)).toEqual(saved)
-  expect(await other.list()).toHaveLength(6)
+  expect(await other.list()).toHaveLength(1)
 })
 
 test('registration cannot enable an uninstalled, disabled or mismatched plugin, or override policy on refresh', async () => {
@@ -132,21 +132,33 @@ test('Workspace plugin toggle fences queued and active project jobs and invalida
 test('built-in policy masks capabilities and disabling a Workspace plugin fences a pending task',async()=>{
   await using f = await fixture()
   const {deviceId,poll}=await f.enroll({id:'codex',name:'Codex',status:'ready',supportsMcp:true})
+  const bind = status => f.post('library/bots',{deviceId,harnessId:'codex',name:'Blocked',instructions:'Review'},status)
+  await bind(409)
+  const install = {action:'installOfficial',id:'codex',version:'1.0.0'}
+  await f.post('plugins',{...install,command:'untrusted'},400)
+  await f.post('plugins',{...install,id:'bamboo'},404)
+  await f.post('plugins',{...install,version:'1.0.1'},409)
+  await f.post('plugins',install)
+  await f.post('plugins',install,409)
+  await bind(409)
+  await f.set(true,1,permissions,'codex')
   const bot=await f.post('library/bots',{deviceId,harnessId:'codex',name:'Agent',instructions:'Review'})
   const submit=status=>f.post('workspace/tickets',{title:'Draft',acceptance:'Done',dispatch:{botId:bot.id,botRevision:bot.revision}},status)
   await submit()
-  await f.set(false,1,permissions,'codex')
+  await f.set(false,2,permissions,'codex')
   expect(await poll()).toBeNull()
-  await f.set(true,2,{...permissions,allowModel:false},'codex')
+  await f.set(true,3,{...permissions,allowModel:false},'codex')
   await submit()
-  expect(await poll()).toMatchObject({harnessId:'codex',pluginRevision:3})
+  expect(await poll()).toMatchObject({harnessId:'codex',pluginRevision:4})
 })
 
 test('only shipped manifests receive Official, including after updates and server restart', async () => {
   await using f = await fixture()
   const {plugins,officialPlugins} = await f.owner.request(f.page)
   expect(plugins.every(p=>p.builtin && p.official)).toBe(true)
-  expect(officialPlugins).toHaveLength(2)
+  expect(plugins.map(p=>[p.id,p.preinstalled,p.enabled])).toEqual([['bamboo',true,true]])
+  expect(officialPlugins).toHaveLength(7)
+  expect(officialPlugins.filter(p=>p.builtin).map(p=>p.id)).toEqual(['codex','claude','qoder','zcode','kimi'])
   expect(officialPlugins).toContainEqual({...manifest,official:true})
   for (const edit of [{official:true},{builtin:true},{description:'not shipped'},{version:'1.0.1'},
     {id:'x-other'},{id:'x-other',name:'CODEX'}]) {
@@ -195,7 +207,7 @@ test('npm is Workspace admin only, verifies fresh metadata and persists only the
   await f.post('plugins',{...install,manifest:{...pkg.dubhive,name:'changed'}},409)
   pkg.dist.integrity = 'sha512-'+Buffer.alloc(64,6).toString('base64')
   await f.post('plugins',install,409)
-  expect(await f.list()).toHaveLength(6)
+  expect(await f.list()).toHaveLength(1)
   pkg.dist.integrity = integrity
   await f.post('plugins',install)
   await f.restart()

@@ -1,4 +1,5 @@
-import { recipeFor } from '../../packages/agent-plugins/recipes.js'
+import { agentRecipes, recipeFor } from '../../packages/agent-plugins/recipes.js'
+import { advertisedModels } from '../../packages/harness-wire.js'
 import { WORKSPACE_ID } from '../../packages/resource-wire.js'
 import { check, current, id } from './data.js'
 import { setupStore } from './storage/plugin-setup.js'
@@ -17,18 +18,39 @@ const active = task => task?.expires > Date.now() && ['pending','running'].inclu
 const same = (task,plugin) => plugin?.enabled && task?.pluginId === plugin.id &&
   task.revision === plugin.revision && task.recipeId === recipeFor(plugin)?.id
 
-function clientView({device,seen,managed,task},plugin) {
+const providers = agentRecipes.filter(r=>r.builtin).map(r=>r.pluginId)
+function capabilities(input) {
+  if (!Array.isArray(input?.supported) || !Array.isArray(input?.installed)) return
+  const supported = providers.filter(id=>input.supported.includes(id))
+  const installed = supported.filter(id=>input.installed.includes(id))
+  const models = {}
+  for (const id of installed) {
+    models[id] = advertisedModels(input.models?.[id])
+  }
+  return {supported,installed,models}
+}
+
+function clientView({device,seen,managed,task,programs},plugin) {
   const item = device.harnesses?.find(h => h.id === plugin.id)
   const view = {id:device.id,name:device.name,online:runtimeOnline(seen),managed:!!managed,
     status:item?.status ?? 'unknown',version:item?.version}
+  if (plugin.builtin) {
+    view.installable = !!programs?.supported.includes(plugin.id)
+    view.canLogin = !!programs?.installed.includes(plugin.id)
+    view.model = plugin.config.allowModel && item?.capabilities?.model !== false
+    if (view.model && item?.status === 'ready') view.models = programs?.models?.[plugin.id]
+  }
   if (same(task,plugin)) {
     const {id,action,code,expires} = task
     let {status} = task
     // A receipt never grants a usable harness. Wait for the policy-filtered inventory.
-    if (status === 'ready' && item?.status !== 'ready') status = 'running'
+    if (status === 'ready' && item?.status !== 'ready') status = task.synced ? 'failed' : 'running'
+    if (action === 'install' && code === 'login_required' && view.installable && !view.canLogin) status = 'running'
     if (status !== 'ready' && expires <= Date.now()) status = 'expired'
     if (status === 'missing' && !item) view.status = 'missing'
-    view.task = {id,action,status,message:errors[code]}
+    const reason = task.synced && status === 'failed' && view.status === 'login_required' ? 'login_required' : code
+    if (status === 'failed' && reason === 'login_required' && view.canLogin) status = 'login_required'
+    view.task = {id,action,status,code:reason,message:errors[reason]}
   }
   return view
 }
@@ -74,26 +96,31 @@ export function pluginSetup(db,plugins) {
     const recipeId = recipeFor(plugin)?.id
     if (action === 'install') {
       check(recipeId && client.task?.action === 'detect' && client.task.status === 'missing' &&
-        client.status === 'missing','请先检测缺失的 Agent 并确认安装。',409)
+        client.installable !== false && (['missing','missing_adapter'].includes(client.status) ||
+          pluginId === 'bamboo' && client.status === 'unavailable'),'请先检测缺失的 Agent 并确认安装。',409)
     }
     store.save(deviceId,{id:id(),userId,pluginId,revision,action,operationId,recipeId,
-      status:'pending',expires:Date.now()+180000})
+      status:'pending',expires:Date.now()+(action === 'install' ? 360000 : 180000)})
     return list(user,pluginId)
   }
 
   function authorized(row,task) {
     if (!row?.managed || !active(task) || task.userId !== row.owner) return false
+    if (task.action === 'install' && providers.includes(task.pluginId) && !row.programs?.supported.includes(task.pluginId)) return false
     return same(task,plugins.find(task.pluginId))
   }
 
   function poll(auth,body) {
     if (auth.project !== WORKSPACE_ID) return
     const device = auth.device.id
-    const task = store.consent(device,body.agentSetup === true && auth.device.sharedProjects === true)
+    const programs = capabilities(body.officialSetup)
+    const task = store.consent(device,body.agentSetup === true && auth.device.sharedProjects === true,programs)
+    if (task?.status === 'ready' && !task.synced && auth.device.harnesses?.some(h => h.id === task.pluginId && h.status === 'ready'))
+      store.save(device,{...task,synced:true})
     if (!active(task)) return
     if (!authorized(store.target(device),task)) return
     const {id,pluginId,revision,action,recipeId} = task
-    return {id,pluginId,revision,action,recipeId}
+    return {id,pluginId,revision,action,recipeId:!programs && providers.includes(pluginId) ? undefined : recipeId}
   }
 
   function report(auth,body) {

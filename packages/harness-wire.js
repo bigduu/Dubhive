@@ -6,6 +6,13 @@ export const HARNESS_IDS = Object.freeze([...agentPlugins.map(plugin => plugin.i
 export const MAX_HARNESSES = HARNESS_IDS.length + 32
 export const isHarnessId = id => HARNESS_IDS.includes(id) || isExternalPlugin(id)
 
+// Display IDs only. Never send endpoints or full ACP option objects.
+export function advertisedModels(values) {
+  if (!Array.isArray(values)) return []
+  return [...new Set(values.slice(0,64).filter(v => typeof v === 'string' &&
+    /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,119}$/.test(v) && !v.includes('//')))]
+}
+
 const statuses = ['ready', 'login_required', 'missing_adapter', 'unavailable', 'missing']
 const fields = ['id', 'name', 'status', 'version', 'supportsMcp', 'capabilities', 'pluginVersion']
 

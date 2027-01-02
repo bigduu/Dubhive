@@ -138,3 +138,38 @@ test('a pasted copy of a community manifest does not inherit npm installation au
   await a.report(task,'missing')
   await a.request('install',409)
 })
+
+test('Bamboo setup requires platform support and publishes only usable model IDs to its owner',async () => {
+  await using f = await fixture()
+  const a = await f.register()
+  const target = {pluginId:'bamboo',revision:1}
+  const view = async () => (await f.owner.request(path+'?pluginId=bamboo')).clients[0]
+  const offerBamboo = {supported:['bamboo'],installed:[],models:{}}
+  const poll = (officialSetup,status='missing') => a.poll({officialSetup,harnesses:[{...primary,status}]})
+  await a.request('detect',200,target)
+  const check = await a.poll()
+  await a.report(check,'running')
+  await a.report(check,'missing')
+  await a.request('install',409,target)
+  await poll(offerBamboo)
+  await a.request('install',200,target)
+  const install = await poll(offerBamboo)
+  expect(install.recipeId).toBe(agentRecipes.find(r=>r.pluginId==='bamboo').id)
+  await a.report(install,'running')
+  await a.report(install,'failed',200,{code:'login_required'})
+  expect((await view()).task.status).toBe('running')
+  const managed = {...offerBamboo,installed:['bamboo'],
+    models:{bamboo:['local:q4','local:q4','vendor/model','https://example.org','a\nb',{},'/tmp/config']}}
+  await poll(managed,'login_required')
+  expect(await view()).toMatchObject({canLogin:true,task:{status:'login_required'}})
+  expect((await view()).models).toBeUndefined()
+  await a.request('detect',200,target)
+  const verify = await poll(managed,'login_required')
+  await a.report(verify,'running')
+  await a.report(verify,'ready')
+  await poll(managed,'ready')
+  expect(await view()).toMatchObject({models:['local:q4','vendor/model'],task:{status:'ready'}})
+  await a.poll({agentSetup:false,officialSetup:managed,harnesses:[{...primary,status:'ready'}]})
+  expect(await view()).toMatchObject({managed:false,canLogin:false,installable:false})
+  expect((await view()).models).toBeUndefined()
+})

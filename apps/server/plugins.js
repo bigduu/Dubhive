@@ -6,7 +6,9 @@ import { check, current } from './data.js'
 import { pluginStorage } from './storage/plugins.js'
 
 const defaults = {allowMcp:true,allowModel:true,allowNativeProjects:true}
-const builtins = agentPlugins.map(p => ({...p,version:'1.0.0',builtin:true,enabled:true,revision:1,config:defaults}))
+const builtins = agentPlugins.map(p => ({preinstalled:false,...p,version:'1.0.0',builtin:true}))
+const included = builtins.filter(p => p.preinstalled).map(p => ({...p,enabled:true,revision:1,config:defaults}))
+const optional = builtins.filter(p => !p.preinstalled)
 const keys = (data, names) => data && Object.keys(data).every(k => names.includes(k))
 function admin(user) {
   check(user,'请先登录。',401)
@@ -22,7 +24,7 @@ function official(plugin) {
 function view(catalog) {
   return {
     plugins:[...catalog.values()].map(p => ({...p,official:official(p)})),
-    officialPlugins:officialExtensions.map(p => ({...p,official:true})),
+    officialPlugins:[...optional,...officialExtensions].map(p => ({...p,official:true})),
   }
 }
 
@@ -40,7 +42,7 @@ function applyPolicy(plugin, entry) {
   const {allowMcp,allowModel,allowNativeProjects} = plugin?.config ?? {}
   const caps = entry.capabilities
   const problem = blocked(plugin,entry)
-  if (plugin?.builtin && plugin.revision === 1) return entry
+  if (plugin?.preinstalled && plugin.revision === 1) return entry
   return {...entry, pluginRevision:plugin?.revision ?? 0,
     ...(problem && {status:'unavailable',pluginProblem:problem}),
     supportsMcp:!!(allowMcp && entry.supportsMcp && !problem),
@@ -55,6 +57,14 @@ function project(catalog, offer) {
 }
 
 function update(input, catalog, release) {
+  if (input.action === 'installOfficial') {
+    check(keys(input,['action','id','version','operationId']),'官方插件只能从内置目录选择。')
+    const selected = optional.find(p => p.id === input.id)
+    check(selected,'此插件不在可安装的官方目录中。',404)
+    current(selected.version,input.version)
+    check(!catalog.has(selected.id),'插件已安装。',409)
+    return {...selected,enabled:false,revision:1,config:defaults}
+  }
   if (input.action === 'install' || input.action === 'installNpm') {
     let manifest
     if (input.action === 'installNpm') {
@@ -66,7 +76,7 @@ function update(input, catalog, release) {
       catch (error) { check(false,error.message) }
     }
     check(!catalog.has(manifest.id),'插件已安装。',409)
-    check(catalog.size < builtins.length + 32,'工作空间最多安装 32 个第三方插件。')
+    check([...catalog.values()].filter(p => !p.builtin).length < 32,'工作空间最多安装 32 个第三方插件。')
     return {...manifest,...(release && {npm:release.npm}),builtin:false,enabled:false,revision:1,
       config:{...defaults,allowMcp:false,allowNativeProjects:false}}
   }
@@ -84,7 +94,7 @@ function update(input, catalog, release) {
 export function workspacePlugins(db, npmFetch) {
   const directory = npmDirectory(npmFetch)
   const storage = pluginStorage(db)
-  const catalog = () => new Map([...builtins,...storage.all()].map(p => [p.id,p]))
+  const catalog = () => new Map([...included,...storage.all()].map(p => [p.id,p]))
   function list(user) {
     admin(user)
     return view(catalog())

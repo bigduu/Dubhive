@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from '../apps/server/index.js'
 import { bindings } from '../apps/web/harnesses.js'
+import { enableOfficial } from './official-plugins.js'
 import { connection } from './http.js'
 
 async function fixture() {
@@ -88,6 +89,7 @@ test('workspace composition keeps recipes private and omits plans after an agent
 test('a project preview includes only usable harnesses, and conceals a private handoff target',async()=>{
   await using f = await fixture()
   const {admin,member,id} = f
+  await enableOfficial(admin,'codex')
   const project = await admin.request('projects',{name:'交接'})
   const post = (path,data) => admin.project(project,path,{operationId:uid(),...data})
   await post('grants',{subjectType:'user',subjectId:id,role:'dispatcher'})

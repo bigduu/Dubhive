@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createServer } from '../apps/server/index.js'
+import { enableOfficial } from './official-plugins.js'
 import { connection } from './http.js'
 
 const bamboo = { id: 'bamboo', name: 'Bamboo', status: 'ready', supportsMcp: false }
@@ -22,6 +23,7 @@ async function fixture() {
   const owner = connection({ get url() { return app.url } })
   const endpoint = { get url() { return app.clientUrl } }
   await owner.request('setup', { name: '负责人', password: 'harness-test-only' })
+  await enableOfficial(owner,'codex','kimi','claude','qoder','zcode')
   const p = await owner.request('projects', { name: '项目' })
   const post = (path, data, status) => owner.project(p, path, { operationId: crypto.randomUUID(), ...data }, status)
 
@@ -73,7 +75,7 @@ test('registration validates the entire manifest and keeps launch settings local
   const manifest = inventory(...unavailable, codex)
   await client('register', { ...profile, code, ...manifest })
   const [device] = (await f.board()).devices
-  expect(device.harnesses).toEqual(manifest.harnesses)
+  expect(device.harnesses).toMatchObject(manifest.harnesses)
   const input = { deviceId: device.id, name: '助手', instructions: '测试' }
   for (const item of unavailable) await f.post('bots', { ...input, harnessId: item.id }, 409)
   await f.post('bots', input, 409)
@@ -193,11 +195,21 @@ test('a changed next harness stops the handoff and the original session can stil
   await f.plan(agents, 409)
   await f.post('workflows/default', { revision: 0, defaultId: flow.id }, 409)
   await f.dispatch(selection, 409)
-  const single = await f.dispatch(ref(agents[0]))
+  // Optional plugins now carry an activation revision. Losing their entry
+  // must stop an outstanding claim whose authority can no longer be checked.
+  const pinned = await f.dispatch(ref(agents[0]))
+  await run(d, await d.poll())
+  expect(await d.poll(inventory(bamboo))).toMatchObject({id:pinned.id,revoked:true,stopRequested:true})
+})
+
+test('a started session on the preinstalled plugin can still deliver after a transient probe failure',async()=>{
+  await using f = await fixture()
+  const d = await f.register()
+  const single = await f.dispatch(ref(await d.bind('bamboo')))
   const deliver = await run(d, await d.poll())
-  expect(await d.poll(inventory(bamboo))).toMatchObject({ id: single.id, started: true, harnessId: 'codex' })
+  expect(await d.poll(inventory({...bamboo,status:'unavailable'}))).toMatchObject({id:single.id,started:true,harnessId:'bamboo'})
   await deliver()
-  expect((await f.board()).assignments.at(-1)).toMatchObject({ status: 'review', harnessId: 'codex', summary: '已核对' })
+  expect((await f.board()).assignments.at(-1)).toMatchObject({ status:'review',harnessId:'bamboo',summary:'已核对' })
 })
 
 test('legacy defaults survive an in-place upgrade, polls refresh only their own device and unchanged lists do not write', async () => {
@@ -222,8 +234,8 @@ test('legacy defaults survive an in-place upgrade, polls refresh only their own 
   await old.bind('bamboo', { deviceId: foreign.deviceId }, 404)
   const changed = { ...inventory(bamboo, kimi), deviceId: old.deviceId, projectId: f.p.id }
   expect(await foreign.poll(changed)).toBeNull()
-  expect((await f.board()).devices[0].harnesses).toEqual(local.harnesses)
-  expect((await f.owner.board(project)).devices[0].harnesses).toEqual(changed.harnesses)
+  expect((await f.board()).devices[0].harnesses).toMatchObject(local.harnesses)
+  expect((await f.owner.board(project)).devices[0].harnesses).toMatchObject(changed.harnesses)
   using db = new Database(join(f.home, 'space.sqlite'), { readonly: true })
   const version = () => db.query('PRAGMA data_version').get().data_version
   const before = version()

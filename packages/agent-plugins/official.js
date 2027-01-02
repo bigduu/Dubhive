@@ -4,7 +4,7 @@ import openCodeProject from '../../examples/opencode-project/plugin.json' with {
 
 // Trust comes from the shipped catalog, never from npm, a Client or a saved flag.
 export const officialExtensions = Object.freeze([openCode,openCodeProject].map(Object.freeze))
-const names = [...agentPlugins,...officialExtensions].map(p => p.name.toLowerCase())
+const names = [...agentPlugins,...officialExtensions].map(p => p.name.toLowerCase()).concat('qoder')
 
 export function officialExtension(item) {
   return officialExtensions.find(p => p.id === item.id && p.apiVersion === item.apiVersion &&
