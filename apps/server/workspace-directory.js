@@ -1,3 +1,4 @@
+import { modelProfiles } from './storage/model-profiles.js'
 import { pluginDevice } from './native-projects.js'
 import { agentActivity, ownedResources, listedMember, visibleGrants, skillSummary } from './storage/workspace-directory.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
@@ -56,13 +57,22 @@ export function directory(db,store,access,{projects,user,users},agent) {
   const visible=projects.filter(p=>permissions.has(p.id)).map(p=>p.id)
   const managers=visible.filter(id=>permissions.get(id).includes('manage'))
   const resources=new Map()
+  const profiles=modelProfiles(db)
   const result={managers,items:[],devices:[],bots:[],projectSkills:[],canCreate:true}
   for (const row of ownedResources(db,user.id)) {
     const body=row.body
     if (body.revoked) continue
     if (row.kind==='runtime') {
       Object.assign(body,runtimePresence(row.seen))
-      result.devices.push(pluginDevice(body))
+      const device=pluginDevice(body)
+      for (const harness of device.harnesses ?? []) {
+        if (harness.status!=='ready') continue
+        const options=profiles.available(user.id,device.id,harness.id)
+        if (!options.length) continue
+        device.modelProfiles ??= {}
+        device.modelProfiles[harness.id]=options
+      }
+      result.devices.push(device)
     } else if (row.kind==='skill') result.projectSkills.push(body)
     else if (row.kind==='bot') result.bots.push(body)
     resources.set(row.id,row)
@@ -83,9 +93,20 @@ export function directory(db,store,access,{projects,user,users},agent) {
   }
   result.members=[...members.values()]
   const rows=new Map()
+  const devices=new Map(result.devices.map(d=>[d.id,d]))
   for (const r of resources.values()) {
     if (['localSkill','mcp'].includes(r.kind) && !resources.has(r.body.deviceId)) continue
     const item={...describe(r,k=>resources.get(k)),ownerName:user.name,grants:[]}
+    if (r.kind==='bot' && r.owner===user.id && r.body.modelProfileId) {
+      const {deviceId,harnessId,modelProfileId}=r.body
+      const profile=devices.get(deviceId)?.modelProfiles?.[harnessId]?.find(p=>p.id===modelProfileId)
+      if (profile) item.modelLabel=profile.name+' · '+profile.model
+      else {
+        item.canShare=false
+        item.problem='工作空间模型配置不可用，请重新选择。'
+        item.modelLabel='配置不可用'
+      }
+    }
     if (r.owner!==user.id) Object.assign(item,{canShare:false,canEdit:false,borrowed:true,ownerName:r.ownerName,
       problem:'已获个人使用权。可绑定自己的智能体，不能编辑或再授权。'})
     else if (r.kind!=='bot') item.recipients=store.resources.use.recipients(r.id)

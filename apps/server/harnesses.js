@@ -41,6 +41,8 @@ export function selectHarness(device, binding, { configuring = false } = {}) {
   const selected = available(device, binding.harnessId)
   check(selected, '此设备上的执行端不可用，请检查登录、安装和绑定。', 409)
   check(!binding.mcp?.length || selected.supportsMcp, '所选执行端不支持按会话附加 MCP。', 409)
+  check(!selected.profileRequired || typeof binding.modelProfileId==='string' && binding.modelProfileId.trim(),
+    '此执行端需要工作空间模型配置。',409)
   check(!binding.modelId || selected.capabilities?.model !== false, '所选插件不支持模型配置。',409)
   if (configuring) return selected
   const { unavailable, version } = nativeStatus(device, selected)

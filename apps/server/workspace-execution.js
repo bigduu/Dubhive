@@ -1,3 +1,4 @@
+import { modelProfiles } from './storage/model-profiles.js'
 import { workspaceUse } from './workspace-use.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { canInvoke, visibleBot } from './bot-access.js'
@@ -15,7 +16,10 @@ export function workspaceExecution(db, records) {
   function agent(row) {
     const bot = row.body
     const plugin = row.harnesses.find(h => h.id === (bot.harnessId ?? row.defaultHarnessId))
-    const unavailable = (bot.harnessId && (!plugin || plugin.status !== 'ready')) || plugin?.capabilities?.nativeProject === 'required' ||
+    const profileMissing = bot.modelProfileId
+      ? !plugin || !modelProfiles(db).available(row.owner,row.device,plugin.id).some(profile=>profile.id===bot.modelProfileId)
+      : plugin?.profileRequired
+    const unavailable = profileMissing || (bot.harnessId && (!plugin || plugin.status !== 'ready')) || plugin?.capabilities?.nativeProject === 'required' ||
       (bot.modelId && plugin?.capabilities?.model === false) || (bot.mcp?.length && plugin?.supportsMcp === false)
     const shared = bot.workspaceShared === true
     const authorized=resources.use.active(bot,row.owner)

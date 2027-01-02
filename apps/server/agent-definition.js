@@ -1,3 +1,4 @@
+import { agentModel } from './agent-model.js'
 import { invocationPolicy } from './bot-access.js'
 import { mcpTools, selectHarness } from './harnesses.js'
 import { check, current, distinct, field, id, list, now } from './data.js'
@@ -70,15 +71,16 @@ export function defineBot(access,board,prior,data,device,resolve) {
   const description = data.description === undefined ? prior?.description ?? '' : data.description
   check(typeof description === 'string', '请填写智能体简介或留空。')
   const pins = data.projectSkills === undefined ? prior?.projectSkills : data.projectSkills
-  const modelId = field(data.modelId === undefined ? prior?.modelId : data.modelId, 'ACP 模型 ID', 120, true)
-  check(!/\s/.test(modelId), '模型 ID 请勿包含空白字符。')
-  const selected = selectHarness(device, { harnessId, modelId, mcp:data.mcp }, { configuring:true })
+  const choice = prior && data.modelId === undefined && data.modelProfileId === undefined ? prior : data
+  const { modelId, modelProfileId } = choice
+  const selected = selectHarness(device, { harnessId, mcp:data.mcp, modelId, modelProfileId }, { configuring:true })
+  const model = agentModel(choice,selected,access.models)
   const projectSkills = resolve(pins).map(({id,revision})=>({id,revision}))
   return { ...entry, ...agentAvatar(data.avatar === undefined ? prior?.avatar : data.avatar), deviceId: device?.id ?? null, name: field(data.name, 'Bot 名称'),
     ...invocationPolicy(access, board, prior, data.access),
     ...agentStarters(data.starters === undefined ? prior?.starters : data.starters),
     description: field(description, '智能体简介', 500, true), projectSkills,
     ...(selected.id && { harnessId: selected.id }),
-    ...(modelId && {modelId}),
+    ...model,
     instructions: field(data.instructions, 'Bot 指引', 4000), ...authorizedResources(device, data) }
 }

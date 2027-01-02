@@ -77,7 +77,7 @@ function workspaceEditor(ctx) {
 
 // The plugins page has no library or grant snapshot. Recheck the exact pair
 // against the owner's freshly loaded workspace before opening a blank editor.
-export function pluginAgent(ctx,actor,{deviceId,plugin:{id:harnessId,revision,preinstalled},modelId}) {
+export function pluginAgent(ctx,actor,{deviceId,plugin:{id:harnessId,revision,preinstalled},modelId,modelProfileId}) {
   const {board,tab} = ctx
   if (tab!=="agents" || board?.user?.id!==actor || !board.user.admin ||
       board.scope!=="workspace" || board.projectId!==null || !board.library?.canCreate)
@@ -85,9 +85,10 @@ export function pluginAgent(ctx,actor,{deviceId,plugin:{id:harnessId,revision,pr
   const device = board.library.devices.find(d=>d.id===deviceId && !d.borrowed && !d.botOnly && !d.revoked)
   const harness = device?.harnesses?.find(h=>h.id===harnessId)
   if (!device?.online || harness?.status!=="ready" || (harness.pluginRevision ?? (preinstalled ? 1 : null))!==revision ||
-      (modelId && !modelField(harness)))
+      (modelId && !modelField(harness)) ||
+      (modelProfileId && !device.modelProfiles?.[harnessId]?.some(p=>p.id===modelProfileId)))
     return ctx.toast("Client 或插件已变化，请回到插件管理重新检测。")
-  return agentForm(workspaceEditor(ctx),{deviceId,harnessId,initialModel:modelId,fromLibrary:true})
+  return agentForm(workspaceEditor(ctx),{deviceId,harnessId,initialModel:modelId,initialModelProfileId:modelProfileId,fromLibrary:true})
 }
 
 export function libraryCreate(ctx,kind,item,focus) {

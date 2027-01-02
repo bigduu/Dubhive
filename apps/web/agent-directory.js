@@ -120,7 +120,7 @@ function detail(ctx, r, studio, connect, back) {
         h("dl","",fact("状态",signal(r)),fact("调用范围",accessSummary(b,bot)),fact("设备",device && h("a",{
           className:"agent-resource",href:address(b,{ view:"devices",device:device.id })
         },device.name,icon("right"))),fact("执行端",harness?.name || bot.harnessId),
-          fact("模型",bot.modelId || "执行端默认"),fact("工作区",device?.workspace),fact("执行位置",executionLocation(device)),fact("最近在线",stamp(device?.lastSeenAt))),
+          fact("模型",bot.usesModelProfile ? "工作空间模型配置" : bot.modelId || "执行端默认"),fact("工作区",device?.workspace),fact("执行位置",executionLocation(device)),fact("最近在线",stamp(device?.lastSeenAt))),
         bot.canInvoke === false && hint("你没有该智能体的调用权限。"),
         note && hint(note),!manage && hint(bot.shared || bot.canEdit===false ? "配置只读，修改请联系资源所有者。" : "配置只读，修改请联系项目管理员。")),
         resources(b,r))))

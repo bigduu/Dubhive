@@ -39,12 +39,13 @@ export function agentWriting(ctx, runtime, fields, model) {
     const selection = runtime.selection()
     const device = devices.find(d=>d.id===selection.deviceId)
     const harness = device && harnessFor(device,selection.harnessId)
+    const selected = model()
     const reason = !device ? "先选择执行环境，再让 AI 起草。" :
       device.git || device.legacyGit ? "请更换为普通执行环境。" :
       ctx.workspace && !device.sharedProjects ? "请接入支持独立工作目录的 Client。" :
       !device.online ? "执行设备离线，请连接后重试。" :
-      harness?.status !== "ready" ? "请选择可用执行端。" : nativeProblem(harness)
-    const next = reason ? null : {...selection, modelId:model().trim()}
+      harness?.status !== "ready" ? "请选择可用执行端。" : !selected ? "请先选择可用的模型配置。" : nativeProblem(harness)
+    const next = reason ? null : {...selection, ...selected}
     if (JSON.stringify(target) !== JSON.stringify(next)) {
       target = next
       if (current) cancel()

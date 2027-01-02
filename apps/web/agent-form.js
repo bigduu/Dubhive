@@ -37,5 +37,5 @@ export function editorVersion(board, id) {
   const bot = id && board.bots.find(b => b.id === id)
   return [bot?.revision, bot?.sharingRevision, bot?.canEdit, bot?.shared, board.members,
     board.projectSkills?.map(s => [s.id, s.revision, s.borrowed, s.botOnly]),
-    board.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.skills, d.supportsMcp, d.mcp, d.sharedProjects, d.borrowed, d.botOnly])]
+    board.devices.map(d => [d.id, d.revoked, d.defaultHarnessId, d.harnesses, d.modelProfiles, d.skills, d.supportsMcp, d.mcp, d.sharedProjects, d.borrowed, d.botOnly])]
 }

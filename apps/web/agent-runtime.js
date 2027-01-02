@@ -1,7 +1,7 @@
 import { badge, button, choice, filterBox, h, hint, icon, select, warning } from "./ui.js"
 import { nativeProblem, pluginLabels } from "./plugin-config.js"
 import { executionLocation } from "./execution-location.js"
-import { authHint, harnessFor, harnessPicker, harnessState } from "./harnesses.js"
+import { agentHarnessState, authHint, harnessFor, harnessPicker } from "./harnesses.js"
 
 const active = board => board.devices.filter(d => !d.revoked && !d.botOnly)
 const environment = d => [d.machine, d.workspace, d.git?.repository].filter(Boolean).join(" / ")
@@ -48,8 +48,7 @@ export function chooseRuntime(ctx, options) {
     const owner = device.borrowed && ctx.board.library?.items.find(r => r.kind === "runtime" && r.id === device.id)?.ownerName
     const count = h("small")
     const rows = items.map(item => {
-      const usable = item.status === "ready"
-      const [label, help] = harnessState(item)
+      const {usable, label, help} = agentHarnessState(device,item)
       const input = h("input", { type: "radio", name: "runtime", disabled: !usable,
         value: device.id + ":" + (item.id ?? "default") })
       input.onchange = () => {
@@ -151,7 +150,7 @@ export function chooseRuntime(ctx, options) {
     ],
     actions: [status, button(editing ? "暂不绑定" : "稍后绑定，先填写配置", null, () => configure(ctx, {}), devices.length ? "quiet" : "light", "agent-draft"),
       !!devices.length && next],
-    watch: b => [active(b).map(d => [d.id, d.online, d.harnesses, d.sharedProjects]),
+    watch: b => [active(b).map(d => [d.id, d.online, d.harnesses, d.modelProfiles, d.sharedProjects]),
       resume && b.bots.filter(bot=>!bot.deviceId).map(bot=>[bot.id,bot.revision,bot.canEdit])],
     live: fresh => chooseRuntime(fresh, options),
   })

@@ -1,3 +1,4 @@
+import { modelProfiles } from './storage/model-profiles.js'
 import { projectPins } from './storage/grant.js'
 import { isDeepStrictEqual } from 'node:util'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
@@ -31,7 +32,8 @@ export function agentLibrary(db, store, { allowed, eligible, byResource, revokeA
     const sharingRevision=prior?.sharingRevision ?? 0
     if (prior) current(sharingRevision,data.sharingRevision ?? 0)
     const {device,receipts,skill}=resources.use.bind(user.id,data)
-    const members={allowed:eligible}
+    const members={allowed:eligible, models:harnessId=>device && resources.read(device.id)?.owner===user.id
+      ? modelProfiles(db).available(user.id,device.id,harnessId) : []}
     const bot=defineBot(members,{user},prior,data,device,pins=>validatePins(pins,pin=>{
       const doc=skill(pin)
       const version=doc.versions.find(v=>v.revision===pin.revision)

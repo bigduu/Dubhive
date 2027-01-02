@@ -51,7 +51,7 @@ function summary(board,item) {
       item.allowedProjects && fact("可授权范围",item.allowedProjects.map(id=>projectName(board,id)).join("、")),
       ["skill","localSkill","bot"].includes(item.kind) && fact("版本",version(item)),
       item.kind === "runtime" ? fact("可用执行端",harnesses(item)) : fact("执行环境",runtime(item)),
-      item.kind === "bot" && item.canEdit && fact("模型",item.modelId || "执行端默认"),
+      item.kind === "bot" && item.canEdit && fact("模型",item.modelLabel || item.modelId || "执行端默认"),
       item.kind === "bot" && item.canInvoke && [fact("状态",state(item)),
         fact("工作空间派工",item.workspaceShared ? "已授权" : "仅自己")],
       projectOnly ? fact("使用范围","仅限已绑定原生项目的项目") :
@@ -251,7 +251,7 @@ function state(item) {
 function columns(board,kind) {
   const name=[kind==="runtime" ? "设备" : kinds[kind][0],item=>h("span","lib-identity",marker(item),h("strong","truncate",item.name))]
   const extras={
-    bot:[["状态",state],["所有者",item=>owner(board,item)],["执行环境",item=>runtime(item)],["模型",item=>item.canEdit ? item.modelId || "默认" : null]],
+    bot:[["状态",state],["所有者",item=>owner(board,item)],["执行环境",item=>runtime(item)],["模型",item=>item.canEdit ? item.modelLabel || item.modelId || "默认" : null]],
     runtime:[["状态",state],["可用执行端",harnesses]],
     skill:[["来源",item=>item.kind==="localSkill" ? item.deviceName : "工作空间"],["版本",version]],
     mcp:[["设备",item=>item.deviceName],["工具",item=>item.tools?.join("、")]],
@@ -309,7 +309,7 @@ function agentProfile(ctx,topbar,item) {
       h("aside","agent-meta",
         h("section","agent-part",h("h3","","属性"),h("dl","",
           fact("状态",state(item)),fact("所有者",owner(b,item)),fact("设备",item.deviceName),
-          fact("执行端",item.harness),bot && fact("模型",item.modelId || "执行端默认"),
+          fact("执行端",item.harness),bot && fact("模型",item.modelLabel || item.modelId || "执行端默认"),
           bot && fact("调用范围",access),!item.imported && fact("无项目派工",runnable ? "可使用" : "不可用"),
           bot && fact("版本",version(item))),projectOnly && hint("仅限项目内使用。授权后，请在项目的执行设备详情中绑定原生项目。"),item.problem && hint(item.problem)),
         bot && button("全部设置","display",edit,"agent-setting"),
@@ -389,7 +389,7 @@ export function libraryPage(ctx,topbar) {
     const rows=all.filter(item=>{
       const projects=grants(item).map(g=>g.projectId)
       if (state.project && !projects.includes(state.project)) return false
-      return !term || [item.name,item.description,item.deviceName,item.harness,item.modelId,item.version,
+      return !term || [item.name,item.description,item.deviceName,item.harness,item.modelLabel,item.modelId,item.version,
         owner(board,item),harnesses(item),...projects.map(id=>projectName(board,id)),
         ...item.tools??[],...item.skills??[],...item.mcp??[]].join(" ").toLocaleLowerCase().includes(term)
     })

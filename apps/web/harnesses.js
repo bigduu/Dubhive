@@ -51,6 +51,7 @@ export function bindings(board, { includeRestricted = false } = {}) {
     if (repo && (repo.base!==device.git.base || !repo.deviceIds.includes(device.id))) continue
     const harness = harnessFor(device, bot.harnessId)
     if (harness?.status === "ready" && !nativeProblem(harness) && (!bot.modelId || modelField(harness)) &&
+        (!harness.profileRequired || bot.usesModelProfile || bot.modelProfileId) &&
         (!bot.mcp?.length || harness.supportsMcp))
       result.set(bot.id, { ...bot, device, harness, projectSkills:bot.projectSkills?.map(ref => ({
         ...ref, name:board.projectSkills?.find(item=>item.id===ref.id)?.versions.find(v=>v.revision===ref.revision)?.name,
@@ -82,19 +83,27 @@ export function inventory(device) {
     hint("安装或登录后，在设备上运行 dubhive harnesses --refresh，空闲时会重新检测。"))
 }
 
+export function agentHarnessState(device, item) {
+  if (item?.status==="ready" && item.profileRequired && !device.modelProfiles?.[item.id]?.length)
+    return {usable:false, label:"需模型配置", help:"请在工作空间绑定模型配置，将智能体授权给项目后使用。"}
+  const [label, help] = harnessState(item)
+  return {usable:item?.status==="ready", label, help}
+}
+
 export function harnessPicker(device, prior) {
   const preferred = harnessFor(device, prior?.harnessId)
-  const ready = preferred?.status === "ready"
-  const options = device.harnesses.map(item => [item.id,
-    [item.name, item.version, item.id === device.defaultHarnessId && "默认", item.status === "ready" ?
-      item.supportsMcp && "支持 MCP" : harnessState(item)[0]].filter(Boolean).join(" · ")])
+  const ready = agentHarnessState(device,preferred).usable
+  const states = device.harnesses.map(item=>agentHarnessState(device,item))
+  const options = device.harnesses.map((item,i) => [item.id,
+    [item.name, item.version, item.id === device.defaultHarnessId && "默认", states[i].usable
+      ? item.supportsMcp && "支持 MCP" : states[i].label].filter(Boolean).join(" · ")])
   const picker = select("执行端", "harnessId", [
     ["", ready ? "选择执行端" : prior ? "原执行端不可用，请重新选择" : "请选择可用执行端"], ...options,
   ], ready ? preferred.id : "")
-  device.harnesses.forEach((item, i) => {
+  states.forEach(({usable, help}, i) => {
     const option = picker.lastChild.options[i + 1]
-    option.disabled = item.status !== "ready"
-    option.title = harnessState(item)[1]
+    option.title = help
+    option.disabled = !usable
   })
   return picker
 }

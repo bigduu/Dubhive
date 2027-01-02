@@ -1,10 +1,11 @@
 import { agentDraft } from "./agent-draft.js"
 import { identity } from "./agent-identity.js"
-import { avatar, button, field, h, hint, icon, submit, warning } from "./ui.js"
+import { avatar, button, h, hint, icon, submit, warning } from "./ui.js"
 import { agentWriting } from "./agent-writing.js"
 import { agentFormState, editorVersion, hasIdentity } from "./agent-form.js"
 import { bindings, harnessFor } from "./harnesses.js"
-import { modelField, nativeProblem } from "./plugin-config.js"
+import { agentModel } from "./agent-model.js"
+import { nativeProblem } from "./plugin-config.js"
 import { chooseRuntime, runtimeSettings, studioSteps } from "./agent-runtime.js"
 import { workflowLibrary } from "./workflows.js"
 import { projectGrants } from "./skills.js"
@@ -53,7 +54,7 @@ function completed(ctx, id, connect, open) {
   })
 }
 
-export function agentStudio(ctx, { bot, source, deviceId, harnessId, initialModel, fromLibrary, after, proposal, projectSkill, deviceSkill, focus }, connect) {
+export function agentStudio(ctx, { bot, source, deviceId, harnessId, initialModel, initialModelProfileId, fromLibrary, after, proposal, projectSkill, deviceSkill, focus }, connect) {
   if (!ctx.can("manage") || bot?.canEdit===false || bot?.shared) return
   const project = ctx.workspace ? "工作空间 · 智能体" : ctx.board.projects.find(p => p.id === ctx.board.projectId).name
   const title = bot ? "编辑智能体" : source ? "复制智能体" : "新建智能体"
@@ -61,8 +62,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, initialMode
   const access = accessEditor(ctx.board, bot, ctx.api)
   const editor = agentFormState(ctx.board, { bot, source, proposal, projectSkill, deviceSkill, deviceId })
   const {pins, grants} = editor
-  const models = new Map()
-  if (initialModel) models.set(JSON.stringify([deviceId,harnessId]),initialModel)
+  const modelControl = agentModel(bot,deviceId,harnessId,initialModel,initialModelProfileId)
   function selectRuntime(current, state) {
     chooseRuntime(current, { title, project, state, configure, editing: !!bot, connect: (fresh, back) => connect(fresh, bot?.id, back),
       resume: !bot && !source && !proposal && !hasIdentity(editor.text) &&
@@ -73,8 +73,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, initialMode
     const { board, dialog } = current
     const fields = identity(board, bot, editor.text, draft)
     let selected, plugin
-    const model = h("div","studio-model")
-    const modelId = () => model.querySelector("input")?.value.trim() ?? ""
+    const model = modelControl()
     const shared = projectGrants(current, pins)
     const updateScope = () => access.setResources(selected, pins, plugin)
     shared.field.addEventListener("change",updateScope)
@@ -84,22 +83,13 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, initialMode
       selected = device
       plugin = harness
       updateScope()
-      const spec = modelField(plugin)
-      model.hidden = !spec
-      model.replaceChildren()
-      if (spec) {
-        const key = JSON.stringify([device?.id,plugin?.id])
-        const original = bot && bot.deviceId === device?.id && harnessFor(device,bot.harnessId)?.id === plugin?.id
-        const value = models.get(key) ?? (original ? editor.modelId : "")
-        const control = field(spec.label, spec.key, { optional:true, maxLength:120, value, placeholder:"默认使用执行端设置" })
-        control.oninput = () => models.set(key, modelId())
-        model.append(control, hint("指定模型需要执行端支持 session/set_model。不可用时停止派工，不自动切换。"))
-      }
+      model.render(device,harness)
       save.replaceChildren(icon("check"), device ? bot ? current.workspace ? "保存更改" : "保存新版本" : "创建智能体" : ctx.workspace ? "保存至工作空间" : "保存并授权给项目")
     } })
-    const writing = agentWriting(current, runtime, fields, modelId)
+    const writing = agentWriting(current, runtime, fields, model.value)
     for (const section of runtime.fields) section.addEventListener("change", () => writing.sync())
-    model.addEventListener("input", () => writing.sync())
+    model.node.addEventListener("input", () => writing.sync())
+    model.node.addEventListener("change", () => writing.sync())
     const change = button("更换环境", "device", () => {
       editor.text = fields.read()
       selectRuntime(current, runtime.selection())
@@ -121,7 +111,7 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, initialMode
         h("section", "studio-section", h("h3", "", "职责与行为"), fields.behavior),
         h("section", "studio-section", h("div", "row", h("h3", "grow", "执行环境与能力"), change),
           h("div", "studio-card", runtime.fields,
-            model,
+            model.node,
             shared.field)),
         access.fields,
         hint(current.workspace ? "仅你可编辑配置。项目使用需要单独授权，设备凭据保留在执行机器上。" : "智能体归你所有，保存后将授权给当前项目。设备凭据保留在执行机器上。"),
@@ -147,12 +137,14 @@ export function agentStudio(ctx, { bot, source, deviceId, harnessId, initialMode
         const policy = access.payload()
         if (!policy) return
         const target = runtime.payload(data)
+        const selection = model.value()
+        if (!selection) throw Error("请先选择可用的模型配置或更换执行端。")
         let savedId
         const profile = fields.read()
         return {
           path: "bots", data: {
             ...(bot && { id:bot.id, revision:bot.revision }), sharingRevision:bot?.sharingRevision ?? 0,
-            ...profile, starters:profile.starters ?? [], modelId:modelId(),
+            ...profile, starters:profile.starters ?? [], ...selection,
             ...target, projectSkills:shared.payload(), ...policy,
           },
           success: target.deviceId ? "智能体已保存" : current.workspace ? "已保存至工作空间" : "已授权给当前项目，绑定执行环境后即可派工",

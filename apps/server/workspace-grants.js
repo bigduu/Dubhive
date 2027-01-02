@@ -1,4 +1,5 @@
 import { addVersion, removeVersions } from './storage/skill.js'
+import { modelProfiles } from './storage/model-profiles.js'
 import { runningForBot } from './storage/execution.js'
 import { check, current, id, now } from './data.js'
 
@@ -35,6 +36,9 @@ export function workspaceGrants(db,store,grants,recheck) {
     check(!problem,problem,409)
     const row=r.body
     current(row.revision ?? 1,revision)
+    if (r.kind==='bot' && row.modelProfileId)
+      check(modelProfiles(db).available(r.owner,row.deviceId,row.harnessId).some(p=>p.id===row.modelProfileId),
+        '工作空间模型配置已失效，请重新选择。',409)
     check(!grants.byResource(r.id).some(g=>g.target===target),'该项目已有此授权。',409)
     const direct = localOnly && grants.runtime(target,machine.id)
     check(!localOnly || direct?.binding===machine?.id,'当前运行时只支持已获直连授权的项目。',409)

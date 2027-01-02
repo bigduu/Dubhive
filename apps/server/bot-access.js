@@ -47,6 +47,8 @@ export function invocationPolicy(access, board, prior, input) {
 
 export function visibleBot(bot, manage, userId, dispatch) {
   const policy = bot.access ?? project
-  return { description: '', projectSkills: [], ownerId: null, ...bot,
+  const {modelProfileId,...publicBot} = bot
+  return { description: '', projectSkills: [], ownerId: null, ...publicBot,
+    ...(modelProfileId && {usesModelProfile:true}),
     access: manage ? policy : { mode: policy.mode }, canInvoke: dispatch && canInvoke(bot, userId) }
 }
