@@ -6,7 +6,7 @@ import { searchExcerpt } from './search-excerpt.js'
 
 // Only current ticket text and user comments are searchable. Never include
 // execution prompts, private conversations, historical versions or tool logs.
-export function workspaceSearch(db, library) {
+export function workspaceSearch(db, directory) {
   const index = searchIndex(db)
   return (state, query) => {
     check(state.user,'请先登录。',401)
@@ -43,7 +43,7 @@ export function workspaceSearch(db, library) {
         projectId:project===personal || project===WORKSPACE_SCOPE ? null : project})
       if (result.documents.length>=16) break
     }
-    result.agents=library.snapshot(state).items.filter(a=>a.kind==='bot' && (a.canEdit || a.canInvoke) && match(a.name))
+    result.agents=directory(state).items.filter(a=>a.kind==='bot' && (a.canEdit || a.canInvoke) && match(a.name))
       .slice(0,16).map(({id,name})=>({id,name}))
     return result
   }

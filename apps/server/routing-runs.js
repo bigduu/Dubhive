@@ -1,3 +1,4 @@
+import { routingJobId } from './job-kind.js'
 import { check, current, id, now } from './data.js'
 import { changes } from './routing-proposal.js'
 import { needsTriage } from './ticket-assignment.js'
@@ -112,7 +113,7 @@ export function routingRuns(store, runs, { access, policy, activity }) {
     if (automatic && (settings.mode === 'off' || !needsTriage(ticket))) return
     check(needsTriage(ticket), '仅支持分析待分配工单。', 409)
     const at = now()
-    const run = { id: 'route-' + id(), generation: 1, ticketId: ticket.id, ticketVersion: ticket.version,
+    const run = { id: routingJobId(id()), generation: 1, ticketId: ticket.id, ticketVersion: ticket.version,
       botName: settings.botName, botId: settings.botId, botRevision: settings.botRevision,
       actor: user.id, settingsRevision: settings.revision, createdAt: at, updatedAt: at,
       expiresAt: new Date(Date.parse(at) + duration).toISOString(), status: 'queued', reason: '等待 Triage Agent 接单。' }

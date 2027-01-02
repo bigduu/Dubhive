@@ -1,7 +1,24 @@
 import { addVersion, removeVersions } from './storage/skill.js'
 import { runningForBot } from './storage/execution.js'
 import { check, current, id, now } from './data.js'
-import { describe } from './workspace-directory.js'
+
+// Grant decisions use the caller's resource view for previews and the
+// authoritative workspace records when creating a project binding.
+export function sharingPolicy(resource, read) {
+  const {kind,body:r}=resource
+  const runtime=kind==='runtime' ? resource : read(r.deviceId)
+  const d=runtime?.body
+  // A pre-pool Client may still use its explicitly approved direct binding.
+  const localOnly = !!d && kind!=='runtime' && !d.sharedProjects
+  const reason = !d && kind!=='skill' ? '请先绑定工作空间运行时。' :
+    d?.revoked ? '运行时已停用。' : localOnly ? '' :
+    d && !d.sharedProjects ? '请先连接支持会话隔离的新版 Client。' : ''
+  const dependent = kind==='bot' && (r.missingBinding || runtime?.owner!==resource.owner ||
+    r.projectSkills?.some(pin=>read(pin.id)?.owner!==resource.owner))
+  const problem = r.useReceipts ? '使用他人授权的资源，仅限本人使用，不能再授权。' :
+    reason || (dependent ? '请先选择自己管理的运行时和 Skill。' : '')
+  return { device:d, localOnly, problem }
+}
 
 export function workspaceGrants(db,store,grants,recheck) {
   const resources=store.resources
@@ -14,14 +31,15 @@ export function workspaceGrants(db,store,grants,recheck) {
   }
 
   function grant(user,r,target,revision) {
-    const row=describe(r,resources.read)
-    check(row.canShare,row.problem,409)
-    current(row.revision,revision)
+    const { device:machine, localOnly, problem }=sharingPolicy(r,resources.read)
+    check(!problem,problem,409)
+    const row=r.body
+    current(row.revision ?? 1,revision)
     check(!grants.byResource(r.id).some(g=>g.target===target),'该项目已有此授权。',409)
-    const direct = row.localOnly && grants.runtime(target,row.deviceId)
-    check(!row.localOnly || direct?.binding===row.deviceId,'当前运行时只支持已获直连授权的项目。',409)
+    const direct = localOnly && grants.runtime(target,machine.id)
+    check(!localOnly || direct?.binding===machine?.id,'当前运行时只支持已获直连授权的项目。',409)
     const key=id()
-    const bot=r.kind==='bot' && {...r.body}
+    const bot=r.kind==='bot' && {...row}
     // The project grant is independent of the owner's workspace opt-in.
     if (bot) {
       delete bot.workspaceShared
@@ -31,15 +49,14 @@ export function workspaceGrants(db,store,grants,recheck) {
     }
     const pins=(bot ? bot.projectSkills ?? [] : r.kind==='skill' ? [row] : []).map(s=>pin(target,s))
     let binding=null
-    const localBot=bot && row.localOnly
+    const localBot=bot && localOnly
     if (localBot) {
-      const d=store.get(target,'device',row.deviceId)
+      const d=store.get(target,'device',machine.id)
       check(!d.revoked && ['skills','mcp'].every(field=>(bot[field]??[]).every(cap=>d[field].some(s=>s.id===cap.id))),
         '请先为此项目授权所需的运行时能力。',409)
-    } else if (row.deviceId) {
-      const machine=resources.read(row.deviceId).body
+    } else if (machine) {
       const capability=['mcp','localSkill'].includes(r.kind)
-      const parent=capability && grants.runtime(target,row.deviceId)
+      const parent=capability && grants.runtime(target,machine.id)
       check(!capability || parent,'请先授权此运行时。',409)
       binding=parent ? parent.binding : id()
       const device=parent ? store.get(target,'device',binding) : {
@@ -54,10 +71,10 @@ export function workspaceGrants(db,store,grants,recheck) {
       }
       store.put(target,'device',device)
     }
-    if (bot) store.put(target,'bot',{...bot,id:key,deviceId:localBot ? row.deviceId : binding,ownerId:r.owner,shared:true,
+    if (bot) store.put(target,'bot',{...bot,id:key,deviceId:localBot ? machine.id : binding,ownerId:r.owner,shared:true,
       access:bot.access ?? {mode:'project',memberIds:[]},projectSkills:pins,updatedAt:now()})
     resources.link({key,target,actor:user.id,kind:r.kind,resource:row.id,resourceId:r.id,revision,
-      device:row.deviceId,binding,refs:pins})
+      device:machine?.id,binding,refs:pins})
     return {id:key,bindingId:binding,projectSkills:pins}
   }
 

@@ -1,8 +1,9 @@
 import { check, current, field, now } from './data.js'
 import { evidence } from './git.js'
 import { progressSnapshot } from './progress.js'
-import { isRouting } from './routing-client.js'
-import { bindSession, retainSession, threadFor } from './threads.js'
+import { isRouting } from './job-kind.js'
+import { retainSession } from './workflow-run.js'
+import { bindSession, threadFor } from './threads.js'
 import { active, requiresNative, selectAssignment } from './assignment-queue.js'
 
 // Revocation only sends the identifiers needed to stop or drain this claim.

@@ -54,6 +54,11 @@ test('regranting to the enrollment project requires a fresh binding, including p
       await client('start',invalid,403)
       await client('poll',{executing:invalid},bindingId===undefined?404:403)
     }
+    // A prior offer does not authorize a detached launch after discovery
+    // reports that the Client can no longer isolate working directories.
+    expect(await poll({sharedProjects:false})).toBeNull()
+    await client('start',key,403)
+    expect(await poll()).toMatchObject({id:job.id,bindingId:handle.bindingId,started:false})
     await client('start',key)
     const session={...key,sessionId:uid()}
     await client('report',{...session,status:'running'})

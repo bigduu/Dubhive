@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { strict as assert } from 'node:assert'
+import { createAccess } from '../apps/server/access.js'
 import { records } from '../apps/server/storage/records.js'
 import { createWorkflows } from '../apps/server/workflows.js'
 
@@ -17,7 +18,11 @@ const projectFlow = (bot, name = '项目专用') => ({ operationId: 'create', na
 function workspace() {
   const db = new Database(':memory:')
   const store = records(db)
-  const config = createWorkflows(store)
+  const access = createAccess(db)
+  db.exec(`INSERT INTO access_projects VALUES ('a','A'), ('b','B');
+    INSERT INTO access_users(id,name,passwordHash,admin) VALUES ('manager','管理人','',1);
+    INSERT INTO access_grants VALUES ('a','user','manager','owner'), ('b','user','manager','owner');`)
+  const config = createWorkflows(store, db, access.authorize)
   const register = p => {
     const device = store.put(p, 'device', { id: crypto.randomUUID(), revoked: false, online: false })
     return store.put(p, 'bot', { id: crypto.randomUUID(), name: '内部智能体', deviceId: device.id, revision: 1 })

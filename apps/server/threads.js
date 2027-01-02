@@ -1,3 +1,4 @@
+import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current } from './data.js'
 
 // A thread never uses an ACP session ID as an address. Both a live session
@@ -32,6 +33,11 @@ export function bindSession(store, project, a, { sessionId, sessionMode, resumab
   else {
     check(a.nativeSessions, '旧版客户端不能续接原生会话。', 409)
     const previous = store.get(project, kind, a.thread.previousId)
+    if (kind === 'chat-turn' || project === WORKSPACE_SCOPE) current(previous.actor, a.actor)
+    if (kind === 'chat-turn') {
+      current(previous.chatId, a.chatId)
+      current(previous.chatRevision, a.chatRevision)
+    }
     current(threadFor(a, previous).id, a.thread.id)
     check(sessionMode === 'resumed' || (sessionMode === 'loaded' && previous.resumable),
       '本轮必须续接原生会话，不能新建或重放历史。', 409)
@@ -39,18 +45,4 @@ export function bindSession(store, project, a, { sessionId, sessionMode, resumab
     current(resumable, previous.resumable)
   }
   store.put(project, kind, { ...a, sessionId, sessionMode, resumable })
-}
-
-// Manual changes go through the author and then every downstream check again.
-// A configured return route is authoritative, even when several steps share a Bot.
-export function returnStep(flow) {
-  const step = flow.steps[flow.index]
-  if (step.onFailure != null) return step.onFailure
-  const writer = flow.steps.slice(0, flow.index + 1).findLastIndex(item => item.mode === 'write')
-  return writer < 0 ? (step.reviewRequired ? flow.index : 0) : writer
-}
-
-export function retainSession(flow) {
-  return !flow || flow.index === 0 || flow.steps[flow.index].mode === 'write' || !!flow.steps[flow.index].reviewRequired ||
-    flow.steps.some(step => step.onFailure === flow.index)
 }

@@ -7,26 +7,30 @@ export function completePairing(result, origin, addresses) {
   return result
 }
 
-export function clientCommands({ catalog, library, pool, repos, automations, recheck }) {
+export function clientCommands({ registry, registered, pool, repos, tick, recheck }) {
   return function clientCommand(action, authorization, body, event) {
-    if (action === 'register') return catalog.register(body, library.registered)
-    const auth = catalog.authenticate(authorization, action)
+    if (action === 'register') return registry.register(body, registered)
+    const auth = registry.authenticate(authorization, action)
+    if (action === 'identity') return { ok:true, deviceId:auth.device.id, projectId:auth.project }
+    // A registration project is not the destination of a job receipt.
+    // Only the pool may attribute a start, progress update or delivery.
+    if (action !== 'poll' && action !== 'publication') return pool.route(action, auth, body, event)
     const original = pool.direct(auth)
-    if (action === 'poll') {
-      if (original) automations.tick(original.project)
-      event.projects = repos.refresh(auth.device.id, body.gitPool)
-      for (const p of event.projects) recheck(p)
-    }
-    if (action !== 'poll' || catalog.refresh(auth, body)) {
-      if (action === 'poll') pool.sync(auth.device)
-      if (original) Object.assign(event, { project: original.project, action })
-    }
-    if (action === 'identity') return { ok: true, deviceId: auth.device.id, projectId: auth.project }
     if (action === 'publication') {
+      event.action = action
+      if (body.bindingId === undefined && original) event.project = original.project
       return repos.publication(auth, original, body, event)
     }
+
+    if (original) tick(original.project)
+    event.projects = repos.refresh(auth.device.id, body.gitPool)
+    for (const p of event.projects) recheck(p)
+    if (registry.refresh(auth, body)) {
+      pool.sync(auth.device)
+      if (original) Object.assign(event, { project: original.project, action })
+    }
     const result = pool.route(action, auth, body, event)
-    if (action !== 'poll' || body.executing || result.job) return result
+    if (body.executing || result.job) return result
     if (body.canPublish === true) {
       const publication = repos.nextPublication(auth, original, body)
       if (publication) return { ...result, publication }

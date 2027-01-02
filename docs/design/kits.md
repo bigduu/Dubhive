@@ -76,6 +76,18 @@ SQLite 连接、建表、索引、查询和行解码集中在 [storage](../../ap
 
 [智能体定义](../../apps/server/agent-definition.js) 供创建、编辑和草稿校验共用。资源解析由调用方传入，校验头像、开场建议或 MCP 工具列表无需初始化设备目录。
 
+## 智能体、会话与运行时
+
+[服务入口](../../apps/server/index.js) 把目录读取、配置命令和设备调用分开接线。看板通过视图函数读取当前用户可见的数据。Client 从已认证的运行时进入调度队列，不能通过请求体选择执行身份。
+
+| 业务 | 入口 | 权限和版本 |
+| --- | --- | --- |
+| 智能体 | [资源库](../../apps/server/library.js)、[智能体保存](../../apps/server/agent-library.js) | 原样保存不写入。只改头像或开场建议时保留执行版本，同步公开资料。执行配置变更时更新版本并撤销受影响的旧授权。 |
+| 项目授权 | [授权规则](../../apps/server/workspace-grants.js)、[项目智能体](../../apps/server/project-agent.js) | 目录与写入共用授权条件。Triage、小队和工作流分别按目标项目解析授权，不能借用其他项目的设备或仓库。 |
+| 个人对话 | [会话命令](../../apps/server/chats.js)、[对话轮次](../../apps/server/chat-turns.js)、[原生会话](../../apps/server/threads.js) | 对话权限与派工权限独立。读取和重试按当前用户与上下文校验，续接需匹配原对话、授权版本和设备。AI 辅写、公开协助使用独立会话。 |
+| 设备接入 | [注册](../../apps/server/runtime-registry.js)、[清单](../../apps/server/harnesses.js) | 配对时及注册时分别复核权限。发现结果只更新执行端能力，项目的工具和仓库授权单独维护。 |
+| 调度 | [运行时池](../../apps/server/runtime-pool.js)、[并发限制](../../apps/server/capacity.js)、[会话回执](../../apps/server/chat-client.js) | 同一台设备在多个上下文间轮询。启动时复核隔离能力、占用和项目并发限制。已撤销的绑定只能处理必要的停止和收尾回执。 |
+
 ## 工单业务层
 
 [服务入口](../../apps/server/index.js) 装配工单和自动化。[work.js](../../apps/server/work.js) 连接分流、派工、队列和小队，负责同步工单与派工状态。新增调用方时，只传入它用到的操作。
@@ -90,7 +102,7 @@ SQLite 连接、建表、索引、查询和行解码集中在 [storage](../../ap
 
 ## Workflow Kit
 
-1. [工作流配置](../../apps/server/workflows.js) 校验步骤、条件和人员绑定。[派工](../../apps/server/dispatch.js) 冻结执行计划及版本。
+1. [工作流配置](../../apps/server/workflows.js) 管理默认项和发布命令。[定义](../../apps/server/workflow-definition.js) 校验步骤与条件，[绑定](../../apps/server/workflow-bindings.js) 复核目标项目的智能体、仓库和人工审核人。[派工](../../apps/server/dispatch.js) 冻结执行计划及版本。
 2. [任务队列](../../apps/server/assignment-queue.js) 处理预约到期、撤权和选择任务。活跃或待核对的任务占用设备，即使重连的客户端暂时不支持原会话，也不能绕过它领取新任务。
 3. [设备协议](../../apps/server/assignment-client.js) 校验领取、启动、进度与回执。完成回执通过 [work.js](../../apps/server/work.js) 交给流程或小队。原任务结束和后续派工在同一事务内完成。
 4. [流程决策](../../apps/server/workflow-run.js) 的 `transition` 根据冻结计划与回执决定推进、等待人工审查、打回、停止或完成。[交接模块](../../apps/server/dispatch-handoff.js) 再次核对当前授权、目标版本和原生会话，续接只传上次交付之后的增量信息。
@@ -105,6 +117,7 @@ bun test tests/channels.test.js tests/automations.test.js tests/wait-conditions.
 bun test tests/server-routing.test.js tests/access.test.js tests/stream.test.js tests/assignment-queue.test.js
 bun test tests/storage-boundaries.test.js tests/access-store.test.js tests/grant-store.test.js tests/ticket-activity-store.test.js
 bun test tests/ticket-store.test.js tests/ticket-index.test.js tests/ticket-context.test.js tests/library.test.js tests/routing-policy.test.js tests/workspace-hub.test.js
+bun test tests/agent-library.test.js tests/chat-boundaries.test.js tests/workflow-bindings.test.js tests/runtime-pool.test.js tests/workspace-client.test.js tests/harness-routing.test.js
 bun test tests/server-dependencies.test.js tests/work-commands.test.js tests/dispatch-bindings.test.js tests/automation-execution.test.js
 bun test tests/workflow-run-kit.test.js tests/workflow-sessions.test.js tests/manual-review.test.js
 node --test e2e/manual-review.mjs e2e/workspace-workflows.mjs e2e/workspace-dispatch.mjs

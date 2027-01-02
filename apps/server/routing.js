@@ -1,3 +1,4 @@
+import { projectAgent } from './project-agent.js'
 import { routingStore } from './storage/routing.js'
 import { check, current } from './data.js'
 import { needsTriage } from './ticket-assignment.js'
@@ -11,7 +12,8 @@ const publicTarget = ({ kind, id, name }) => ({ kind, id, name })
 const botActor = run => ({ id: run.botId, name: run.botName })
 
 export function createRouting(db, store, { access, workflows, activity, ready, save, start, intake }) {
-  const policy = createRoutingPolicy(store, access, workflows)
+  const policy = createRoutingPolicy(store, access, workflows,
+    (p, key, revision) => projectAgent(db, store, p, key, revision))
   const runs = routingStore(db)
   const { recent, inspect, finish, refresh, recheck, configure, enqueue, override } =
     routingRuns(store, runs, { access, policy, activity })

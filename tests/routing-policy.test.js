@@ -6,14 +6,16 @@ import { createAccess } from '../apps/server/access.js'
 import { records } from '../apps/server/storage/records.js'
 import { createRouting } from '../apps/server/routing.js'
 import { createRoutingPolicy } from '../apps/server/routing-policy.js'
+import { projectAgent } from '../apps/server/project-agent.js'
 import { createWorkflows } from '../apps/server/workflows.js'
 
 function fixture() {
   const db = new Database(':memory:')
   const access = createAccess(db)
   const store = records(db)
-  const workflows = createWorkflows(store)
-  const policy = createRoutingPolicy(store, access, workflows)
+  const workflows = createWorkflows(store, db, access.authorize)
+  const policy = createRoutingPolicy(store, access, workflows,
+    (p, key, revision) => projectAgent(db, store, p, key, revision))
   db.exec(`INSERT INTO access_projects VALUES ('p','项目'), ('q','其他项目');
     INSERT INTO access_users(id,name,passwordHash,admin) VALUES
       ('owner','管理人','',1), ('member','执行者','',0), ('review','验收人','',0), ('other','他人','',0);

@@ -7,8 +7,8 @@ import { ticketCatalog } from './ticket-catalog.js'
 // Keep the board's reads and time-based updates in one snapshot. Mutating
 // endpoints use access.commandScope and never construct this directory.
 export function createBoard(db, {
-  access, preferences, executionSnapshot, store, catalog, library, views, work, layout, order,
-  automations, notifications, artifacts, statistics, chats, links, workflows, rules, policy, repos, cli, manager,
+  access, preferences, executionSnapshot, store, catalog, directorySnapshot, views, work, layout, order,
+  automations, notifications, artifacts, statistics, chats, links, workflowSnapshot, rules, capacity, repos, cli, manager,
 }) {
   const portfolioFor = createPortfolio(db, { store, access, columns:layout, rules, routingProjection:work.routingProjection })
   return db.transaction((req, selected, { directory, hub, agent }) => {
@@ -53,13 +53,13 @@ export function createBoard(db, {
       ...executionSnapshot(state.user), knowledge:catalog.documentIndex(WORKSPACE_SCOPE)
     } : catalog.snapshot(state.projectId,manage,state.user.id)
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
-    return notifications.project({ ...state, ...(directory && {library:library.snapshot(state, workspace && agent)}), savedViews: views.snapshot(state.user.id), ...resources,
-      ...chats.snapshot(project), ...(workspace && chats.collaboration.snapshot(state)), ...automations.snapshot(state), ...links.snapshot(project),
+    return notifications.project({ ...state, ...(directory && {library:directorySnapshot(state, workspace && agent)}), savedViews: views.snapshot(state.user.id), ...resources,
+      ...chats.snapshot(state), ...automations.snapshot(state), ...links.snapshot(project),
       repositories: project.projectId ? store.all(project.projectId,'repository') : [],
       ...ticketCatalog(store,layout,state.projectId),
-      ...(manage && !workspace && {capacity:policy.capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
+      ...(manage && !workspace && {capacity:capacity(state.projectId),gitOptions:repos.options(state.projectId)}),
       artifacts: artifacts.snapshot(state.projectId, stateWork.assignments),
-      ...stateWork, ...portfolio, ...columns, ...workflows.snapshot(state.projectId, manage, state.user.id),
+      ...stateWork, ...portfolio, ...columns, ...workflowSnapshot(state.projectId, manage, state.user.id),
       ...order.snapshot(state.projectId, stateWork.tickets, columns.boardColumns),
       cliAvailable: existsSync(cli), manageAvailable: existsSync(manager), cliPlatform: (os ?? process.platform) + ' ' + process.arch })
   })

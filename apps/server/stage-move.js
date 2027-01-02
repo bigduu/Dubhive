@@ -1,5 +1,5 @@
 import { check, current } from './data.js'
-import { returnStep } from './threads.js'
+import { returnStep } from './workflow-run.js'
 
 const stageOf = step => 'step:' + (step.boardStage || step.name)
 

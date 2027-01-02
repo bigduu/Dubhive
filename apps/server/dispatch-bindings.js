@@ -4,8 +4,8 @@ import { check, current } from './data.js'
 import { compatible } from './git.js'
 import { harnessChanged, selectHarness } from './harnesses.js'
 import { squadBlock } from './squad-plan.js'
-import { hasNativeSession, returnStep, threadFor } from './threads.js'
-import { canContinue } from './workflow-run.js'
+import { hasNativeSession, threadFor } from './threads.js'
+import { canContinue, returnStep } from './workflow-run.js'
 
 export function checkResume(p, actor, ticketId, target, workflow, source) {
   check(!source.authorityLost && (p !== WORKSPACE_SCOPE || source.actor === actor), '原会话授权已变化。', 409)

@@ -35,7 +35,7 @@ function classificationSettings({ labelOptions = [], autoPriority = false }) {
   return { labelOptions: distinct(labels, '候选标签'), autoPriority }
 }
 
-export function createRoutingPolicy(store, access, workflows) {
+export function createRoutingPolicy(store, access, workflows, projectAgent) {
   function settings(p) {
     const local = p && store.all(p,'routing-settings')[0]
     if (!p || p===WORKSPACE_SCOPE || (local && local.mode!=='inherit')) return local || disabled()
@@ -47,11 +47,11 @@ export function createRoutingPolicy(store, access, workflows) {
     // Inherit the rule, never the ability to invoke a different context.
     // A missing grant leaves new tickets for manual triage.
     try {
-      const botId = workflows.projectAgent(p,shared.botId,shared.botRevision)
+      const botId = projectAgent(p,shared.botId,shared.botRevision)
       const localTargets = shared.targets.filter(t=>t.kind!=='project')
       if (!localTargets.length) return off
       const targets = localTargets.map(t=> t.kind==='bot'
-        ? {...t,id:workflows.projectAgent(p,t.id,t.revision)} : t)
+        ? {...t,id:projectAgent(p,t.id,t.revision)} : t)
       const effective = {...shared,inherited:true,revision,botId,targets}
       bindings(p,effective)
       return effective

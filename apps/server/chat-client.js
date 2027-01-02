@@ -1,16 +1,15 @@
+import { isChat } from './job-kind.js'
 import { chatQueue } from './storage/chat.js'
 import { check, current, field, now } from './data.js'
-import { publishAssistance } from './collaboration.js'
 import { bindSession } from './threads.js'
 import { progressSnapshot } from './progress.js'
 
-const privateId = key => typeof key === 'string' && key.startsWith('chat-')
 const ok = { ok:true }
 const live = turn => ['queued','running'].includes(turn.status)
 
 // The Client sees an ordinary private ACP thread. It cannot claim a chat
 // while a ticket or Triage owns the device, or a ticket while chatting.
-export function createChatClient(db, store, ticketClient, access, { authorized, paused }) {
+export function createChatClient(db, store, { ticketClient, authorized, paused, publish }) {
   const queue = chatQueue(db)
 
   function save(p, turn, status, notice) {
@@ -23,10 +22,11 @@ export function createChatClient(db, store, ticketClient, access, { authorized, 
     store.put(p, 'chat-turn', turn)
     if (turn.design) return ok
     if (turn.assist) {
-      if (!live(turn)) publishAssistance(store,p,turn)
+      if (!live(turn)) publish(p,turn)
       return ok
     }
     const chat = store.get(p, 'chat', turn.chatId)
+    current(chat.actor, turn.actor)
     current(chat.lastId, turn.id)
     store.put(p, 'chat', { ...chat, revision:chat.revision + (status ? 1 : 0),
       status:turn.status, progressSeq:turn.progress?.seq ?? 0, updatedAt:now() })
@@ -34,7 +34,7 @@ export function createChatClient(db, store, ticketClient, access, { authorized, 
   }
   function refresh(p, turn) {
     if (!live(turn) || turn.cancelled) return
-    if (!access.allowed(turn.actor, p, 'dispatch') || !authorized(p, turn)) {
+    if (!authorized(p, turn)) {
       turn.cancelled = true
       save(p, turn, turn.claimId ? 'running' : 'failed', '调用权限或智能体绑定已变化，已停止交接。')
     } else if (!turn.claimId && Date.now() - Date.parse(turn.createdAt) >= 3600000) {
@@ -48,7 +48,7 @@ export function createChatClient(db, store, ticketClient, access, { authorized, 
   function poll(auth, b) {
     const { project:p, device } = auth
     const ordinary = () => ticketClient('poll',auth,b)
-    if (b.executing && !privateId(b.executing.id)) return ordinary()
+    if (b.executing && !isChat(b.executing.id)) return ordinary()
     const ready = b.sessions === true && b.nativeSessions === true
     let first
     for (const t of queue.queued(p,device.id)) {
@@ -70,7 +70,7 @@ export function createChatClient(db, store, ticketClient, access, { authorized, 
   function client(operation, auth, b, event) {
     const { project:p, device } = auth
     if (operation === 'poll') return poll(auth, b)
-    if (!privateId(b.id)) {
+    if (!isChat(b.id)) {
       if (operation === 'start') check(!queue.queued(p,device.id).some(turn => turn.claimId),
         '此设备正在处理其他请求。',409)
       return ticketClient(operation, auth, b)

@@ -1,5 +1,18 @@
 import { check } from './data.js'
-import { returnStep } from './threads.js'
+
+// Manual changes go through the author and then every downstream check again.
+// A configured return route is authoritative, even when several steps share a Bot.
+export function returnStep(flow) {
+  const step = flow.steps[flow.index]
+  if (step.onFailure != null) return step.onFailure
+  const writer = flow.steps.slice(0, flow.index + 1).findLastIndex(item => item.mode === 'write')
+  return writer < 0 ? (step.reviewRequired ? flow.index : 0) : writer
+}
+
+export function retainSession(flow) {
+  return !flow || flow.index === 0 || flow.steps[flow.index].mode === 'write' || !!flow.steps[flow.index].reviewRequired ||
+    flow.steps.some(step => step.onFailure === flow.index)
+}
 
 // These decisions use the frozen run and its current receipt. Dispatch still
 // rechecks live grants, bindings and the exact thread before writing a successor.

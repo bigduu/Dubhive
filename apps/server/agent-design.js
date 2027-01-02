@@ -3,10 +3,11 @@ import { check, current, field, id, now } from './data.js'
 import { selectHarness } from './harnesses.js'
 import { runtimeOnline, runtimeSeen } from './storage/runtime.js'
 import { threadFor } from './threads.js'
+import { chatJobId } from './job-kind.js'
 
 // A first agent has no bot yet. Use a private, disposable ACP turn directly
 // on the selected runtime, with no conversation, ticket or tool grants.
-export function agentDesign(db, store, access, paused) {
+export function agentDesign(db, store, allowed, paused) {
   function target(p, actor, runtimeId, harnessId) {
     let deviceId = runtimeId, receipt
     if (p === WORKSPACE_SCOPE) {
@@ -15,7 +16,7 @@ export function agentDesign(db, store, access, paused) {
       deviceId = store.resources.binding(runtimeId)
       receipt = receipts[0]
     } else {
-      check(access.allowed(actor,p,'manage'), '需要项目管理权限。', 403)
+      check(allowed(actor,p,'manage'), '需要项目管理权限。', 403)
     }
     const device = store.get(p,'device',deviceId)
     check(!device.revoked && !device.botOnly && !device.git, '运行时不可用。', 409)
@@ -42,7 +43,7 @@ export function agentDesign(db, store, access, paused) {
       '用户希望创建的角色：' + JSON.stringify(goal),
     ].join('\n')
     const key = id()
-    const turn = { id:'chat-'+key, actor, ticketId:key, botId:key, botRevision:1, generation:1, ...selected,
+    const turn = { id:chatJobId(key), actor, ticketId:key, botId:key, botRevision:1, generation:1, ...selected,
       design:{runtimeId,...(modelId && {modelId})}, prompt, skills:[], mcp:[], nativeSessions:true, sessions:true,
       createdAt:now(), status:'queued' }
     turn.thread = threadFor(turn)

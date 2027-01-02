@@ -1,3 +1,4 @@
+import { runtimeRegistry } from './runtime-registry.js'
 import { workspaceExecution } from './workspace-execution.js'
 import { openDatabase } from './storage/database.js'
 import { homedir } from 'node:os'
@@ -13,6 +14,7 @@ import { check } from './data.js'
 import { records } from './storage/records.js'
 import { createLibrary } from './library.js'
 import { runtimePool } from './runtime-pool.js'
+import { createProjectSkills } from './project-skills.js'
 import { createCatalog } from './catalog.js'
 import { createColumns } from './columns.js'
 import { createOrder } from './order.js'
@@ -64,7 +66,7 @@ export function createServer({
   // Capture loss of the last access path in the same transaction as the
   // change. A quick removal and re-grant between polls must not revive work.
   const access = createAccess(db, () => {
-    catalog.invalidatePairings()
+    registry.invalidatePairings()
     library.invalidate()
     views.unshareDeparted()
     work.recheck()
@@ -77,8 +79,10 @@ export function createServer({
   const { store, snapshot:executionSnapshot } = workspaceExecution(db,records(db))
   const drafts = ticketDrafts(db, access, store)
   const personalAgents = agentDrafts(db, access, store)
-  const catalog = createCatalog(db, store, access)
-  const workflows = createWorkflows(store, db)
+  const registry = runtimeRegistry(db, store, access.allowed)
+  const skills = createProjectSkills(db, store)
+  const catalog = createCatalog(db, store, access, skills.snapshot)
+  const { snapshot:workflowSnapshot, command:workflowCommand, ...workflows } = createWorkflows(store, db, access.authorize)
   const rules = automationStore(db)
   const artifacts = createArtifacts(db, store, access)
   const layout = createColumns(store, access)
@@ -86,7 +90,7 @@ export function createServer({
   const notifications = createNotifications(db, store, access, rules)
 
   const tickets = ticketContexts(db,store,access,work.transfer,layout,rules)
-  const policy = executionPolicy(db,store)
+  const { capacity, configure:configureCapacity, limit } = executionPolicy(db,store)
   const chats = createChats(db, store, access, work.chats)
   const order = createOrder(store, work.order)
   const events = projectEvents(access, progressReader(db))
@@ -97,25 +101,26 @@ export function createServer({
     chats.recheck(project)
     automations.recheck(project)
   }
-  const library = createLibrary(db, store, access, catalog, recheck)
-  const search = workspaceSearch(db,library)
+  const library = createLibrary(db, store, access, { pair:registry.pair, saveSkill:skills.save }, recheck)
+  const search = workspaceSearch(db,library.snapshot)
   const statistics = usageIndex(db)
   const repos = repositories(store,access,rules,db)
   const links = createConnections(db, store, access, rules, {
     createTicket:work.createTicket, signal:automations.signal, enablePublishing:repos.enable,
   })
-  const pool = runtimePool(db,store,policy,chats)
+  const pool = runtimePool(db, store, limit(chats.client))
 
   const addresses = {}
   const board = createBoard(db, {
-    access, preferences, executionSnapshot, store, catalog, library, views, work:work.board, layout, order,
-    automations, notifications, artifacts, statistics, chats, links, workflows, rules, policy, repos, cli, manager,
+    access, preferences, executionSnapshot, store, catalog, directorySnapshot:library.snapshot, views, work:work.board, layout, order,
+    automations, notifications, artifacts, statistics, chats:chats.board, links, workflowSnapshot, rules, capacity, repos, cli, manager,
   })
-  const scoped = scopedCommands({ chats, catalog, repos, recheck, links, automations, policy,
-    artifacts, workflows, store, layout, order, ticketCommand:work.command, recheckWork:work.recheck, library, addresses })
+  const scoped = scopedCommands({ chatCommand:chats.command, projectDocument:catalog.projectDocument,
+    repos, recheck, links, automations, configureCapacity, artifacts, workflowCommand, store, layout, order,
+    ticketCommand:work.command, recheckWork:work.recheck, projectResource:library.projectCommand, addresses })
   const member = memberCommands({ access, search, personalAgents, drafts, preferences, tickets,
-    library, catalog, addresses, editTicket:work.editTicket, subscription:work.subscription, store, notifications, views, scoped })
-  const client = clientCommands({ catalog, library, pool, repos, automations, recheck })
+    resourceCommand:library.command, catalog, addresses, editTicket:work.editTicket, subscription:work.subscription, store, notifications, views, scoped })
+  const client = clientCommands({ registry, registered:library.registered, pool, repos, tick:automations.tick, recheck })
   const execute = commandTransaction(db, automations, events)
   const listen = httpListeners({ access, tickets, artifacts, board, events, links, automations,
     execute, member, client, addresses, web, manager, cli })

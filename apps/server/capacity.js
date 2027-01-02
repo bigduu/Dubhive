@@ -16,7 +16,7 @@ export function executionPolicy(db,store) {
     const {max} = capacity(p)
     return max!==null && queue.active(p)>=max
   }
-  function client(run,op,auth,input,event) {
+  const limit = run => (op,auth,input,event) => {
     const {project:p,device} = auth
     if (op==='start' && typeof input.id==='string') {
       const task=queue.task(p,input.id,device.id)
@@ -35,5 +35,5 @@ export function executionPolicy(db,store) {
     }
     return result
   }
-  return {capacity,configure,client}
+  return {capacity,configure,limit}
 }

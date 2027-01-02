@@ -1,25 +1,23 @@
 import { grantStore } from './storage/grant.js'
 import { eligibleMember, memberByName } from './storage/workspace-use.js'
 import { check, current, id, now } from './data.js'
-import { isDeepStrictEqual } from 'node:util'
-import { defineBot } from './agent-definition.js'
-import { skillContent, validatePins } from './project-skills.js'
+import { agentLibrary } from './agent-library.js'
+import { skillContent } from './project-skills.js'
 import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { directory } from './workspace-directory.js'
 import { workspaceGrants } from './workspace-grants.js'
 
-// Compare server-validated values only. The member list denotes a set.
-function recipe({avatar,starters,revision,updatedAt,workspaceShared,allowChat,chatRevision,sharingRevision,access,...config}) {
-  return {...config,access:{...access,memberIds:[...access.memberIds].sort()}}
-}
-
 // Project entities are execution handles. A workspace command can be completed
 // with zero projects; a grant consults only its destination's current policy.
-export function createLibrary(db, store, access, catalog, recheck) {
+export function createLibrary(db, store, access, { pair, saveSkill:saveProjectSkill }, recheck) {
   const resources=store.resources
   const manager=(user,p)=>typeof p==='string' && p!==WORKSPACE_SCOPE && access.allowed(user,p,'manage')
   const grants=grantStore(db)
   const rules=workspaceGrants(db,store,grants,recheck)
+  const agents=agentLibrary(db, store, {
+    allowed:access.allowed,
+    eligible:key=>eligibleMember(db,key), byResource:grants.byResource, revokeAll:rules.revokeAll, recheck,
+  })
 
   function own(user,key,kind) {
     const row=resources.read(key)
@@ -42,66 +40,18 @@ export function createLibrary(db, store, access, catalog, recheck) {
     return skill
   }
 
-  // A cosmetic change must never restart a running agent or revoke project grants.
-  const profile = ({avatar,starters}) => ({avatar,starters})
-  function updateProfiles(links,bot) {
-    for (const link of links) {
-      const existing = store.get(link.target,'bot',link.direct ? link.resource : link.id)
-      store.put(link.target,'bot',{...existing,...profile(bot),...(link.direct && {sharingRevision:bot.sharingRevision})})
+  // A discovery request belongs to the physical runtime. Mirror only the
+  // request metadata to a direct project handle, never another grant's tools.
+  function requestRefresh(row, project, projection) {
+    const d = row.body
+    check(!d.revoked && d.supportsRefresh && d.harnesses,'请更新 Client 并启用自动发现。',409)
+    if (!d.refreshId) {
+      check(!d.refreshRequestedAt || Date.now()-Date.parse(d.refreshRequestedAt)>=30000,'刚刚请求过重新发现，请稍后重试。',429)
+      const request = { refreshId:id(), refreshRequestedAt:now() }
+      resources.save('runtime',row.owner,{...d,...request})
+      if (projection) store.put(project,'device',{...projection,...request})
     }
-  }
-
-  function saveBot(user,data,event) {
-    const prior=data.id==null ? null : own(user,data.id,'bot').body
-    // A sharing change does not invalidate recipe pins, but it must still
-    // serialize with concurrent edits (including an off/on round trip).
-    const sharingRevision=prior?.sharingRevision ?? 0
-    if (prior) current(sharingRevision,data.sharingRevision ?? 0)
-    const {device,receipts,skill}=resources.use.bind(user.id,data)
-    const members={allowed:key=>eligibleMember(db,key)}
-    const bot=defineBot(members,{user},prior,data,device,pins=>validatePins(pins,pin=>{
-      const doc=skill(pin)
-      const version=doc.versions.find(v=>v.revision===pin.revision)
-      check(version,'找不到指定的 Skill 版本。',409)
-      return {id:doc.id,...version}
-    }))
-    bot.ownerId=user.id
-    bot.workspaceShared=data.workspaceShared===undefined ? prior?.workspaceShared ?? false : data.workspaceShared
-    check(typeof bot.workspaceShared==='boolean','请选择是否允许工作空间成员使用。')
-    bot.allowChat=data.allowChat===undefined ? prior?.allowChat ?? false : data.allowChat
-    check(typeof bot.allowChat==='boolean','请选择是否允许个人对话。')
-    if (receipts.length) {
-      check(!bot.workspaceShared && !bot.allowChat,'使用他人授权资源的智能体仅限本人调用。',403)
-      bot.access={mode:'private',memberIds:[]}
-      bot.useReceipts=receipts.sort()
-    }
-    if (bot.workspaceShared || bot.allowChat) {
-      check(bot.access.mode!=='private','仅自己可用的智能体不能共享到工作空间。')
-      check(device?.sharedProjects,'请先绑定支持隔离工作目录的 Client。',409)
-    }
-    const chatChanged=prior && bot.allowChat !== (prior.allowChat ?? false)
-    bot.chatRevision=(prior?.chatRevision ?? 0)+(chatChanged ? 1 : 0)
-    const profileChanged=prior && !isDeepStrictEqual(profile(bot),profile(prior))
-    const changed=profileChanged || chatChanged || (prior && bot.workspaceShared !== (prior.workspaceShared ?? false))
-    bot.sharingRevision=sharingRevision+(changed ? 1 : 0)
-    if (prior) {
-      const links=grants.byResource(bot.id)
-      if (isDeepStrictEqual(recipe(prior),recipe(bot))) {
-        if (!changed) return prior
-        bot.revision=prior.revision
-        if (profileChanged) updateProfiles(links,bot)
-        // Project aliases have independent invocation policies. Re-check
-        // inherited workflows immediately without invalidating those aliases.
-        event.projects=links.map(link=>link.target)
-      } else event.projects=rules.revokeAll(links)
-    }
-    resources.save('bot',user.id,bot)
-    if (bot.workspaceShared || prior?.workspaceShared || bot.allowChat || prior?.allowChat) event.project=WORKSPACE_SCOPE
-    if (prior) {
-      recheck(WORKSPACE_SCOPE)
-      if (bot.revision===prior.revision) for (const p of event.projects) recheck(p)
-    }
-    return bot
+    return {ok:true}
   }
 
   function disable(device,event) {
@@ -114,7 +64,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
 
   function command(user,action,data,event,origin) {
     check(user,'请先登录。',401)
-    check(!user.guest,'访客只能查看已获授权的项目。',403)
+    check(!user.guest && eligibleMember(db,user.id),'当前账号不能管理工作空间资源。',403)
     // A personal agent can be shared before either member joins a project.
     // Resolve only a known workspace name, never a prefix or a project roster.
     if (action==='member') {
@@ -123,7 +73,7 @@ export function createLibrary(db, store, access, catalog, recheck) {
       const member=memberByName(db,name,user.id)
       return {member}
     }
-    if (action==='pair') return catalog.pair(user,origin)
+    if (action==='pair') return pair(user,origin)
     const device=/^devices\/([^/]+)\/(refresh|revoke)$/.exec(action)
     const row=device && own(user,device[1],'runtime')
     const g=action==='revoke' && typeof data.grantId==='string' && grants.get(data.grantId)
@@ -151,16 +101,13 @@ export function createLibrary(db, store, access, catalog, recheck) {
         return {ok:true}
       }
       if (action==='skills') return saveSkill(user,data)
-      if (action==='bots') return saveBot(user,data,event)
+      if (action==='bots') {
+        const prior=data.id==null ? null : own(user,data.id,'bot').body
+        return agents.saveWorkspace(user,prior,data,event)
+      }
       if (device) {
         if (device[2]==='revoke') return disable(row,event)
-        const d=row.body
-        check(d.supportsRefresh && d.harnesses,'请更新 Client 并启用自动发现。',409)
-        if (!d.refreshId) {
-          check(!d.refreshRequestedAt || Date.now()-Date.parse(d.refreshRequestedAt)>=30000,'刚刚请求过重新发现，请稍后重试。',429)
-          resources.save('runtime',user.id,{...d,refreshId:id(),refreshRequestedAt:now()})
-        }
-        return {ok:true}
+        return requestRefresh(row)
       }
       check(false,'操作不存在。',404)
     }
@@ -172,50 +119,38 @@ export function createLibrary(db, store, access, catalog, recheck) {
   function projectCommand(scope,path,data,origin,event) {
     const p=scope.projectId, user=scope.user
     const device=/^devices\/([^/]+)\/(refresh|revoke)$/.exec(path)
-    const key=device?.[1] ?? (['bots','skills'].includes(path) && data.id)
-    const r=key && resources.read(key)
-    if (r) {
-      check(scope.permissions.includes('manage'),'缺少此项目的操作权限。',403)
-      if (device) {
-        const projection=store.get(p,'device',key)
-        if (projection.revoked && device[2]==='revoke') return {ok:true}
-        check(!projection.revoked,'该运行时已停用。',409)
-      }
+    check(device || ['bots','skills','pair'].includes(path),'此操作不存在。',404)
+    check(p!==WORKSPACE_SCOPE,'只能在项目中管理此授权。',403)
+    access.authorize(scope,'manage')
+    if (path==='pair') return pair(user,origin,p,scope.profile.name)
+
+    const key=device?.[1] ?? data.id
+    const resource=key && resources.read(key)
+    const projection=device && store.get(p,'device',key)
+    if (projection?.revoked) {
+      check(device[2]==='revoke','该运行时已停用。',409)
+      return {ok:true}
+    }
+    if (resource) {
       check(grants.byResource(key).some(g=>g.target===p && g.direct),'此项目找不到该资源。',404)
-      check(r.owner===user.id,'请由工作空间资源所有者编辑。',403)
-      if (device?.[2]==='revoke') check(!grants.byDevice(key).some(g=>g.target!==p),
-        '运行时正在跨项目使用，请在工作空间中管理授权。',409)
+      check(resource.owner===user.id,'请由工作空间资源所有者编辑。',403)
     }
-    const prior = path==='bots' && r && store.get(p,'bot',key)
-    if (prior) current(prior.sharingRevision ?? 0,data.sharingRevision ?? 0)
-    const saved=catalog.manage(scope,path,data,origin)
-    if (path==='bots') {
-      if (prior && !isDeepStrictEqual(profile(prior),profile(saved)) && isDeepStrictEqual(recipe(prior),recipe(saved))) {
-        const links=grants.byResource(saved.id)
-        const changes={...profile(saved),sharingRevision:(r.body.sharingRevision ?? 0)+1}
-        store.put(p,'bot',{...prior,...changes})
-        resources.save('bot',user.id,{...r.body,...changes})
-        updateProfiles(links.filter(g=>!g.direct),saved)
-        event.projects=links.map(link=>link.target)
-        return {...prior,...changes}
-      }
-      resources.attach(user.id,p,'bot',saved,saved.deviceId)
-      recheck(WORKSPACE_SCOPE)
-      event.projects=rules.revokeAll(grants.byResource(saved.id).filter(g=>!g.direct))
-    }
+    if (path==='bots') return agents.saveProject(scope,resource?.body,data,event)
     if (path==='skills') {
-      const latest=resources.read(saved?.id)
+      const saved=saveProjectSkill(p,user,data)
       check(saved,'此项目找不到该资源。',404)
-      if (!latest || latest.body.revision<saved.revision) resources.attach(user.id,p,'skill',saved)
+      if (!resource || resource.body.revision<saved.revision) resources.attach(user.id,p,'skill',saved)
+      return saved
     }
-    if (device) {
-      check(r && r.kind==='runtime','共享运行时请在工作空间管理。',403)
-      if (device[2]==='revoke') return disable(r,event)
-      const {refreshId,refreshRequestedAt}=store.get(p,'device',key)
-      resources.save('runtime',r.owner,{...r.body,refreshId,refreshRequestedAt})
+    check(resource?.kind==='runtime' && !projection.shared,'共享运行时请在工作空间管理。',403)
+    if (device[2]==='revoke') {
+      check(!grants.byDevice(key).some(g=>g.target!==p),'运行时正在跨项目使用，请在工作空间中管理授权。',409)
+      return disable(resource,event)
     }
-    return saved
+    check(Object.keys(data).every(k=>k==='operationId'),'重新发现不接受任何参数。')
+    return store.once(p,user.id,path,data,()=>requestRefresh(resource,p,projection))
   }
+
   function invalidate() {
     resources.use.invalidate()
     const dead=grants.revokedOwner()

@@ -9,7 +9,7 @@ import { tableEdit, tableUndo } from './table.js'
 // Read the actor inside the transaction. A caller can select a target, never
 // an identity or an inherited project grant.
 export function memberCommands({ access, search, personalAgents, drafts, preferences, tickets,
-  library, catalog, addresses, editTicket, subscription, store, notifications, views, scoped }) {
+  resourceCommand, catalog, addresses, editTicket, subscription, store, notifications, views, scoped }) {
   return function memberCommand(req, path, body, origin, event) {
     if (path==='/api/search') return search(access.snapshot(req),body.query)
     const user = access.current(req)
@@ -23,7 +23,7 @@ export function memberCommands({ access, search, personalAgents, drafts, prefere
     if (moving) return tickets.move(user,moving[1],body,event)
     const resource = /^\/api\/library\/(grant|revoke|use|unuse|member|pair|skills|bots|devices\/[^/]+\/(?:refresh|revoke))$/.exec(path)
     if (resource) {
-      const result=library.command(user,resource[1],body,event,origin)
+      const result=resourceCommand(user,resource[1],body,event,origin)
       return resource[1] === 'pair' ? completePairing(result, origin, addresses) : result
     }
     const sharedDoc = /^\/api\/workspace\/(knowledge(?:\/(?:folders|restore|history|discussion|comment))?)$/.exec(path)
@@ -44,20 +44,21 @@ export function memberCommands({ access, search, personalAgents, drafts, prefere
   }
 }
 
-export function scopedCommands({ chats, catalog, repos, recheck, links, automations, policy,
-  artifacts, workflows, store, layout, order, ticketCommand, recheckWork, library, addresses }) {
+export function scopedCommands({ chatCommand, projectDocument, repos, recheck, links, automations, configureCapacity,
+  artifacts, workflowCommand, store, layout, order, ticketCommand, recheckWork, projectResource, addresses }) {
   return function scopedCommand(scope, route, body, origin, event) {
     const p = scope.projectId
     if (route.startsWith('collaboration/')) {
       Object.assign(event,{ project:p, action:route })
-      return chats.collaboration.command(scope,route,body)
+      return chatCommand(scope, route, body)
     }
-    if (route === 'knowledge/history' || route === 'knowledge/discussion') return catalog.manage(scope,route,body,origin)
+    if (route === 'knowledge/history' || route === 'knowledge/discussion') return projectDocument(scope,route,body)
     if (route.startsWith('chats/')) {
       if (route === 'chats/ticket') Object.assign(event, { project:p, action:'tickets' })
-      return chats.command(scope, route, body)
+      return chatCommand(scope, route, body)
     }
     Object.assign(event, { project: p, action: route })
+    if (route === 'knowledge' || route.startsWith('knowledge/')) return projectDocument(scope,route,body)
     if (route === 'repositories') {
       const repo=repos.save(scope,body)
       recheck(p)
@@ -66,11 +67,11 @@ export function scopedCommands({ chats, catalog, repos, recheck, links, automati
     if (route === 'repositories/retry') return repos.retry(scope,body)
     if (route === 'connections') return links.command(scope,body)
     if (route === 'automations' || route.startsWith('automations/')) return automations.command(scope, route, body, links.bind)
-    if (route === 'capacity') return policy.configure(scope,body)
+    if (route === 'capacity') return configureCapacity(scope,body)
     const upload = /^tickets\/([^/]+)\/artifacts$/.exec(route)
     if (upload) return artifacts.upload(scope, upload[1], body)
     if (route === 'workflows' || route.startsWith('workflows/')) {
-      const result = workflows.command(scope, route, body)
+      const result = workflowCommand(scope, route, body)
       if (route === 'workflows') {
         recheckWork(p === WORKSPACE_SCOPE ? null : p)
         automations.recheck(p === WORKSPACE_SCOPE ? null : p)
@@ -86,7 +87,7 @@ export function scopedCommands({ chats, catalog, repos, recheck, links, automati
       if (route === 'tickets/intake' && body.paused === false) automations.tick(p)
       return ticketCommand(scope, route, body)
     }
-    const result = library.projectCommand(scope, route, body, origin, event)
+    const result = projectResource(scope, route, body, origin, event)
     if (route === 'pair') return completePairing(result, origin, addresses)
     if (route === 'bots' || route.endsWith('/revoke')) {
       recheck(p)

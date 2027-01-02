@@ -1,3 +1,4 @@
+import { projectPins, directSkill } from './storage/grant.js'
 import { addVersion, hasSkill, projectVersion, projectVersions, workspaceVersion } from './storage/skill.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, distinct, field, id, list, now } from './data.js'
@@ -68,10 +69,14 @@ export function createProjectSkills(db, store) {
     return { id: key, revision }
   }
 
-  function save(project, user, data, beforeWrite) {
+  function save(project, user, data) {
+    check(!projectPins(db,project).has(data.id),'共享 Skill 为固定版本，请在工作空间维护。',403)
     // Store just the immutable pointer for a replay, not a second copy of the history.
     const write = () => {
-      beforeWrite?.()
+      if (typeof data.id === 'string') {
+        const resource = directSkill(db,project,data.id)
+        if (resource) current(resource.revision,data.revision)
+      }
       return append(project, data)
     }
     const ref = data.operationId === undefined ? write() : store.once(project, user.id, 'skills', data, write)

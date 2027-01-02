@@ -1,6 +1,12 @@
 import { check, current, distinct, field, list } from './data.js'
 import { HARNESS_IDS, isHarnessEntry, publicHarness, readyHarness } from '../../packages/harness-wire.js'
 
+export function mcpTools(values) {
+  const names = list(values, '工具', 128).map(value => field(value, '工具名称', 160))
+  check(names.length > 0, 'MCP 需要声明已授权工具。')
+  return distinct(names, '工具').sort()
+}
+
 // Commands and launch arguments belong to the local profile, never the project.
 export function inventory(data, device) {
   const { defaultHarnessId } = data

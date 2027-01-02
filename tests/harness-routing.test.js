@@ -119,7 +119,8 @@ test('agent descriptions survive legacy edits and planning metadata never reache
   expect(edited).toMatchObject({ id: bot.id, revision: 2, description, mcp: bot.mcp, deviceId: bot.deviceId })
   await d.bind('codex', { ...bot, description: '覆盖' }, 409)
   const current = await d.bind('codex', { id: edited.id, revision: edited.revision, mcp })
-  expect(current).toMatchObject({ revision: 3, description })
+  // Omitting the description preserves it and leaves the execution binding unchanged.
+  expect(current).toEqual(edited)
   const flow = await f.plan([current])
   const startDate = '2028-07-01', labels = ['绝密标签']
   const parent = await f.post('tickets', { title: '父工单标题', description: '父工单内容' })

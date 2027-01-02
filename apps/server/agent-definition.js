@@ -1,12 +1,6 @@
 import { invocationPolicy } from './bot-access.js'
-import { selectHarness } from './harnesses.js'
+import { mcpTools, selectHarness } from './harnesses.js'
 import { check, current, distinct, field, id, list, now } from './data.js'
-
-export function mcpTools(values) {
-  const names = list(values, '工具', 128).map(value => field(value, '工具名称', 160))
-  check(names.length > 0, 'MCP 需要声明已授权工具。')
-  return distinct(names, '工具').sort()
-}
 
 function authorizedResources(device, data) {
   const skills = list(data.skills ?? [], 'Skill', 16).map(s => {

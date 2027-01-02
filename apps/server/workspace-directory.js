@@ -2,15 +2,11 @@ import { agentActivity, ownedResources, listedMember, visibleGrants, skillSummar
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { runtimeOnline, runtimePresence, runtimeSeen } from './storage/runtime.js'
 import { canInvoke, canChat } from './bot-access.js'
+import { sharingPolicy } from './workspace-grants.js'
 
-export function describe(resource, read) {
+function describe(resource, read) {
   const {kind,body:r}=resource
-  const d=kind==='runtime' ? r : read(r.deviceId)?.body
-  // A pre-pool Client may still use its explicitly approved direct binding.
-  const localOnly = !!d && kind!=='runtime' && !d.sharedProjects
-  const reason = !d && kind!=='skill' ? '请先绑定工作空间运行时。' :
-    d?.revoked ? '运行时已停用。' : localOnly ? '' :
-    d && !d.sharedProjects ? '请先连接支持会话隔离的新版 Client。' : ''
+  const { device:d, localOnly, problem }=sharingPolicy(resource,read)
   const item={id:r.id,kind,resourceId:resource.id,name:r.name,ownerId:resource.owner,
     revision:r.revision ?? 1,projectId:null,canEdit:true,imported:false,
     ...(d && {deviceId:d.id,deviceName:d.name,harness:d.harness,online:d.online})}
@@ -24,10 +20,6 @@ export function describe(resource, read) {
     skills:[...(r.projectSkills??[]).map(s=>read(s.id)?.body.versions?.find(v=>v.revision===s.revision)?.name),
       ...(r.skills??[]).map(s=>d?.skills.find(m=>m.id===s.id)?.name)].filter(Boolean),
     mcp:(r.mcp??[]).map(m=>d?.mcp.find(x=>x.id===m.id)?.name).filter(Boolean)})
-  const dependent = kind==='bot' && (r.missingBinding || read(r.deviceId)?.owner!==resource.owner ||
-    r.projectSkills?.some(pin=>read(pin.id)?.owner!==resource.owner))
-  const problem = r.useReceipts ? '使用他人授权的资源，仅限本人使用，不能再授权。' :
-    reason || (dependent ? '请先选择自己管理的运行时和 Skill。' : '')
   return {...item,...(localOnly && {localOnly:true}),canShare:!problem,...(problem && {problem})}
 }
 

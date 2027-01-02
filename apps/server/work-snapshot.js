@@ -1,5 +1,5 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
-import { returnStep } from './threads.js'
+import { returnStep } from './workflow-run.js'
 import { canInvoke } from './bot-access.js'
 
 export function publicAssignment(p, { prompt, claimId, actor, sessions, nativeSessions, sessionId, ...visible }) {

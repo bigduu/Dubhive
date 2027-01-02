@@ -1,7 +1,6 @@
 import { check, current, digest, field, now } from './data.js'
 import { threadFor, bindSession } from './threads.js'
 
-export const isRouting = key => typeof key === 'string' && key.startsWith('route-')
 const active = run => run.status === 'queued' || run.status === 'running'
 const accepted = { ok: true }
 

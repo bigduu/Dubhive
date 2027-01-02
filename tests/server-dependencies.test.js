@@ -1,11 +1,15 @@
 import { expect, test } from 'bun:test'
 import { dirname, relative, resolve } from 'node:path'
 
-test('server modules have no import cycles and only composition roots assemble work services', async () => {
+test('server modules have no import cycles and only composition roots assemble business services', async () => {
   const root = resolve(import.meta.dir, '../apps/server')
   const scanner = new Bun.Transpiler({ loader:'js' })
   const owners = new Map([
-    ['work.js', 'index.js'], ['automations.js', 'index.js'],
+    ...['work', 'automations', 'workflows', 'library', 'catalog', 'chats', 'runtime-pool', 'runtime-registry', 'capacity']
+      .map(name => [name + '.js', 'index.js']),
+    ['agent-library.js','library.js'], ['workflow-definition.js','workflows.js'], ['workflow-bindings.js','workflows.js'],
+    ['chat-client.js','chats.js'], ['chat-turns.js','chats.js'], ['agent-design.js','chats.js'],
+    ['assignment-client.js','work.js'], ['routing-client.js','routing.js'],
     ['ticket-commands.js', 'work.js'], ['routing.js', 'work.js'], ['dispatch.js', 'work.js'],
   ])
   const graph = new Map()
