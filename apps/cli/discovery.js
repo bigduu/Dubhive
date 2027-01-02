@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { qoderAccess } from './official-npm.js';
 import { installedOfficial, needsLogin } from './official-agents.js';
 import { probeAcp } from '../../packages/acp/index.js';
 import { isolationFor, providers, supportsSessionMcp } from '../../packages/acp/providers.js';
@@ -141,7 +142,11 @@ async function discover({ find, file, desktop, temp, searchPath }, options) {
         const {login,bin,...managed} = await installedOfficial(id,record,options.setupSignal ?? AbortSignal.timeout(30000));
         if (await needsLogin(id,managed.accountRoot)) return inactive('login_required');
         if (bin) managed.searchPath = [bin,searchPath].join(delimiter);
-        return await probe({id,...managed},true);
+        const client = {id,...managed};
+        const row = await probe(client,true);
+        if (id==='qoder' && row.status==='ready' && !await qoderAccess(client,searchPath,options.setupSignal))
+          return inactive('no_models');
+        return row;
       } catch (error) {
         options.onManagedFailure?.(error.code ?? 'conflict');
         return inactive('unavailable');

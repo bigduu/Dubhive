@@ -1,8 +1,10 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { chmod, lstat, mkdir, readFile, readdir, rename } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
-import { privateDirectory } from '../../packages/acp/session-home.js';
+import { privateDirectory, sessionHome } from '../../packages/acp/session-home.js';
 import { download, verify } from './official-files.js';
 import pins from './official-npm-lock.json';
 
@@ -117,4 +119,16 @@ export async function npmLauncher({pluginId, directory, install, signal}) {
   const result = launcher(pluginId, join(directory, 'node_modules'));
   if (install) await chmod(result.command, 0o700);
   return result;
+}
+
+// Qoder may authenticate and accept session/new with no models. Only its
+// explicit account denial means no access. Never publish CLI output.
+export async function qoderAccess(client,searchPath,signal) {
+  const home = await sessionHome(client,searchPath);
+  try {
+    const {stdout,stderr} = await promisify(execFile)(client.command,['--list-models'],{
+      cwd:home.env.HOME,env:home.env,timeout:25000,signal,maxBuffer:65536,
+    });
+    return !/no models available for your account/i.test(stdout+'\n'+stderr);
+  } finally { await home.close(); }
 }

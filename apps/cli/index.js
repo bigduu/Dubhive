@@ -60,7 +60,7 @@ async function pairingCode() {
 }
 
 function showHarnesses(entries) {
-  const names = { ready: '就绪', missing: '未发现', unavailable: '不可用', missing_adapter: '缺少 ACP 适配器', login_required: '需登录' };
+  const names = { ready: '就绪', missing: '未发现', unavailable: '不可用', missing_adapter: '缺少 ACP 适配器', login_required: '需登录', no_models: '账号无可用模型' };
   for (const row of entries) {
     const caps = row.capabilities;
     const features = [caps?.model && '模型选择', caps?.resume && '原生续接', row.supportsMcp && 'MCP',

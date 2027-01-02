@@ -62,6 +62,7 @@ const plugins = {
       delete env.ZCODE_STORAGE_DIR;
     },
     environment(env,client) {
+      if (client.credentialFile) env.ZCODE_CREDENTIAL_SECRET_FILE = client.credentialFile;
       if (client.zcodeExecutable) Object.assign(env,{ZCODE_BIN:client.zcodeExecutable,
         ZCODE_ACP_MODE:'plan', ZCODE_ACP_RUNTIME:'node', ZCODE_ACP_COMPILE:'0'});
     },

@@ -1,14 +1,18 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { privateDirectory } from '../../packages/acp/session-home.js';
+import { webProviders } from '../../packages/agent-plugins/login.js';
 import { isDeepStrictEqual } from 'node:util';
 import { WORKSPACE_ID } from '../../packages/resource-wire.js';
 import { HARNESS_IDS, MAX_HARNESSES, isHarnessId } from '../../packages/harness-wire.js';
 import { agentRecipes, setupRecipe } from '../../packages/agent-plugins/recipes.js';
 import { uuid } from './repositories.js';
 import { externalLauncher, scan } from './local.js';
-import { installOfficial } from './official-agents.js';
+import { installOfficial, loginOfficial } from './official-agents.js';
 import { managedAgent } from './managed-agent.js';
 
 const fields = ['id', 'pluginId', 'revision', 'action', 'recipeId'];
-const errors = ['unavailable', 'login_required', 'unsupported', 'install_failed', 'conflict', 'missing_dependency', 'offline'];
+const errors = ['unavailable', 'login_required', 'no_models', 'unsupported', 'install_failed', 'conflict', 'missing_dependency', 'offline'];
 const failed = code => ({ status:'failed', code });
 
 export function allowsAgentSetup(profile) {
@@ -86,7 +90,7 @@ export async function preinstallBamboo(journal) {
   try {
     const result = await prepare(journal.home,profile,{pluginId:'bamboo',action:'install'},recipe,AbortSignal.timeout(180000));
     if (result.changes) journal.updateHarnesses(profile,result.changes);
-    if (result.code === 'login_required') return console.log('请运行 dubhive harnesses --login bamboo 配置模型。');
+    if (result.code === 'login_required') return console.log('请在插件页查看 Bamboo 的模型配置指引。');
     if (result.status === 'ready') return;
   } catch {}
   console.warn('Bamboo 预装未完成，已保留设备配对。可在插件页检查并重试。');
@@ -95,8 +99,9 @@ export async function preinstallBamboo(journal) {
 export async function runAgentSetup(journal, profile, task, signal, report, provision = managedAgent) {
   if (!allowsAgentSetup(profile) || !uuid(task?.id) || signal.aborted) return;
   const { id, action, pluginId, revision, recipeId } = task;
+  let link;
   const authorize = async () => {
-    const response = await report({ id, status:'running' });
+    const response = await report({ id, status:'running', ...(link && {link}) });
     if (response?.ok !== true) throw new Error('未确认接入授权。');
     signal.throwIfAborted();
     journal.heartbeat();
@@ -104,8 +109,11 @@ export async function runAgentSetup(journal, profile, task, signal, report, prov
   await authorize();
   const recipe = typeof recipeId === 'string' && setupRecipe(pluginId, recipeId);
   if (!Object.keys(task).every(key => fields.includes(key)) || !isHarnessId(pluginId) || pluginId === 'custom' ||
-      !Number.isSafeInteger(revision) || revision < 1 || !['detect', 'install'].includes(action) ||
-      (!recipe && (recipeId !== undefined || action === 'install'))) {
+      !Number.isSafeInteger(revision) || revision < 1 || !['detect', 'install', 'login'].includes(action) ||
+      (!recipe && (recipeId !== undefined || action !== 'detect')) ||
+      (action==='login' && (!recipe?.builtin || !webProviders.includes(pluginId) ||
+        profile.installations?.[pluginId]?.id !== recipeId ||
+        !profile.harnesses.some(h=>h.id===pluginId && h.status==='login_required')))) {
     return report({ id, ...failed('unsupported') });
   }
   const receipt = journal.claimSetup(id, JSON.stringify([pluginId, revision, action, recipeId]));
@@ -114,23 +122,46 @@ export async function runAgentSetup(journal, profile, task, signal, report, prov
   // Package downloads may outlive a normal heartbeat. Stop the installer on
   // denial or loss of contact and require fresh permission before binding.
   const revoked = new AbortController();
-  const stop = AbortSignal.any([signal, revoked.signal, AbortSignal.timeout(action === 'install' ? 330000 : 90000)]);
+  const stop = AbortSignal.any([signal, revoked.signal, AbortSignal.timeout(action === 'detect' ? 90000 : 330000)]);
   let pending;
   const timer = setInterval(() => {
     if (!pending && !stop.aborted) pending = authorize().catch(() => revoked.abort()).finally(() => { pending = null; });
   }, 6000);
-  let outcome;
+  // A cancelled or late browser callback must never change the live account.
+  let staged, committed = false;
   try {
-    outcome = await prepare(journal.home, profile, task, recipe, stop, provision);
-  } catch (error) {
-    outcome = failed(errors.includes(error?.code) ? error.code : 'unavailable');
+    let outcome, candidate = profile;
+    try {
+      if (action === 'login') {
+        const record = profile.installations[pluginId];
+        const parent = join(record.root,'accounts');
+        await privateDirectory(parent);
+        staged = await mkdtemp(join(parent,pluginId+'-'));
+        const next = {...record,account:basename(staged),accountIdentity:await privateDirectory(staged)};
+        candidate = {...profile,installations:{...profile.installations,[pluginId]:next}};
+        await loginOfficial(journal.home,candidate,pluginId,undefined,undefined,{
+          signal:stop,offer:value=>{ link=value; },
+        });
+      }
+      stop.throwIfAborted();
+      outcome = await prepare(journal.home, candidate, task, recipe, stop, provision);
+    } catch (error) {
+      outcome = failed(errors.includes(error?.code) ? error.code : 'unavailable');
+    } finally {
+      clearInterval(timer);
+      await pending;
+    }
+    if (stop.aborted) return;
+    if (action === 'login' && outcome.status !== 'ready' && outcome.code !== 'no_models') {
+      outcome = failed(outcome.code ?? 'login_required');
+    }
+    const { changes, ...result } = outcome;
+    if (changes) await authorize();
+    stop.throwIfAborted();
+    journal.finishSetup(profile, { id, ...result }, changes);
+    committed = !!changes;
+    await report({ id, ...result });
   } finally {
-    clearInterval(timer);
-    await pending;
+    if (staged && !committed) await rm(staged,{recursive:true,force:true});
   }
-  if (stop.aborted) return;
-  const { changes, ...result } = outcome;
-  if (changes) await authorize();
-  journal.finishSetup(profile, { id, ...result }, changes);
-  await report({ id, ...result });
 }

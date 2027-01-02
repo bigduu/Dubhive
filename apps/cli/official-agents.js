@@ -1,12 +1,14 @@
-import { spawn } from 'node:child_process';
 import { lstat, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { delimiter, join, sep } from 'node:path';
+import { localModel } from '../../packages/acp/local-model.js';
 import { privateDirectory } from '../../packages/acp/session-home.js';
 import { provider } from '../../packages/acp/providers.js';
+import { webProviders } from '../../packages/agent-plugins/login.js';
+import { runLogin } from './browser-login.js';
 import { setupRecipe } from '../../packages/agent-plugins/recipes.js';
 import { bambooLauncher, supportsBamboo } from './official-bamboo.js';
 import { npmLauncher } from './official-npm.js';
-import { zKimiLauncher } from './official-zkimi.js';
+import { zKimiLauncher, zcodeAccountKey } from './official-zkimi.js';
 
 const installers = { bamboo:bambooLauncher, codex:npmLauncher, claude:npmLauncher,
   qoder:npmLauncher, zcode:zKimiLauncher, kimi:zKimiLauncher };
@@ -19,7 +21,7 @@ export function officialSetup(profile) {
   const installed = supported.filter(id => profile.installations?.[id]);
   const models = Object.fromEntries(profile.harnesses.filter(h => installed.includes(h.id) &&
     h.status === 'ready' && h.agent?.models?.length).map(h => [h.id,h.agent.models]));
-  return { supported, installed, models };
+  return { supported, installed, models, web:installed.filter(id=>webProviders.includes(id)) };
 }
 
 async function directory(parent, name) {
@@ -63,16 +65,20 @@ export async function installedOfficial(pluginId,record,signal) {
   const {id,root,accountIdentity} = record;
   if (!supported.includes(pluginId) || !setupRecipe(pluginId,id)?.builtin) fail('unsupported');
   const directory = join(root,'agents',id);
-  const accountRoot = join(root,'accounts',pluginId);
+  const account = record.account ?? pluginId;
+  if (account !== pluginId && !(account.startsWith(pluginId+'-') && /^[a-z]+-[a-zA-Z0-9]{6}$/.test(account))) fail('conflict');
+  const accountRoot = join(root,'accounts',account);
   await privateDirectory(root);
   await privateDirectory(directory);
   if (await privateDirectory(accountRoot) !== accountIdentity) fail('conflict');
   const launcher = await installers[pluginId]({pluginId,directory,install:false,signal});
   if (await privateDirectory(accountRoot) !== accountIdentity) fail('conflict');
-  return {...launcher,accountRoot,accountIdentity};
+  const credentialFile = pluginId === 'zcode' ? await zcodeAccountKey(accountRoot) : undefined;
+  return {...launcher,accountRoot,accountIdentity,...(credentialFile && {credentialFile})};
 }
 
 export async function needsLogin(id,accountRoot) {
+  if (['codex','claude'].includes(id) && await localModel(accountRoot)) return false;
   const dir = join(accountRoot,provider(id).dir);
   const files = {
     bamboo:['config.json'], zcode:['v2/provider_config.json','v2/credentials.json'],
@@ -90,12 +96,12 @@ export async function needsLogin(id,accountRoot) {
   return true;
 }
 
-// Executed only by the person at this terminal. Never accept credentials,
-// command arguments or an authentication URL from the control plane.
-export async function loginOfficial(home, profile, pluginId, baseUrl, model) {
+// The controller only selects a fixed login action. Arguments and endpoints
+// are never obtained from the server, even for a managed installation.
+export async function loginOfficial(home, profile, pluginId, baseUrl, model, browser) {
   const record = profile?.installations?.[pluginId];
   if (!record || record.root !== await realpath(home)) fail('unsupported');
-  const {login,bin,accountRoot} = await installedOfficial(pluginId,record,AbortSignal.timeout(30000));
+  const {login,bin,accountRoot,credentialFile} = await installedOfficial(pluginId,record,browser?.signal ?? AbortSignal.timeout(30000));
   const plugin = provider(pluginId);
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) =>
     /^(LANG|LC_\w+|TERM|TZ|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|SSH_TTY)$/.test(k)));
@@ -118,11 +124,8 @@ export async function loginOfficial(home, profile, pluginId, baseUrl, model) {
   env.XDG_CACHE_HOME = join(accountRoot,'.cache');
   env[plugin.home] = await directory(accountRoot,plugin.dir);
   plugin.isolate?.(env, accountRoot);
-  const status = await new Promise((resolve,reject) => {
-    const proc = spawn(login.command,args,{env,cwd:accountRoot,stdio:'inherit',shell:false});
-    proc.once('error',reject);
-    proc.once('close',resolve);
-  });
+  if (credentialFile) env.ZCODE_CREDENTIAL_SECRET_FILE = credentialFile;
+  const status = await runLogin(pluginId,login.command,args,accountRoot,env,browser);
   if (status !== 0) fail('login_required');
   // Claude can use a system credential store. Require an explicit local
   // sign-in before probing a managed profile, even if a desktop app exists.
