@@ -1,0 +1,140 @@
+import { expect, test } from 'bun:test'
+import { randomUUID as uid } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createServer } from '../apps/server/index.js'
+import { agentRecipes } from '../packages/agent-plugins/recipes.js'
+import pkg from '../plugins/qwen-code/package.json'
+import { connection } from './http.js'
+
+const {manifest,npm,id:recipeId} = agentRecipes[0]
+const pluginId = manifest.id
+const path = 'plugins/clients'
+const list = path+'?pluginId='+pluginId
+const config = {allowMcp:false,allowModel:false,allowNativeProjects:false}
+const primary = {id:'bamboo',name:'Bamboo',status:'missing',supportsMcp:false}
+const offer = {defaultHarnessId:primary.id,harnesses:[primary],sharedProjects:true,agentSetup:true}
+const entry = {id:pluginId,name:manifest.name,pluginVersion:manifest.version,status:'ready',supportsMcp:false}
+
+async function fixture(manual=false) {
+  const home = mkdtempSync(join(tmpdir(),'dubhive-setup-'))
+  const server = createServer({home,port:0,npmFetch:async () => Response.json({...pkg,dist:{integrity:npm.integrity}})})
+  const owner = connection(server)
+  const post = (key,body,status) => owner.request(key,{operationId:uid(),...body},status)
+  await post('setup',{name:'Admin',password:uid()})
+  await post('plugins',manual ? {action:'install',manifest} : {action:'installNpm',manifest,npm})
+  const update = (enabled,revision) => post('plugins',{action:'update',id:pluginId,config,enabled,revision})
+  await update(true,1)
+  const read = () => owner.request(list)
+  const {userId} = await read()
+  async function register(actor=owner,pair='library/pair') {
+    const {code} = await actor.request(pair,{operationId:uid()})
+    const {token,deviceId} = await actor.client('register',{code,name:'Lab',workspace:'private',harness:primary.name,...offer})
+    const {client} = connection(server,token)
+    const poll = async fields => (await client('poll',{...offer,...fields})).setupTask
+    await poll()
+    const request = (action,status=200,extra={}) => post(path,{userId,deviceId,pluginId,revision:2,action,...extra},status)
+    const report = (task,status,expected=200,extra={}) => client('setup',{id:task.id,status,...extra},expected)
+    return {deviceId,poll,request,report}
+  }
+  return {register,read,update,post,owner,server,
+    async [Symbol.asyncDispose]() {await server.stop();rmSync(home,{recursive:true,force:true})}}
+}
+
+test('only the owning workspace admin can schedule on an opted-in physical workspace Client',async () => {
+  await using f = await fixture()
+  const a = await f.register()
+  const p = await f.post('projects',{name:'Private'})
+  const direct = await f.register(f.owner,'projects/'+p.id+'/pair')
+  const login = {name:'Project owner',password:uid()}
+  const member = await f.post('users',login)
+  await f.post('projects/'+p.id+'/grants',{role:'owner',subjectType:'user',subjectId:member.id})
+  const other = connection(f.server)
+  await other.request('login',login)
+  const foreign = await f.register(other)
+  await other.request(list,undefined,403)
+  await other.request(path,{pluginId},403)
+  await f.owner.request(list+'&project='+p.id,undefined,400)
+  await direct.request('detect',403)
+  await foreign.request('detect',403)
+  await a.request('detect',403,{userId:member.id})
+  await a.request('detect',400,{projectId:p.id})
+  await a.request('detect',400,{command:'/bin/sh'})
+  await a.request('detect',409,{revision:1})
+  const {clients} = await f.read()
+  expect(clients).toEqual([{id:a.deviceId,name:'Lab',managed:true,online:true,status:'unknown'}])
+  await a.poll({agentSetup:false})
+  await a.request('detect',403)
+  expect((await f.read()).clients[0].managed).toBe(false)
+})
+
+test('only a fresh missing result can unlock a pinned install, and a receipt is not an inventory',async () => {
+  await using f = await fixture()
+  const a = await f.register(), b = await f.register()
+  await a.request('install',409)
+  const op = {operationId:uid()}
+  const first = await a.request('detect',200,op)
+  expect(first.recipe.id).toBe(recipeId)
+  expect(await a.request('detect',200,op)).toEqual(first)
+  await a.request('detect',409)
+  expect(await b.poll()).toBeUndefined()
+  const task = await a.poll()
+  expect(task).toEqual({id:expect.any(String),pluginId,revision:2,action:'detect',recipeId})
+  await b.report(task,'running',409)
+  await a.report(task,'missing',409)
+  await a.report(task,'running')
+  expect(await a.poll()).toEqual(task)
+  await a.report(task,'running')
+  await a.report(task,'failed',400,{code:'arbitrary text'})
+  await a.report(task,'missing')
+  await a.request('install',400,{package:'untrusted'})
+  await a.request('install')
+  const install = await a.poll()
+  expect(install.action).toBe('install')
+  await a.report(task,'running',409)
+  await a.report(install,'running')
+  await a.report(install,'ready')
+  const view = async () => (await f.read()).clients.find(c=>c.id===a.deviceId)
+  expect((await view()).status).toBe('unknown')
+  expect((await view()).task.status).toBe('running')
+  expect(await a.poll({harnesses:[primary,entry]})).toBeUndefined()
+  expect(await view()).toMatchObject({status:'ready',task:{status:'ready'}})
+  await a.request('install',409)
+})
+
+test('local opt-out, plugin revision and device revocation stop in-flight setup',async () => {
+  await using f = await fixture()
+  const a = await f.register()
+  await a.request('detect')
+  const task = await a.poll()
+  await a.report(task,'running')
+  expect(await a.poll({agentSetup:false})).toBeUndefined()
+  expect(await a.poll()).toBeUndefined()
+  await a.report(task,'ready',409)
+  await a.request('detect')
+  const next = await a.poll()
+  await a.report(next,'running')
+  await f.update(false,2)
+  await f.owner.request(list,undefined,409)
+  await f.update(true,3)
+  expect(await a.poll()).toBeUndefined()
+  await a.report(next,'ready',409)
+  await a.request('detect',200,{revision:4})
+  const last = await a.poll()
+  await f.post('library/devices/'+a.deviceId+'/revoke',{})
+  await a.report(last,'running',403)
+  expect((await f.read()).clients).toEqual([])
+})
+
+test('a pasted copy of a community manifest does not inherit npm installation authority',async () => {
+  await using f = await fixture(true)
+  const a = await f.register()
+  expect((await f.read()).recipe).toBeUndefined()
+  await a.request('detect')
+  const task = await a.poll()
+  expect(task.recipeId).toBeUndefined()
+  await a.report(task,'running')
+  await a.report(task,'missing')
+  await a.request('install',409)
+})

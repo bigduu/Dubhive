@@ -9,12 +9,13 @@ import { tableEdit, tableUndo } from './table.js'
 
 // Read the actor inside the transaction. A caller can select a target, never
 // an identity or an inherited project grant.
-export function memberCommands({ access, search, personalAgents, drafts, preferences, tickets,
+export function memberCommands({ access, setup, search, personalAgents, drafts, preferences, tickets,
   resourceCommand, catalog, addresses, editTicket, subscription, store, notifications, views, scoped }) {
   return function memberCommand(req, path, body, origin, event) {
     if (path==='/api/search') return search(access.snapshot(req),body.query)
     const user = access.current(req)
     check(user, '请先登录。', 401)
+    if (path === '/api/plugins/clients') return setup.request(user,body)
     if (path === '/api/account/agent-drafts') return personalAgents(user,body)
     if (path === '/api/account/ticket-drafts') return drafts(user,body)
     if (path === '/api/account/preferences') return preferences.save(user,body)

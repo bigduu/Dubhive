@@ -1,3 +1,4 @@
+import { pluginSetup } from './plugin-setup.js'
 import { runtimeRegistry } from './runtime-registry.js'
 import { workspaceExecution } from './workspace-execution.js'
 import { openDatabase } from './storage/database.js'
@@ -129,11 +130,12 @@ export function createServer({
       event.refresh = true
     }, release)
   }
-  const member = memberCommands({ access, search, personalAgents, drafts, preferences, tickets,
+  const setup = pluginSetup(db,registry.plugins)
+  const member = memberCommands({ access, setup, search, personalAgents, drafts, preferences, tickets,
     resourceCommand:library.command, catalog, addresses, editTicket:work.editTicket, subscription:work.subscription, store, notifications, views, scoped })
-  const client = clientCommands({ registry, registered:library.registered, pool, repos, tick:automations.tick, recheck })
+  const client = clientCommands({ registry, setup, registered:library.registered, pool, repos, tick:automations.tick, recheck })
   const execute = commandTransaction(db, automations, events)
-  const listen = httpListeners({ access, plugins:registry.plugins, configurePlugins, tickets, artifacts, board, events, links, automations,
+  const listen = httpListeners({ access, setup, plugins:registry.plugins, configurePlugins, tickets, artifacts, board, events, links, automations,
     execute, member, client, addresses, web, manager, cli })
   let server, devices, direct, teamServer
   try {

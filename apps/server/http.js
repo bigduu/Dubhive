@@ -2,7 +2,7 @@ import { check } from './data.js'
 import { httpReads } from './http-reads.js'
 import { teamSignInGuard } from './team-endpoint.js'
 
-const clientPath = /^\/api\/client\/(register|poll|start|progress|report|identity|publication)$/
+const clientPath = /^\/api\/client\/(register|poll|start|progress|report|identity|publication|setup)$/
 const maxJson = 2 * 1024 * 1024
 const login = new Set(['/api/login', '/api/invitations/accept', '/api/account/reset', '/api/account/password'])
 
@@ -41,15 +41,15 @@ function requestTarget(req, server, surface, addresses) {
   return { path, origin, params: url.searchParams, hook, link, action, teamRequest }
 }
 
-export function httpListeners({ access, plugins, configurePlugins, tickets, artifacts, board, events, links, automations,
+export function httpListeners({ access, setup, plugins, configurePlugins, tickets, artifacts, board, events, links, automations,
   execute, member, client, addresses, web, manager, cli }) {
   const signIn = teamSignInGuard()
   const get = httpReads({
-    current: access.current, discoverPlugins:plugins.discover, locate: tickets.location, download: artifacts.download,
+    pluginClients:setup.list, current: access.current, discoverPlugins:plugins.discover, locate: tickets.location, download: artifacts.download,
     snapshot: board, subscribe: events.subscribe, addresses, web, manager, cli,
   })
 
-  async function post(req, server, { path, origin, teamRequest, hook, link, action }) {
+  async function post(req, server, { path, params, origin, teamRequest, hook, link, action }) {
     check(req.method === 'POST' && path.startsWith('/api/'), '请求方式不支持。', 405)
     check(/^application\/json(?:;|$)/i.test(req.headers.get('content-type') ?? ''), '请提交 JSON 数据。', 415)
     const body = await req.json().catch(() => null)
@@ -78,6 +78,7 @@ export function httpListeners({ access, plugins, configurePlugins, tickets, arti
       if (edit) events.notify(edit[1], 'profile-field')
       return handled
     }
+    if (path === '/api/plugins/clients') check(!params.size,'请仅选择工作空间 Client。')
     if (path === '/api/plugins') {
       // Resolve npm outside the SQLite transaction, then recheck the actor in it.
       const release = body.action === 'installNpm' ? await plugins.verify(access.current(req),body) : null

@@ -7,10 +7,11 @@ export function completePairing(result, origin, addresses) {
   return result
 }
 
-export function clientCommands({ registry, registered, pool, repos, tick, recheck }) {
+export function clientCommands({ registry, setup, registered, pool, repos, tick, recheck }) {
   return function clientCommand(action, authorization, body, event) {
     if (action === 'register') return registry.register(body, registered)
     const auth = registry.authenticate(authorization, action)
+    if (action === 'setup') return setup.report(auth,body)
     if (action === 'identity') return { ok:true, deviceId:auth.device.id, projectId:auth.project }
     // A registration project is not the destination of a job receipt.
     // Only the pool may attribute a start, progress update or delivery.
@@ -29,12 +30,14 @@ export function clientCommands({ registry, registered, pool, repos, tick, rechec
     event.projects = [...new Set([...event.projects,...affected])]
     for (const p of event.projects) recheck(p)
     if (changed && original) Object.assign(event, { project: original.project, action })
+    const setupTask = setup.poll(auth,body)
     const result = pool.route(action, auth, body, event)
     if (body.executing || result.job) return result
     if (body.canPublish === true) {
       const publication = repos.nextPublication(auth, original, body)
       if (publication) return { ...result, publication }
     }
+    if (setupTask) return { ...result, setupTask }
     if (body.supportsRefresh === true && auth.device.refreshId) {
       return { ...result, refreshId: auth.device.refreshId }
     }

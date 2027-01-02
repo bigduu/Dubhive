@@ -117,5 +117,5 @@ export function workspacePlugins(db, npmFetch) {
     }
     return view(entries)
   }
-  return {list,inventory,command,discover,verify}
+  return {list,inventory,command,discover,verify,find:id => catalog().get(id)}
 }
