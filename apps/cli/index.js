@@ -9,6 +9,7 @@ import { lockWorkspace, openJournal } from './journal.js';
 import { discoverHarnesses } from './discovery.js';
 import { check, enableDiscovery, label, scan } from './local.js';
 import { daemon, moveDevice, setup } from './service.js';
+import { allowsAgentSetup } from './agent-setup.js';
 import { installService, serviceStatus, uninstallService } from './autostart.js';
 import { readSkill, skills, skillsUsage } from './skills.js';
 import { grantRepository, nativeProjects } from './native-projects.js';
@@ -20,6 +21,8 @@ const usage = [
   'dubhive connect --server URL (--code CODE | --code-stdin) [--pin SHA256] [--foreground | --login-shell]',
   '  可选 --name 设备名 --workspace /absolute/path [--skill ./SKILL.md | --config /absolute/client.json] --bamboo /absolute/bamboo',
   '  默认创建独立工作目录并安装用户登录时自动启动的后台服务。--foreground 仅在当前终端运行。',
+  '  connect 和 setup 可加 --no-agent-setup 禁止从页面检测和安装受支持的智能体程序。',
+  'dubhive harnesses --no-agent-setup | --agent-setup  停止 Client 后关闭或开启页面接入。',
   'dubhive service install [--server HTTPS_URL --pin SHA256] [--login-shell]',
   'dubhive service status',
   'dubhive service uninstall',
@@ -69,6 +72,7 @@ function status(journal, profile) {
   if (profile.projectId === WORKSPACE_ID) console.log('工作空间', profile.server);
   else console.log('登记项目', profile.projectName, profile.projectId, profile.server);
   console.log('执行端', profile.harness.name, label(profile.agent.version) ? profile.agent.version : '');
+  console.log('页面接入智能体', allowsAgentSetup(profile) ? '已开启' : '已关闭');
   if (profile.harnesses) showHarnesses(profile.harnesses);
   else if (profile.harness.capabilities) showHarnesses([{ ...profile.harness, status:'ready', supportsMcp:profile.supportsMcp }]);
   const supportsMcp = profile.harnesses?.some(row => row.supportsMcp) ?? profile.supportsMcp;
@@ -95,7 +99,7 @@ function parse(args, keys, flags = []) {
 
 async function register(journal, args, connect) {
   const keys = ['server', 'code', 'name', 'workspace', 'bamboo', 'config', 'skill', 'pin'];
-  const parsed = parse(args, keys, connect ? ['code-stdin', 'foreground', 'login-shell'] : ['code-stdin']);
+  const parsed = parse(args, keys, ['code-stdin', 'no-agent-setup', ...(connect ? ['foreground', 'login-shell'] : [])]);
   check(parsed.skill === undefined || (parsed.config === undefined && parsed.skill.length === 1),
     '首次登记只能指定一个 --skill，多个 Skill 请先使用 skills import 生成 --config。');
   check(!(parsed.foreground && parsed['login-shell']), '--foreground 已使用当前终端环境。');
@@ -218,6 +222,16 @@ async function main(argv) {
     return;
   }
   if (command === 'harnesses') {
+    if (args.length === 1 && ['--agent-setup', '--no-agent-setup'].includes(args[0])) {
+      const journal = openJournal(home);
+      try {
+        const profile = journal.profile();
+        const agentSetup = args[0] === '--agent-setup';
+        check(profile && allowsAgentSetup({ ...profile, agentSetup:true }), '请先使用自动发现模式登记 Client。');
+        journal.updateHarnesses(profile, { agentSetup });
+        return console.log('页面接入智能体', agentSetup ? '已开启' : '已关闭');
+      } finally { journal.close(); }
+    }
     const { refresh, enable, verify } = parse(args, ['verify'], ['refresh', 'enable']);
     if (enable) {
       check(!refresh && verify === undefined, usage);

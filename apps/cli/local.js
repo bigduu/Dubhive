@@ -2,6 +2,7 @@ import { accessSync, constants, readFileSync, realpathSync, statSync } from 'nod
 import { hostname } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
 import { identifyLauncher, scanLocations } from './discovery.js';
+import { verifyManagedModel } from './managed-agent.js';
 import { configureGit } from './git.js';
 import { provider, supportsSessionMcp } from '../../packages/acp/providers.js';
 import { definePlugin } from '../../packages/agent-plugins/sdk.js';
@@ -101,7 +102,7 @@ export async function gitConfiguration(config, workspace) {
   return git;
 }
 
-function externalLauncher(entry) {
+export function externalLauncher(entry) {
   check(entry && Object.keys(entry).every(k => ['manifest','command','args','isolation','projectAdapter'].includes(k)),
     '外部插件只允许指定清单、本机命令、参数、项目适配器和隔离配置。');
   let manifest;
@@ -140,6 +141,9 @@ export async function configure(options) {
   });
   const git = config.git === undefined ? undefined : await gitConfiguration(config.git, workspace);
   const profile = { name, ...(machine && { machine }), workspace, skills, mcp, ...(git && { git }) };
+  if (!options['no-agent-setup'] && config.harness === undefined && options.bamboo === undefined) {
+    profile.agentSetup = true;
+  }
   const externalOnly = config.harness?.manifest !== undefined;
   if (externalOnly || config.plugins !== undefined) {
     check(config.plugins === undefined || (!options.bamboo && config.harness === undefined),
@@ -178,14 +182,21 @@ function explicit(harness) {
 }
 
 export async function scan(profile, options) {
+  // Only a locally approved executable may be probed. The managed package
+  // includes imported modules beyond the executable recorded at enrollment.
+  const plugins = await Promise.all((profile.plugins ?? []).map(async plugin => {
+    try {
+      verify(plugin.executable, false);
+      if (plugin.managed) await verifyManagedModel(plugin, options?.setupSignal ?? AbortSignal.timeout(15000));
+      return plugin;
+    } catch (error) {
+      if (plugin.managed) options?.onManagedFailure?.(error.code);
+      return { id:plugin.id, name:plugin.name, pluginVersion:plugin.pluginVersion };
+    }
+  }));
   const { rows, searchPath } = await scanLocations(profile.workspace.real, {
     ...options, previousPath: profile.searchPath, gitRoot: profile.git?.root,
-    externalOnly:profile.externalOnly,
-    plugins:profile.plugins?.map(plugin => {
-      // A server-triggered refresh may reprobe only the registered executable.
-      try { verify(plugin.executable, false); return plugin; }
-      catch { return { id:plugin.id, name:plugin.name, pluginVersion:plugin.pluginVersion }; }
-    }),
+    externalOnly:profile.externalOnly, plugins,
   });
   const harnesses = rows.map(row => {
     if (row.id === profile.defaultHarnessId) row.name = profile.harness.name;

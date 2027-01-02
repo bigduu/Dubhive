@@ -13,6 +13,7 @@ import { runCheck } from './check.js';
 import { sourceFiles } from './files.js';
 import { progressReporter } from './progress.js';
 import { authorizedJob, sharedProfile } from './shared.js';
+import { allowsAgentSetup, runAgentSetup } from './agent-setup.js';
 
 async function post(profile, action, body, signal) {
   const { server, token } = profile;
@@ -68,6 +69,7 @@ async function pollServer(journal, profile, stop, executing) {
     ...(publishing && {canPublish:true}),
     sharedProjects: true, sameProjectBindings: true, gitPool: gitPool(entries), nativeProjects,
     ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
+    agentSetup: allowsAgentSetup(profile),
     ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
   }, stop);
   return { ...result, publishing };
@@ -314,7 +316,7 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
     failures = 0;
   }
   async function poll(stop, executing) {
-    const { job, refreshId, publication, publishing } = await pollServer(journal, profile, stop, executing);
+    const { job, refreshId, publication, publishing, setupTask } = await pollServer(journal, profile, stop, executing);
     check(job === null || (job && typeof job === 'object' && !Array.isArray(job)), '轮询回执无效。');
     journal.heartbeat();
     if (!executing && !job && publishing && publication && !stop.aborted) {
@@ -336,6 +338,13 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
     if (!executing && !job && profile.harnesses && !stop.aborted && profile.refreshed !== refreshId &&
         typeof refreshId === 'string' && /^[a-f0-9-]{36}$/.test(refreshId)) {
       journal.updateHarnesses(profile, { ...await discover(profile), refreshed: refreshId });
+    } else if (!executing && !job && !publication && setupTask && !stop.aborted) {
+      try {
+        await runAgentSetup(journal, profile, setupTask, stop, body => post(profile, 'setup', body, stop));
+      } catch (error) {
+        // Expired or withdrawn setup access must not delay normal work.
+        if (error.status !== 409) throw error;
+      }
     }
     return job;
   }

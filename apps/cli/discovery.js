@@ -30,7 +30,7 @@ function within(dir, path) {
   return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep));
 }
 
-function locations(workspace, options) {
+export function locations(workspace, options) {
   const home = real(options.home ?? homedir());
   // Registration has already canonicalized the Git root. Discovery must
   // not open a removable checkout on login. Execution revalidates it.

@@ -49,6 +49,7 @@ export function openJournal(home, readonly = false) {
       'PRAGMA synchronous=FULL;' + repositorySchema + ';' + nativeProjectSchema + ';' +
       'CREATE TABLE IF NOT EXISTS assignment_repositories (id TEXT PRIMARY KEY, repositoryKey TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS device (singleton INTEGER PRIMARY KEY CHECK(singleton=1), profile TEXT NOT NULL, seen TEXT);' +
+      'CREATE TABLE IF NOT EXISTS agent_setup (id TEXT PRIMARY KEY, request TEXT NOT NULL, receipt TEXT);' +
       'CREATE TABLE IF NOT EXISTS shared_bindings (bindingId TEXT PRIMARY KEY, projectId TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS shared_workspaces (threadId TEXT PRIMARY KEY, slot TEXT NOT NULL UNIQUE, identity TEXT NOT NULL);' +
       'CREATE TABLE IF NOT EXISTS assignments (' +
@@ -79,6 +80,23 @@ export function openJournal(home, readonly = false) {
         const merged = { ...profile, ...changes };
         db.query('UPDATE device SET profile=? WHERE singleton=1').run(JSON.stringify(merged));
         Object.assign(profile, changes);
+      },
+      // A duplicate delivery may replay the receipt, never the installation.
+      // A crash after claiming leaves an unknown outcome requiring a fresh request.
+      claimSetup(id, request) {
+        const inserted = db.query('INSERT OR IGNORE INTO agent_setup (id, request) VALUES (?,?)').run(id, request);
+        if (inserted.changes) return null;
+        const row = db.query('SELECT request,receipt FROM agent_setup WHERE id=?').get(id);
+        if (row.request !== request) return { id, status:'failed', code:'conflict' };
+        return row.receipt ? JSON.parse(row.receipt) : { id, status:'failed', code:'offline' };
+      },
+      finishSetup(profile, receipt, changes) {
+        db.transaction(() => {
+          const update = db.query('UPDATE agent_setup SET receipt=? WHERE id=? AND receipt IS NULL');
+          check(update.run(JSON.stringify(receipt), receipt.id).changes === 1, '智能体接入记录冲突。');
+          if (changes) db.query('UPDATE device SET profile=? WHERE singleton=1').run(JSON.stringify({ ...profile, ...changes }));
+        }).immediate();
+        if (changes) Object.assign(profile, changes);
       },
       updateEndpoint({ server, certificate, pin }) {
         const current = this.profile();
