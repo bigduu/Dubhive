@@ -14,6 +14,9 @@ function attachBinding(scope, result) {
   const { job } = result
   if (!job) return result
   const { device } = scope
+  const selected = device.harnesses?.find(h => h.id === job.harnessId)
+  if (!job.revoked && selected?.pluginRevision) job.pluginRevision = selected.pluginRevision
+  if (!job.revoked && selected?.pluginVersion) job.pluginVersion = selected.pluginVersion
   const key = device.nativeBindings?.[job.harnessId]
   if (key && !job.revoked) job.nativeProjectKey = key
   if (scope.legacy) return result
@@ -107,6 +110,9 @@ export function runtimePool(db, store, client) {
     if (op === 'poll' && !eligible(scope, auth.project, body)) return { job:null }
     if (op === 'start') {
       const plugin = body.harnessId ?? scope.device.defaultHarnessId
+      const selected = scope.device.harnesses?.find(h => h.id === plugin)
+      current(body.pluginVersion,selected?.pluginVersion)
+      if (selected?.pluginVersion) current(body.pluginRevision,selected.pluginRevision)
       current(body.nativeProjectKey,scope.device.nativeBindings?.[plugin])
       check(scope.legacy || auth.device.sharedProjects, '当前 Client 不支持隔离工作目录。',403)
       check(!active.some(s => s !== scope && bindings.busy(s)), '该机器正在处理其他项目。',409)
@@ -116,11 +122,12 @@ export function runtimePool(db, store, client) {
 
   function sync(d, advertised, changed) {
     if (d.revoked) return []
-    const inventory = nativeInventory(d,advertised)
+    // An admin policy update carries no new Client grants.
+    const inventory = advertised === undefined ? null : nativeInventory(d,advertised)
     const affected = new Set()
     for (const {project,device:target,legacy,enabled} of bindings.forDevice(d)) {
       if (!enabled) continue
-      const nativeProjects = inventory.filter(row => row.projectId === project)
+      const nativeProjects = inventory === null ? target.nativeProjects ?? [] : inventory.filter(row => row.projectId === project)
         .map(({ harnessId, key, name }) => ({ harnessId, key, name }))
       if (!changed && JSON.stringify(target.nativeProjects ?? []) === JSON.stringify(nativeProjects)) continue
       // Discovery updates launcher availability, never project-local Skill

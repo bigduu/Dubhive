@@ -15,14 +15,15 @@ export function workspaceExecution(db, records) {
   function agent(row) {
     const bot = row.body
     const plugin = row.harnesses.find(h => h.id === (bot.harnessId ?? row.defaultHarnessId))
-    const needsProject = plugin?.capabilities?.nativeProject === 'required'
+    const unavailable = (bot.harnessId && (!plugin || plugin.status !== 'ready')) || plugin?.capabilities?.nativeProject === 'required' ||
+      (bot.modelId && plugin?.capabilities?.model === false) || (bot.mcp?.length && plugin?.supportsMcp === false)
     const shared = bot.workspaceShared === true
     const authorized=resources.use.active(bot,row.owner)
     const {useReceipts,...config}=bot
     const binding = row.binding ?? (row.isolated ? resources.binding(row.device) : null)
     return {...config, ownerId:row.owner, ownerName:row.ownerName, deviceId:binding, workspaceShared:shared,
       access:shared || bot.allowChat ? bot.access : {mode:'private', memberIds:[]},
-      missingBinding:!!(needsProject || bot.missingBinding || row.disabled || !binding || !row.isolated ||
+      missingBinding:!!(unavailable || bot.missingBinding || row.disabled || !binding || !row.isolated ||
         row.revoked || !authorized || (!useReceipts && bot.projectSkills?.some(pin=>!source.ownsSkill(pin.id,row.owner))))}
   }
   function runtime(row) {

@@ -1,3 +1,4 @@
+import { workspacePlugins } from './plugins.js'
 import { randomBytes } from 'node:crypto'
 import { WORKSPACE_ID } from '../../packages/resource-wire.js'
 import { clientRegistry } from './storage/catalog.js'
@@ -15,6 +16,7 @@ function key(value) {
 // Registration identifies the physical Client. Only the runtime pool selects a job's scope.
 export function runtimeRegistry(db, store, allowed) {
   const clients = clientRegistry(db)
+  const plugins = workspacePlugins(db)
 
   function canPair(owner, project) {
     return project === WORKSPACE_ID
@@ -46,12 +48,13 @@ export function runtimeRegistry(db, store, allowed) {
     // remain the source of identity and authority, including across hosts.
     const machine = data.machine === undefined ? null : field(data.machine, '机器名称', 64)
     check(!machine || (machine === data.machine && !/[\p{Cc}/\\]/u.test(machine)), '机器名称无效。')
+    const deviceId = id()
     const device = {
       ...(machine && { machine }),
-      id: id(), pairingId: pair.pairingId, name: field(data.name, '设备名称'), workspace: field(data.workspace, '工作区别名', 255),
+      id: deviceId, pairingId: pair.pairingId, name: field(data.name, '设备名称'), workspace: field(data.workspace, '工作区别名', 255),
       harness: field(data.harness, '执行端'), createdAt: now(), revoked: false,
       skills: distinct(skills, 'Skill', s => s.id), mcp: distinct(mcp, 'MCP', m => m.id),
-      supportsMcp: data.supportsMcp === true, ...inventory(data), ...registration(data.git),
+      supportsMcp: data.supportsMcp === true, ...plugins.inventory(deviceId,inventory(data)), ...registration(data.git),
     }
     if (pair.project !== WORKSPACE_ID) store.put(pair.project, 'device', device)
     const token = secret()
@@ -77,7 +80,7 @@ export function runtimeRegistry(db, store, allowed) {
   }
 
   function refresh({ device }, data) {
-    const update = inventory(data, device)
+    const update = plugins.inventory(device.id,inventory(data, device))
     const sharing = data.sharedProjects === true && (!device.legacyGit || Array.isArray(data.gitPool))
     const changed = sharing !== !!device.sharedProjects
     if (changed) device.sharedProjects = sharing
@@ -107,5 +110,5 @@ export function runtimeRegistry(db, store, allowed) {
       command: 'dubhive setup --server ' + origin + ' --code=' + code + ' --workspace /absolute/path/to/workspace' }
   }
 
-  return { pair, register, authenticate, refresh, invalidatePairings }
+  return { pair, register, authenticate, refresh, invalidatePairings, plugins, saveCapabilities:clients.refresh }
 }

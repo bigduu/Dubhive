@@ -1,4 +1,4 @@
-import { nativeChanged } from './harnesses.js'
+import { bindingChanged } from './harnesses.js'
 import { assignmentQueueStore } from './storage/assignment.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { canInvoke } from './bot-access.js'
@@ -23,7 +23,7 @@ export function selectAssignment(items, defaultHarnessId, { advertised, sessions
 // expiry, permission changes and a later start rechecking the queue head.
 export function createAssignmentQueue(db, store, allowed, { blocked, update }) {
   const queue = assignmentQueueStore(db)
-  const authorized = (p, a, device) => !device.revoked && !nativeChanged(device,a) && allowed(a.actor, p, 'dispatch')
+  const authorized = (p, a, device) => !device.revoked && !bindingChanged(device,a) && allowed(a.actor, p, 'dispatch')
 
   function botAllowed(p, a) {
     const bot = store.get(p, 'bot', a.botId)
@@ -48,7 +48,7 @@ export function createAssignmentQueue(db, store, allowed, { blocked, update }) {
         if (a.status === 'scheduled' && Date.parse(a.runAt) <= Date.now()) update(p, a, 'queued')
       } else if (!a.authorityLost && (!allowed || !botAllowed(p, a))) {
         a.authorityLost = true
-        if (p===WORKSPACE_SCOPE || nativeChanged(device,a)) a.stopRequest ??= {by:'工作空间',at:now(),reason:'智能体或设备权限已变化。'}
+        if (p===WORKSPACE_SCOPE || bindingChanged(device,a)) a.stopRequest ??= {by:'工作空间',at:now(),reason:'智能体或设备权限已变化。'}
         a.notice = '派工人或设备授权已变化，原任务可能仍在执行，请核对原执行端。'
         update(p, a, 'unknown')
       } else if (a.workflow && !a.handoffStopped && hasRoute(a.workflow)) {

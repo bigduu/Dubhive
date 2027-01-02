@@ -63,7 +63,7 @@ export function routingRuns(store, runs, { access, policy, activity }) {
     current(device.id, run.deviceId)
     current(harness.name, run.harness)
     current(harness.id, run.harnessId)
-    current(harness.nativeVersion, run.nativeVersion)
+    current(harness.bindingVersion, run.bindingVersion)
     if (run.status !== 'suggested') check(Date.parse(run.expiresAt) > Date.now(), '分析已超时，请手动重试。', 409)
     return { ticket, settings, binding:batch.binding }
   }
@@ -122,7 +122,7 @@ export function routingRuns(store, runs, { access, policy, activity }) {
       check(access.allowed(user.id, p, 'dispatch'), '发起人已失去派工权限。', 403)
       const { bot, device, harness } = policy.validate(p, settings)
       requireInvocation(bot, user.id)
-      Object.assign(run, { deviceId: device.id, harness: harness.name, harnessId: harness.id, nativeVersion:harness.nativeVersion })
+      Object.assign(run, { deviceId: device.id, harness: harness.name, harnessId: harness.id, bindingVersion:harness.bindingVersion })
     } catch (error) {
       if (!automatic) throw error
       return finish(p, run, 'failed', expected(error))

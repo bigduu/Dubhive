@@ -25,7 +25,7 @@ export function clientCommands({ registry, registered, pool, repos, tick, rechec
     if (original) tick(original.project)
     event.projects = repos.refresh(auth.device.id, body.gitPool)
     const changed = registry.refresh(auth, body)
-    const affected = pool.sync(auth.device,body.nativeProjects,changed)
+    const affected = pool.sync(auth.device,body.nativeProjects === undefined ? [] : body.nativeProjects,changed)
     event.projects = [...new Set([...event.projects,...affected])]
     for (const p of event.projects) recheck(p)
     if (changed && original) Object.assign(event, { project: original.project, action })

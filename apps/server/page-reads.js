@@ -3,7 +3,7 @@ import { check } from './data.js'
 import { scopeActions } from './portfolio.js'
 import { ticketLinks } from './storage/ticket-index.js'
 
-const pages = new Set(['projects','directory','statistics','personal','documents','preferences'])
+const pages = new Set(['projects','directory','statistics','personal','documents','preferences','plugins'])
 
 export function documentHub(catalog, { user, projects }) {
   return {
@@ -15,7 +15,7 @@ export function documentHub(catalog, { user, projects }) {
 
 // A page read never infers the first accessible project or runs the work queue.
 // A project in the document hub selects the article activity, not the audience.
-export function pageReads(db, { access, preferences, catalog, directorySnapshot,
+export function pageReads(db, { plugins, access, preferences, catalog, directorySnapshot,
   chats, statistics, views, notifications, portfolioFor, tools }) {
   const links = ticketLinks(db)
   return (req, projectId, view, agent) => {
@@ -31,6 +31,7 @@ export function pageReads(db, { access, preferences, catalog, directorySnapshot,
     const state = { ...initial, view, projectId, permissions, projects,
       preferences:preferences.read(user.id) }
 
+    if (view === 'plugins') return {...state,...plugins.list(user)}
     if (view === 'projects') {
       const { stats, reviews, triage, workIndex, projectActions, workspaceActions } = portfolioFor(state)
       const { notifications:summary } = notifications.project({user,workIndex})

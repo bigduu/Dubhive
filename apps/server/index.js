@@ -112,13 +112,23 @@ export function createServer({
 
   const addresses = {}
   const board = createBoard(db, {
+    plugins:registry.plugins,
     access, preferences, executionSnapshot, store, catalog, directorySnapshot:library.snapshot, views, work:work.board, layout, order,
     automations, notifications, artifacts, statistics, chats:chats.board, links, workflowSnapshot, workflows, rules, capacity, repos, cli, manager,
   })
   const scoped = scopedCommands({ chatCommand:chats.command, projectDocument:catalog.projectDocument,
     repos, recheck, links, automations, configureCapacity, artifacts, workflowCommand, store, layout, order,
     ticketCommand:work.command, recheckWork:work.recheck, projectResource:library.projectCommand, addresses })
-  const member = memberCommands({ access, search, personalAgents, drafts, preferences, tickets,
+  function configurePlugins(user, input, event) {
+    return registry.plugins.command(user,input,device => {
+      registry.saveCapabilities(device)
+      pool.sync(device,undefined,true)
+    }, () => {
+      recheck()
+      event.refresh = true
+    })
+  }
+  const member = memberCommands({ configurePlugins, access, search, personalAgents, drafts, preferences, tickets,
     resourceCommand:library.command, catalog, addresses, editTicket:work.editTicket, subscription:work.subscription, store, notifications, views, scoped })
   const client = clientCommands({ registry, registered:library.registered, pool, repos, tick:automations.tick, recheck })
   const execute = commandTransaction(db, automations, events)

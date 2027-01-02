@@ -21,11 +21,11 @@ export function agentDesign(db, store, allowed, paused) {
     const device = store.get(p,'device',deviceId)
     check(!device.revoked && !device.botOnly && !device.git, '运行时不可用。', 409)
     const harness = selectHarness(device,{harnessId,modelId})
-    return {deviceId, receipt, harness:harness.name, harnessId:harness.id, nativeVersion:harness.nativeVersion}
+    return {deviceId, receipt, harness:harness.name, harnessId:harness.id, bindingVersion:harness.bindingVersion}
   }
   function authorized(p, turn) {
     const selected = target(p,turn.actor,turn.design.runtimeId,turn.harnessId,turn.design.modelId)
-    return selected.nativeVersion === turn.nativeVersion && selected.receipt === turn.receipt && selected.deviceId === turn.deviceId &&
+    return selected.bindingVersion === turn.bindingVersion && selected.receipt === turn.receipt && selected.deviceId === turn.deviceId &&
       selected.harnessId === turn.harnessId && selected.harness === turn.harness
   }
   function start(p, actor, data) {

@@ -1,4 +1,4 @@
-import { HARNESS_IDS, readyHarness } from '../../packages/harness-wire.js'
+import { isHarnessId, readyHarness } from '../../packages/harness-wire.js'
 import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { pluginFields } from '../../packages/agent-plugins/catalog.js'
 import { check, current, distinct, field, id, list, requireRole } from './data.js'
@@ -12,7 +12,7 @@ const supported = harness => harness?.status === 'ready' && ['optional','require
 export function nativeInventory(device, input = []) {
   const entries = list(input,'原生项目').map(row => {
     check(row && Object.keys(row).every(k => ['projectId','harnessId','key','name'].includes(k)) &&
-      projectScope(row.projectId) && uuid(row.key) && HARNESS_IDS.includes(row.harnessId), '原生项目授权无效。')
+      projectScope(row.projectId) && uuid(row.key) && isHarnessId(row.harnessId), '原生项目授权无效。')
     const name = field(row.name,'原生项目名称',100)
     check(name === row.name && !/\p{Cc}/u.test(name),'原生项目名称无效。')
     return row
@@ -27,13 +27,16 @@ export function nativeStatus(device, harness) {
   const bound = !!key && supported(harness) &&
     device.nativeProjects?.some(row => row.harnessId === plugin && row.key === key)
   const unavailable = key ? !bound : harness?.capabilities?.nativeProject === 'required'
-  return { key, bound, unavailable, version:device?.nativeVersions?.[plugin] }
+  const native = device?.nativeVersions?.[plugin]
+  // Any policy change ends the lease even if the same plugin is enabled again.
+  const version = harness?.pluginRevision ? harness.pluginRevision + '/' + (native ?? '') : native
+  return { key, bound, unavailable, version }
 }
 
 export function configureNative(store, { projectId:p, permissions }, input) {
   requireRole(permissions,'manage')
   const { deviceId, harnessId, key, previousKey } = input
-  check(projectScope(p) && uuid(deviceId) && HARNESS_IDS.includes(harnessId) &&
+  check(projectScope(p) && uuid(deviceId) && isHarnessId(harnessId) &&
     (key === null || uuid(key)) && Object.keys(input).every(k =>
       ['deviceId','harnessId','key','previousKey','operationId'].includes(k)), '原生项目绑定无效。')
   const device = store.get(p,'device',deviceId)

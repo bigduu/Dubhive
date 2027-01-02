@@ -1,6 +1,6 @@
 import { nativeStatus } from './native-projects.js'
 import { check, current, distinct, field, list } from './data.js'
-import { HARNESS_IDS, isHarnessEntry, publicHarness, readyHarness } from '../../packages/harness-wire.js'
+import { MAX_HARNESSES, isHarnessId, isHarnessEntry, publicHarness, readyHarness } from '../../packages/harness-wire.js'
 
 export function mcpTools(values) {
   const names = list(values, '工具', 128).map(value => field(value, '工具名称', 160))
@@ -12,8 +12,8 @@ export function mcpTools(values) {
 export function inventory(data, device) {
   const { defaultHarnessId } = data
   if (defaultHarnessId === undefined && data.harnesses === undefined) return null
-  check(HARNESS_IDS.includes(defaultHarnessId), '默认执行端无效。')
-  const entries = list(data.harnesses, '执行端', HARNESS_IDS.length).map(item => {
+  check(isHarnessId(defaultHarnessId), '默认执行端无效。')
+  const entries = list(data.harnesses, '执行端', MAX_HARNESSES).map(item => {
     check(isHarnessEntry(item), '执行端清单无效。')
     const name = field(item.name, '执行端名称')
     const version = item.version === undefined ? null : field(item.version, '执行端版本', 128)
@@ -45,17 +45,19 @@ export function selectHarness(device, binding, { configuring = false } = {}) {
   if (configuring) return selected
   const { unavailable, version } = nativeStatus(device, selected)
   check(!unavailable, '原生项目授权不可用，请项目管理员确认插件绑定。',409)
-  return version ? { ...selected, nativeVersion:version } : selected
+  return version ? { ...selected, bindingVersion:version } : selected
 }
 
-export function nativeChanged(device, job) {
+export function bindingChanged(device, job) {
   const plugin = available(device,job.harnessId)
-  const status = nativeStatus(device,plugin ?? {id:job.harnessId})
-  return status.unavailable || job.nativeVersion !== status.version
+  const entry = plugin ?? device.harnesses?.find(h => h.id === (job.harnessId ?? device.defaultHarnessId))
+  if (entry?.pluginProblem) return true
+  const status = nativeStatus(device,entry ?? {id:job.harnessId})
+  return status.unavailable || job.bindingVersion !== status.version
 }
 
 export function harnessChanged(device, assignment) {
   const selected = available(device, assignment.harnessId)
-  return !selected || nativeChanged(device,assignment) || selected.name !== assignment.harness ||
+  return !selected || bindingChanged(device,assignment) || selected.name !== assignment.harness ||
     (assignment.modelId && selected.capabilities?.model === false) || (assignment.mcp?.length > 0 && !selected.supportsMcp)
 }

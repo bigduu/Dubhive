@@ -24,7 +24,7 @@ export function dispatchBindings(store, { allowed, resolveWorkflow, lookupWorkfl
     return { botId: bot.id, botRevision: bot.revision, botName: bot.name,
       deviceId: device.id, deviceName: device.name, harness: selected.name,
       ...(selected.id && { harnessId: selected.id }),
-      ...(selected.nativeVersion && { nativeVersion:selected.nativeVersion }),
+      ...(selected.bindingVersion && { bindingVersion:selected.bindingVersion }),
       ...(device.machine && { machine: device.machine }),
       ...(device.checkoutId && {checkoutId:device.checkoutId}),
       ...(device.git && { gitTransport: device.git.transport ?? 'local' }) }
@@ -34,7 +34,7 @@ export function dispatchBindings(store, { allowed, resolveWorkflow, lookupWorkfl
     const target = binding(p, step, actor, repo)
     current(target.deviceId, step.deviceId)
     current(target.checkoutId,step.checkoutId)
-    current(target.nativeVersion,step.nativeVersion)
+    current(target.bindingVersion,step.bindingVersion)
     current(target.harness, step.harness)
     if (step.harnessId) current(target.harnessId, step.harnessId)
     return target

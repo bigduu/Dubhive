@@ -15,7 +15,7 @@ export function threadFor(a, previous) {
   check(hasNativeSession(previous) && previous.sessionId && previous.summary && previous.thread,
     '上次交付没有可继续的会话。', 409)
   for (const [key, value] of Object.entries(binding)) current(previous.thread[key], value)
-  for (const key of ['deviceId', 'harnessId', 'harness', 'checkoutId', 'nativeVersion']) current(previous[key], a[key])
+  for (const key of ['deviceId', 'harnessId', 'harness', 'checkoutId', 'bindingVersion']) current(previous[key], a[key])
   return { id: previous.thread.id, previousId: previous.id, ...binding }
 }
 

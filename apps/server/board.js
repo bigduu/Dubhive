@@ -9,7 +9,7 @@ import { ticketCatalog } from './ticket-catalog.js'
 // Keep the board's reads and time-based updates in one snapshot. Mutating
 // endpoints use access.commandScope and never construct this directory.
 export function createBoard(db, {
-  access, preferences, executionSnapshot, store, catalog, directorySnapshot, views, work, layout, order,
+  plugins, access, preferences, executionSnapshot, store, catalog, directorySnapshot, views, work, layout, order,
   automations, notifications, artifacts, statistics, chats, links, workflowSnapshot, workflows, rules, capacity, repos, cli, manager,
 }) {
   const portfolioFor = createPortfolio(db, { store, access, columns:layout, rules, routingProjection:work.routingProjection })
@@ -17,7 +17,7 @@ export function createBoard(db, {
     const os = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform]
     return { cliAvailable: existsSync(cli), manageAvailable: existsSync(manager), cliPlatform: (os ?? process.platform) + ' ' + process.arch }
   }
-  const readPage = pageReads(db, { access, preferences, catalog, directorySnapshot,
+  const readPage = pageReads(db, { plugins, access, preferences, catalog, directorySnapshot,
     chats, statistics, views, notifications, portfolioFor, tools })
   const compose = ticketComposer(db, { store, access, layout, work, workflows })
   const page = db.transaction((req, selected, { view, agent }) => {
