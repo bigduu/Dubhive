@@ -39,7 +39,7 @@ export function threadBinding(journal, profile, job, { harness, mcpServers }) {
   // A discovery refresh can authorize a new executable at the same path.
   // Its new process may restore the thread, but cannot adopt an old peer.
   const launcher = JSON.stringify([harness.executable.identity, harness.cli?.identity, harness.searchPath]);
-  return { id: key, scope, launcher, last, instruction: job.instruction };
+  return { id: key, scope, launcher, last, instruction: job.instruction, accountIdentity:harness.accountIdentity };
 }
 
 // Only local SQLite chooses a slot. Neither an ACP id nor a server-provided
@@ -132,7 +132,11 @@ export function sessionPool({ limit = 4, idleMs = 30 * 60 * 1000, log = console.
       while (idle.size >= limit) await retire(take(idle.keys().next().value));
       const timer = setTimeout(() => retire(take(turn.id)), idleMs);
       timer.unref?.();
-      idle.set(turn.id, { ...entry, scope: turn.scope, launcher: turn.launcher, timer });
+      idle.set(turn.id, { ...entry, scope: turn.scope, launcher: turn.launcher, accountIdentity:turn.accountIdentity, timer });
+    },
+    async retireAccount(identity) {
+      if (!identity) return;
+      for (const [id,entry] of idle) if (entry.accountIdentity===identity) await retire(take(id));
     },
     async close() {
       for (const id of idle.keys()) retire(take(id));

@@ -5,10 +5,10 @@ import { loginLink } from '../../packages/agent-plugins/login.js';
 // Never forward a terminal or its output. Device flows may return one
 // approved browser link. Loopback callbacks stay on the Client machine.
 export async function runLogin(id,command,args,cwd,env,browser) {
-  const device = browser && ['qoder','zcode'].includes(id);
+  const device = browser && ['qoder','zcode','kimi'].includes(id);
   if (device) {
     env.NO_COLOR = '1';
-    if (id === 'qoder') env.BROWSER = 'www-browser';
+    if (id === 'qoder' || id === 'kimi') env.BROWSER = 'www-browser';
   }
   const signal = browser?.signal;
   signal?.throwIfAborted();

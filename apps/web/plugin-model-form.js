@@ -16,6 +16,9 @@ function endpointError(value,magpie) {
   if (!value.startsWith("https://") || url.username || url.password || /[%?#@\\\s]/.test(value)) {
     return "请使用 HTTPS，地址中不能包含账号、查询参数或片段。"
   }
+  if (url.hostname==="localhost" || url.hostname.startsWith("[") || /^\d+\./.test(url.hostname)) {
+    return "HTTPS 服务请填写域名。本机网关请用 http://127.0.0.1:端口/v1。"
+  }
   if (value.includes("..") || value.slice(8).includes("//") || !/^[a-zA-Z0-9._~/-]*$/.test(url.pathname)) {
     return "请核对 API 根路径，移除编码字符、连续的斜线和上级目录。"
   }
@@ -40,9 +43,9 @@ export function modelForm(plugin,client,label,send) {
   const help = h("p",{className:"hint",id:"plugin-endpoint-help"})
   const fail = formError()
   const save = button("保存并检测","check",submit,"primary","plugin-config-save")
-  const node = h("section",{className:"plugin-model-form",role:"group","aria-label":"模型与端点"},
+  const node = h("section",{className:"plugin-model-form",role:"group","aria-label":"模型与密钥"},
     h("div","row",icon("device"),h("strong","truncate",label)),providerField,endpoint,help,
-    model,key,trust,hint("配置加密发送给所选 Client。验证通过后启用，旧会话不会转到新配置。"),fail)
+    model,key,trust,hint("配置加密发送给所选 Client。检测通过后，此设备上使用该执行端的智能体都会切换配置，旧会话无法跨配置续接。"),fail)
 
   function syncKey() {
     secret.setCustomValidity("")

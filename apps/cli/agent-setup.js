@@ -1,7 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { privateDirectory } from '../../packages/acp/session-home.js';
-import { webProviders } from '../../packages/agent-plugins/login.js';
+import { webProviders, configurableProviders, sealedConfiguration } from '../../packages/agent-plugins/login.js';
 import { isDeepStrictEqual } from 'node:util';
 import { WORKSPACE_ID } from '../../packages/resource-wire.js';
 import { HARNESS_IDS, MAX_HARNESSES, isHarnessId } from '../../packages/harness-wire.js';
@@ -9,10 +9,11 @@ import { agentRecipes, setupRecipe } from '../../packages/agent-plugins/recipes.
 import { uuid } from './repositories.js';
 import { externalLauncher, scan } from './local.js';
 import { installOfficial, loginOfficial } from './official-agents.js';
+import { configureAccount } from './provider-setup.js';
 import { managedAgent } from './managed-agent.js';
 
 const fields = ['id', 'pluginId', 'revision', 'action', 'recipeId'];
-const errors = ['unavailable', 'login_required', 'no_models', 'unsupported', 'install_failed', 'conflict', 'missing_dependency', 'offline'];
+const errors = ['configuration_failed', 'unavailable', 'login_required', 'no_models', 'unsupported', 'install_failed', 'conflict', 'missing_dependency', 'offline'];
 const failed = code => ({ status:'failed', code });
 
 export function allowsAgentSetup(profile) {
@@ -108,12 +109,16 @@ export async function runAgentSetup(journal, profile, task, signal, report, prov
   };
   await authorize();
   const recipe = typeof recipeId === 'string' && setupRecipe(pluginId, recipeId);
-  if (!Object.keys(task).every(key => fields.includes(key)) || !isHarnessId(pluginId) || pluginId === 'custom' ||
-      !Number.isSafeInteger(revision) || revision < 1 || !['detect', 'install', 'login'].includes(action) ||
+  const configuring = action==='configure';
+  const replacing = configuring || action==='login';
+  if (!Object.keys(task).every(key => fields.includes(key) || configuring && ['operationId','sealed'].includes(key)) || !isHarnessId(pluginId) || pluginId === 'custom' ||
+      !Number.isSafeInteger(revision) || revision < 1 || !['detect', 'install', 'login', 'configure'].includes(action) ||
       (!recipe && (recipeId !== undefined || action !== 'detect')) ||
-      (action==='login' && (!recipe?.builtin || !webProviders.includes(pluginId) ||
-        profile.installations?.[pluginId]?.id !== recipeId ||
-        !profile.harnesses.some(h=>h.id===pluginId && h.status==='login_required')))) {
+      (replacing && (!recipe?.builtin || profile.installations?.[pluginId]?.id !== recipeId)) ||
+      (configuring && (!configurableProviders.includes(pluginId) || !uuid(task.operationId) || !sealedConfiguration(task.sealed))) ||
+      (action==='login' && (!webProviders.includes(pluginId) ||
+        !profile.harnesses.some(h=>h.id===pluginId && (h.status==='login_required' ||
+          h.status==='ready' && configurableProviders.includes(pluginId)))))) {
     return report({ id, ...failed('unsupported') });
   }
   const receipt = journal.claimSetup(id, JSON.stringify([pluginId, revision, action, recipeId]));
@@ -132,14 +137,16 @@ export async function runAgentSetup(journal, profile, task, signal, report, prov
   try {
     let outcome, candidate = profile;
     try {
-      if (action === 'login') {
+      if (replacing) {
         const record = profile.installations[pluginId];
+        if (record.root !== await realpath(journal.home)) throw Object.assign(Error('Invalid account root'),{code:'conflict'});
         const parent = join(record.root,'accounts');
         await privateDirectory(parent);
         staged = await mkdtemp(join(parent,pluginId+'-'));
         const next = {...record,account:basename(staged),accountIdentity:await privateDirectory(staged)};
         candidate = {...profile,installations:{...profile.installations,[pluginId]:next}};
-        await loginOfficial(journal.home,candidate,pluginId,undefined,undefined,{
+        if (configuring) await configureAccount(profile,task,next,stop);
+        else await loginOfficial(journal.home,candidate,pluginId,undefined,undefined,{
           signal:stop,offer:value=>{ link=value; },
         });
       }
@@ -152,6 +159,7 @@ export async function runAgentSetup(journal, profile, task, signal, report, prov
       await pending;
     }
     if (stop.aborted) return;
+    if (configuring && outcome.status !== 'ready') outcome = failed('configuration_failed');
     if (action === 'login' && outcome.status !== 'ready' && outcome.code !== 'no_models') {
       outcome = failed(outcome.code ?? 'login_required');
     }

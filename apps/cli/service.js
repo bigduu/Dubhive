@@ -13,6 +13,8 @@ import { runCheck } from './check.js';
 import { sourceFiles } from './files.js';
 import { progressReporter } from './progress.js';
 import { authorizedJob, sharedProfile } from './shared.js';
+import { magpiePort } from './provider-setup.js';
+import { setupPublicKey } from './setup-key.js';
 import { officialSetup } from './official-agents.js';
 import { allowsAgentSetup, runAgentSetup } from './agent-setup.js';
 
@@ -71,7 +73,8 @@ async function pollServer(journal, profile, stop, executing) {
     sharedProjects: true, sameProjectBindings: true, gitPool: gitPool(entries), nativeProjects,
     ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
     agentSetup: allowsAgentSetup(profile),
-    ...(allowsAgentSetup(profile) && {officialSetup:officialSetup(profile)}),
+    ...(allowsAgentSetup(profile) && {officialSetup:{...officialSetup(profile),
+      ...(profile.installations && {setupKey:await setupPublicKey(profile).catch(()=>undefined),magpiePort:await magpiePort()})}}),
     ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
   }, stop);
   return { ...result, publishing };
@@ -341,11 +344,16 @@ async function serve(journal, profile, signal, log, wait, sessions, discover) {
         typeof refreshId === 'string' && /^[a-f0-9-]{36}$/.test(refreshId)) {
       journal.updateHarnesses(profile, { ...await discover(profile), refreshed: refreshId });
     } else if (!executing && !job && !publication && setupTask && !stop.aborted) {
+      const prior = profile.installations?.[setupTask.pluginId]?.accountIdentity;
       try {
         await runAgentSetup(journal, profile, setupTask, stop, body => post(profile, 'setup', body, stop));
       } catch (error) {
         // Expired or withdrawn setup access must not delay normal work.
         if (error.status !== 409) throw error;
+      } finally {
+        // An acknowledgement can fail after the new account has been committed.
+        if (prior && prior !== profile.installations?.[setupTask.pluginId]?.accountIdentity)
+          await sessions.retireAccount(prior);
       }
     }
     return job;

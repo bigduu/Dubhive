@@ -87,6 +87,15 @@ export function clientSetup(ctx,plugin,guide) {
     picker.hidden = true
     detail.replaceChildren(editor.node)
     actions.replaceChildren(button("返回", "back", ()=>load(),"quiet"),editor.save)
+    if (client.webLogin && client.status==="ready") {
+      editor.node.append(button("改用厂商账号登录","right",()=>{
+        editor.node.replaceChildren(h("strong","",name+" · 切换账号"),
+          hint("成功后，此 Client 上使用该执行端的智能体会切换账号，原生会话无法跨账号续接。"),
+          hint(deviceLogin(pluginId) ? "请在下一步打开官方登录页。" : "请在「"+label+"」上完成浏览器登录。"))
+        actions.replaceChildren(button("返回","back",()=>load(),"quiet"),
+          button("开始授权","right",()=>load("login"),"primary","plugin-login-start"))
+      },"quiet"))
+    }
     editor.focus()
   }
 
@@ -138,7 +147,7 @@ export function clientSetup(ctx,plugin,guide) {
     const configError = task?.action==="configure" && task.status!=="ready"
     const reason = configError && ({expired:"配置已过期。",cancelled:"已取消配置。"}[task.status] ?? task.message ?? "模型验证失败。")
     const notice = reason && warning(reason+"原有配置保持不变，可重新检测或修改配置。")
-    const login = status==="login_required" || (!configError && task?.code==="login_required")
+    const login = status==="login_required" || (status!=="ready" && !configError && task?.code==="login_required")
     if (task?.code==="no_models" || status==="no_models" && task?.status!=="ready") {
       detail.replaceChildren(h("strong","",name+" · 已登录"),hint("当前账号没有可用模型。请核对厂商的模型权限或额度，完成后重新检测。"))
       if (pluginId==="qoder") detail.append(hint("Qoder 自带密钥需要厂商账号支持，无法直接配置任意端点。"))
