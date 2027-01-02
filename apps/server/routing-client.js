@@ -7,12 +7,12 @@ const accepted = { ok: true }
 
 // Use the Client's ordinary ACP claim and durable receipt protocol. This
 // single-use text turn has no Git checkout, tool attachments or continuation.
-export function createRoutingClient(queued, store, { inspect, refresh, finish, complete, prompt, intake }) {
+export function createRoutingClient(queued, store, { refresh, finish, complete, prompt, intake }) {
   function read(p, device, key) {
     const run = store.get(p, 'routing', key.id)
     check(run.deviceId === device.id, '没有此分析。', 404)
     current(run.generation, key.generation)
-    return refresh(p, run)
+    return refresh(p, run).run
   }
 
   function heartbeat(p, device, key) {
@@ -27,18 +27,17 @@ export function createRoutingClient(queued, store, { inspect, refresh, finish, c
   function offer(p, device, advertised, sessions, allowQueued) {
     for (const item of queued(p, device.id)) {
       if (item.status === 'queued' && (!allowQueued || intake(p).paused)) break
-      const run = refresh(p, item)
+      const { run, ticket, settings, binding } = refresh(p, item)
       if (!active(run)) continue
       if ((!advertised && run.harnessId && run.harnessId !== device.defaultHarnessId) ||
         (run.sessions && !sessions)) {
         if (run.status === 'running') return { job: null }
         continue
       }
-      const { ticket, settings } = inspect(p, run)
       return { job: { id: run.id, generation: run.generation, projectId: p, started: !!run.claimId, revoked: false,
         ...(run.harnessId && { harnessId: run.harnessId }),
         ...(sessions && (!run.claimId || run.sessions) && { thread: threadFor(run), retainSession: false }),
-        skills: [], mcp: [], prompt: prompt(p, ticket, settings) } }
+        skills: [], mcp: [], prompt: prompt(p, ticket, { ...settings, initiator:run.actor }, binding) } }
     }
     return null
   }

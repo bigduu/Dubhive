@@ -19,8 +19,7 @@ export function createWaitConditions(db, store, access, continuation) {
     return { id:selected.source.id, sha:latest.git?.head }
   }
 
-  function configure({ projectId:p, user }, input) {
-    const ticket = store.get(p,'ticket',input.ticketId)
+  function configure({ projectId:p, user }, input, ticket) {
     current(ticket.version,input.version)
     check(ticket.status === 'backlog' || ticket.status === 'review', '只能等待待办或可续接的待验收工单。',409)
     const rule = { ticketId:ticket.id, version:ticket.version }

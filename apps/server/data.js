@@ -34,3 +34,13 @@ export function current(actual, expected) {
 export function requireRole(permissions, role) {
   check(permissions.includes(role), '缺少此项目的操作权限。', 403)
 }
+
+export const priorities = ['urgent', 'high', 'medium', 'low', 'none']
+
+export function date(value) {
+  if (value === null) return null
+  const valid = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
+  check(valid, '请输入有效的日期，格式为 YYYY-MM-DD。')
+  return value
+}

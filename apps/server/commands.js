@@ -9,7 +9,7 @@ import { tableEdit, tableUndo } from './table.js'
 // Read the actor inside the transaction. A caller can select a target, never
 // an identity or an inherited project grant.
 export function memberCommands({ access, search, personalAgents, drafts, preferences, tickets,
-  library, catalog, addresses, work, store, notifications, views, scoped }) {
+  library, catalog, addresses, editTicket, subscription, store, notifications, views, scoped }) {
   return function memberCommand(req, path, body, origin, event) {
     if (path==='/api/search') return search(access.snapshot(req),body.query)
     const user = access.current(req)
@@ -30,8 +30,8 @@ export function memberCommands({ access, search, personalAgents, drafts, prefere
     if (sharedDoc) return catalog.workspaceDocument(user,sharedDoc[1],body)
     const privateDoc = /^\/api\/me\/(knowledge(?:\/(?:folders|restore|history|publish|search))?)$/.exec(path)
     if (privateDoc) return catalog.privateDocument(user,privateDoc[1],body)
-    if (path === '/api/tickets/undo') return tableUndo(user, body, access, work, store, event)
-    if (path === '/api/tickets/edit') return tableEdit(user, body, access, work, store, event)
+    if (path === '/api/tickets/undo') return tableUndo(user, body, access, editTicket, store, event)
+    if (path === '/api/tickets/edit') return tableEdit(user, body, access, editTicket, store, event)
     if (path === '/api/notifications') return notifications.command(user, body)
     const view = /^\/api\/views(?:\/([^/]+)(\/delete)?)?$/.exec(path)
     if (view) return views.command(user, view[1], !!view[2], body, event)
@@ -39,13 +39,13 @@ export function memberCommands({ access, search, personalAgents, drafts, prefere
     if (p === WORKSPACE_SCOPE) check(body.projectId == null, '工单或对话的上下文不一致。',409)
     // Opening a ticket needs no directory snapshot, project notification or execution update.
     const personal = /^tickets\/([^/]+)\/(follow|read|pin)$/.exec(route)
-    if (personal) return work.subscription(user, p, personal[1], personal[2], body)
+    if (personal) return subscription(user, p, personal[1], personal[2], body)
     return scoped(access.commandScope(user,p), route, body, origin, event)
   }
 }
 
 export function scopedCommands({ chats, catalog, repos, recheck, links, automations, policy,
-  artifacts, workflows, store, layout, order, work, library, addresses }) {
+  artifacts, workflows, store, layout, order, ticketCommand, recheckWork, library, addresses }) {
   return function scopedCommand(scope, route, body, origin, event) {
     const p = scope.projectId
     if (route.startsWith('collaboration/')) {
@@ -72,7 +72,7 @@ export function scopedCommands({ chats, catalog, repos, recheck, links, automati
     if (route === 'workflows' || route.startsWith('workflows/')) {
       const result = workflows.command(scope, route, body)
       if (route === 'workflows') {
-        work.recheck(p === WORKSPACE_SCOPE ? null : p)
+        recheckWork(p === WORKSPACE_SCOPE ? null : p)
         automations.recheck(p === WORKSPACE_SCOPE ? null : p)
       }
       return result
@@ -84,7 +84,7 @@ export function scopedCommands({ chats, catalog, repos, recheck, links, automati
     if (move) return order.move(scope, move[1], body, layout.snapshot(p).boardColumns)
     if (route === 'goals' || route === 'tickets' || route.startsWith('tickets/')) {
       if (route === 'tickets/intake' && body.paused === false) automations.tick(p)
-      return work.command({ ...scope, ...layout.snapshot(p) }, route, body)
+      return ticketCommand(scope, route, body)
     }
     const result = library.projectCommand(scope, route, body, origin, event)
     if (route === 'pair') return completePairing(result, origin, addresses)

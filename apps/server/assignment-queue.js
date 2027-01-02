@@ -3,7 +3,6 @@ import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { canInvoke } from './bot-access.js'
 import { now } from './data.js'
 import { hasRoute } from './workflow-run.js'
-import { harnessChanged } from './harnesses.js'
 
 export const pending = ['scheduled', 'queued']
 export const active = ['running', 'unknown']
@@ -21,9 +20,9 @@ export function selectAssignment(items, defaultHarnessId, { advertised, sessions
 
 // All updates use the request's existing SQLite transaction, including
 // expiry, permission changes and a later start rechecking the queue head.
-export function createAssignmentQueue(db, store, access, { blocked, update }) {
+export function createAssignmentQueue(db, store, allowed, { blocked, update }) {
   const queue = assignmentQueueStore(db)
-  const authorized = (p, a, device) => !device.revoked && access.allowed(a.actor, p, 'dispatch')
+  const authorized = (p, a, device) => !device.revoked && allowed(a.actor, p, 'dispatch')
 
   function botAllowed(p, a) {
     const bot = store.get(p, 'bot', a.botId)
@@ -90,7 +89,7 @@ export function createAssignmentQueue(db, store, access, { blocked, update }) {
   function launchBlocked(p, a, device) {
     if (device.repositoryUnavailable || a.checkoutId!==device.checkoutId) return true
     if (a.sessionId) return false
-    return a.thread?.previousId || a.autonomy || a.squadPlanId ? !!blocked(p, a, device) : harnessChanged(device, a)
+    return !!blocked(p, a, device)
   }
 
   return { reconcile, reconcileAll, checkReviews, authorized, launchBlocked }

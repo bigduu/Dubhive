@@ -5,7 +5,7 @@ import { check, current, distinct, field, id, list, now, requireRole } from './d
 
 // An assistance request owns a fresh native thread. It never inherits a private
 // chat or enters the ticket's primary assignment / review state machine.
-export function createCollaboration(db, store, work, target, send) {
+export function createCollaboration(db, store, { recheck, previewDispatch, dispatchTicket, commentTicket }, target, send) {
   const visible = (action, actor) => action.visibility === 'project' || action.ownerId === actor
   function snapshot({projectId:p, user, permissions}) {
     const dispatch = permissions.includes('dispatch')
@@ -71,7 +71,7 @@ export function createCollaboration(db, store, work, target, send) {
     return store.once(p,user.id,route,input,()=>{
       if (route === 'collaboration/squads') {
         const saved=save(scope,'squad',input)
-        if (input.id) work.recheck(p===WORKSPACE_SCOPE ? undefined : p)
+        if (input.id) recheck(p===WORKSPACE_SCOPE ? undefined : p)
         return saved
       }
       if (route === 'collaboration/actions') return save(scope,'quick-action',input)
@@ -79,8 +79,7 @@ export function createCollaboration(db, store, work, target, send) {
       const ticket = store.get(p,'ticket',input.ticketId)
       current(ticket.version,input.version)
       check(input.confirm === true,'请确认工单信息与执行者。')
-      const call = (action,data,extra={}) => work.command({...scope,...extra},'tickets/'+ticket.id+'/'+action,
-        {operationId:id(),version:ticket.version,...data})
+      const base = { operationId:id(), version:ticket.version }
       if (route === 'collaboration/assign') {
         const {squad,botId,botRevision} = resolve(p,user.id,input)
         check(squad,'请指定小队。')
@@ -96,10 +95,11 @@ export function createCollaboration(db, store, work, target, send) {
           const {workflowId,workflowRevision}=input.gitWorkflow??{}
           const selected=store.get(p,'workflow',workflowId)
           check(selected.steps[0]?.mode==='write','只能授权以开发写入开始的工作流。')
-          const name=work.previewDispatch(p,user.id,{workflowId,workflowRevision})
+          const name=previewDispatch(p,user.id,{workflowId,workflowRevision})
           gitWorkflow={workflowId,workflowRevision,name}
         }
-        const a = call('dispatch',{botId,botRevision},{squad,gitWorkflow,autonomous:input.autonomous===true})
+        const a = dispatchTicket({...scope,squad,gitWorkflow,autonomous:input.autonomous===true},ticket.id,
+          {...base,botId,botRevision})
         return {id:a.id}
       }
       let quick
@@ -118,7 +118,7 @@ export function createCollaboration(db, store, work, target, send) {
         const tail=body.slice(token.index+token[0].length)
         return tail.startsWith(label) && /^[\s，。！？、：；,.!?:;)]|^$/.test(tail.slice(label.length))
       }),'请保留提及的智能体或小队。',409)
-      const comment = call('comment',{body,replyTo:input.replyTo,mentions:input.mentions})
+      const comment = commentTicket(scope,ticket.id,{...base,body,replyTo:input.replyTo,mentions:input.mentions})
       const parent = comment.replyTo && store.get(p,'activity',comment.replyTo)
       const latest = ticket.assignmentId && store.get(p,'assignment',ticket.assignmentId)
       const context = { number:ticket.number,title:ticket.title,description:ticket.description,acceptance:ticket.acceptance,
@@ -133,11 +133,6 @@ export function createCollaboration(db, store, work, target, send) {
     })
   }
   return { snapshot,command }
-}
-
-export function roster(squad) {
-  return '你是「'+squad.name+'」队长，负责汇总交付。小队成员与职责仅作参考。需要协助时可在回复里说明建议邀请的成员及问题，由派工人从工单选择成员发起协助。不会自动调用成员。\n'+
-    JSON.stringify(squad.members.map(({name,role})=>({name,role})))
 }
 
 export function publishAssistance(store,p,turn) {

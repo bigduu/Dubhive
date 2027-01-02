@@ -1,189 +1,25 @@
 import { routingStore } from './storage/routing.js'
-import { check, current, id, now, requireRole } from './data.js'
-import { priorities } from './projects.js'
+import { check, current } from './data.js'
 import { needsTriage } from './ticket-assignment.js'
 import { createRoutingPolicy } from './routing-policy.js'
 import { createRoutingClient } from './routing-client.js'
-import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { requireInvocation } from './bot-access.js'
+import { routingRuns, live, expected } from './routing-runs.js'
+import { classify, reviewed, changes } from './routing-proposal.js'
 
-const live = new Set(['queued', 'running', 'suggested'])
-const system = { id: null, name: 'DubHive' }
 const publicTarget = ({ kind, id, name }) => ({ kind, id, name })
-const duration = 30 * 60 * 1000
-const expected = error => {
-  if (![400, 403, 404, 409].includes(error.status)) throw error
-  return error.message
-}
+const botActor = run => ({ id: run.botId, name: run.botName })
 
-const priorityNames = { low: '低', medium: '中', high: '高', urgent: '紧急' }
-
-// Only additive changes are allowed. Existing labels stay on the server and a
-// priority the author already chose takes precedence over a model prediction.
-function classify(ticket, result) {
-  if (!result.labels && !result.priority) return {}
-  const previous = ticket.labels ?? []
-  const addedLabels = (result.labels ?? []).filter(label => !previous.includes(label))
-  const labels = [...previous, ...addedLabels]
-  check(labels.length <= 12, '合并后超过 12 个标签，请人工整理后重新分析。', 409)
-  const preset = ticket.priority ?? 'none'
-  const priority = preset === 'none' ? result.priority ?? preset : preset
-  return { classification: { labels, priority }, addedLabels, priorityChanged: priority !== preset }
-}
-
-// A reviewer may keep a subset of the proposed additions and adjust an
-// unset priority. Changing existing fields is a separate manual ticket edit.
-function reviewed(run, ticket, adjustment) {
-  if (adjustment === undefined) return run
-  check(run.classification && adjustment && typeof adjustment === 'object' && !Array.isArray(adjustment) &&
-    Object.keys(adjustment).every(key => ['labels', 'priority'].includes(key)), '无效的分类调整。')
-  const { labels = run.addedLabels, priority = run.classification.priority } = adjustment
-  check(Array.isArray(labels) && labels.length <= run.addedLabels.length &&
-    new Set(labels).size === labels.length && labels.every(s => run.addedLabels.includes(s)),
-    '只能勾选建议中的新增标签。')
-  check(priorities.includes(priority) && (run.priorityChanged || priority === run.classification.priority),
-    '不能覆盖已设优先级或修改未授权的优先级。')
-  return { ...run, ...classify(ticket, { labels, priority }) }
-}
-
-function changes(run) {
-  if (!run.classification) return ''
-  return [
-    run.addedLabels.length && '添加标签「' + run.addedLabels.join('、') + '」',
-    run.priorityChanged && '优先级设为' + priorityNames[run.classification.priority],
-  ].filter(Boolean).join('，')
-}
-
-// A routing decision never owns a ticket or advances its delivery generation.
-// Keep earlier runs as receipt fences, with only the latest visible per ticket.
-export function createRouting(db, store, access, workflows, planning, dispatch, controls) {
+export function createRouting(db, store, { access, workflows, activity, ready, save, start, intake }) {
   const policy = createRoutingPolicy(store, access, workflows)
   const runs = routingStore(db)
-  const recent = (p, ticket) => runs.latest(p, ticket.id)
-  const write = (p, run) => store.put(p, 'routing', run)
-  const audit = (p, ticket, who, body) => planning.activity(p, ticket, who, 'routing', body)
-  const botActor = run => ({ id: run.botId, name: run.botName })
-
-  function finish(p, run, status, reason, by = system) {
-    const ticket = store.get(p, 'ticket', run.ticketId)
-    const next = { ...run, status, reason, updatedAt: now() }
-    if (status === 'manual' || status === 'failed') {
-      delete next.target
-      if (!next.classified) {
-        delete next.classification
-        delete next.addedLabels
-        delete next.priorityChanged
-      }
-    }
-    const updated = write(p, next)
-    if (run.target?.kind==='project') {
-      audit(p,ticket,by,'Triage · 已更新项目归属建议。')
-      return updated
-    }
-    const destination = run.target ? '「' + run.target.name + '」' : ''
-    const action = { manual: '转为人工分配', failed: '分配未完成', suggested: '建议分配给', applied: '已分配给' }
-    const decision = status === 'suggested' && !destination ? '建议分类，等待人工分配'
-      : action[status] + (['applied','suggested'].includes(status) ? destination : '')
-    const detail = changes(next)
-    audit(p, ticket, by, 'Triage · ' + decision + (detail ? '，' + detail : '') + '。' + reason)
-    return updated
-  }
-
-  function validate(p, settings) {
-    check(settings.mode !== 'off', '项目已关闭 Triage Agent。', 409)
-    check(!settings.problem, settings.problem, 409)
-    return policy.validate(p, settings)
-  }
-
-  // Every device boundary and every approval checks the live authorization.
-  function inspect(p, run, batch = { settings: policy.settings(p) }) {
-    const { settings } = batch
-    current(settings.revision, run.settingsRevision)
-    const ticket = store.get(p, 'ticket', run.ticketId)
-    check(needsTriage(ticket) && ticket.version === run.ticketVersion, '工单内容或负责人已变化。', 409)
-    check(access.allowed(run.actor, p, 'dispatch'), '发起人已失去派工权限。', 403)
-    // A portfolio read may contain many tickets sharing the exact same
-    // workflow bindings. This cache belongs to one project in one transaction.
-    const { bot, device, harness } = batch.binding ??= validate(p, settings)
-    requireInvocation(bot, run.actor)
-    current(device.id, run.deviceId)
-    current(harness.name, run.harness)
-    current(harness.id, run.harnessId)
-    if (run.status !== 'suggested') check(Date.parse(run.expiresAt) > Date.now(), '分析已超时，请手动重试。', 409)
-    return { ticket, settings:{...settings,initiator:run.actor} }
-  }
-
-  function refresh(p, run, batch) {
-    if (run.status === 'applied' && needsTriage(store.get(p, 'ticket', run.ticketId))) {
-      return finish(p, run, 'manual', '工单已回到待分配，请确认后重新安排。')
-    }
-    if (!live.has(run.status)) return run
-    try { inspect(p, run, batch) }
-    catch (error) { return finish(p, run, 'manual', expected(error)) }
-    return run
-  }
-
-  function recheck(project) {
-    const projects = project && project!==WORKSPACE_SCOPE ? [project] : runs.scopes()
-    for (const p of projects) {
-      const cfg = policy.settings(p)
-      const batch = { settings: cfg }
-      if (cfg.mode !== 'off' && !cfg.problem) {
-        try { batch.binding = validate(p, cfg) }
-        catch (error) {
-          // A brief loss of membership or a replaced binding requires a new
-          // administrator decision even if the previous grants later return.
-          batch.settings = cfg.inherited ? {...cfg,problem:expected(error)} :
-            store.put(p, 'routing-settings', { ...cfg, problem: expected(error), revision: cfg.revision + 1 })
-        }
-      }
-      for (const run of runs.pending(p)) refresh(p, run, batch)
-    }
-  }
-
-  function configure(scope, input) {
-    requireRole(scope.permissions, 'manage')
-    const { projectId: p, user } = scope
-    return store.once(p, user.id, 'tickets/triage-settings', input, () => {
-      const settings = policy.configure(p, user, input)
-      for (const run of runs.pending(p)) finish(p, run, 'manual',
-        '分配设置已更新，原分析失效。', user)
-      if (p === WORKSPACE_SCOPE) recheck(p)
-      return { revision: settings.revision, mode: settings.mode }
-    })
-  }
-
-  function enqueue(p, ticket, user, automatic = false, revision) {
-    const settings = policy.settings(p)
-    if (revision !== undefined && !ticket.assigneeId) current(settings.revision, revision)
-    if (automatic && (settings.mode === 'off' || !needsTriage(ticket))) return
-    check(needsTriage(ticket), '仅支持分析待分配工单。', 409)
-    const at = now()
-    const run = { id: 'route-' + id(), generation: 1, ticketId: ticket.id, ticketVersion: ticket.version,
-      botName: settings.botName, botId: settings.botId, botRevision: settings.botRevision,
-      actor: user.id, settingsRevision: settings.revision, createdAt: at, updatedAt: at,
-      expiresAt: new Date(Date.parse(at) + duration).toISOString(), status: 'queued', reason: '等待 Triage Agent 接单。' }
-    try {
-      const { bot, device, harness } = validate(p, settings)
-      requireInvocation(bot, user.id)
-      Object.assign(run, { deviceId: device.id, harness: harness.name, harnessId: harness.id })
-    } catch (error) {
-      if (!automatic) throw error
-      return finish(p, run, 'failed', expected(error))
-    }
-    audit(p, ticket, user, '交给 Triage Agent「' + run.botName + '」分析')
-    return write(p, run)
-  }
-
-  function override(p, ticket, user, message = '人工处理了工单，已停止自动分配。') {
-    const run = recent(p, ticket)
-    if (run && live.has(run.status)) return finish(p, run, 'manual', message, user)
-  }
+  const { recent, inspect, finish, refresh, recheck, configure, enqueue, override } =
+    routingRuns(store, runs, { access, policy, activity })
 
   function readiness(p, ticket, target) {
     if (target.kind === 'project' || target.kind === 'member') return ''
-    if (controls.intake(p).paused) return '项目已暂停接单。'
-    try { planning.ready(p, ticket) }
+    if (intake(p).paused) return '项目已暂停接单。'
+    try { ready(p, ticket) }
     catch (error) { return expected(error) }
     return ''
   }
@@ -211,9 +47,11 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   const apply = db.transaction((p, run, user, onlyClassification = false) => {
     const { ticket, settings } = inspect(p, run)
     const who = user ?? botActor(run)
+    if (user && run.target?.kind === 'project')
+      check(policy.permitted(p, run.target, user.id), '建议项目授权已变化。', 403)
     if (onlyClassification) {
       check(changes(run), '当前没有可以采用的分类。', 409)
-      planning.save(p, who, run.classification, ticket)
+      save(p, who, run.classification, ticket)
       return finish(p, { ...run, classified: true }, 'manual',
         user ? '已采用分类，负责人由人工决定。' : run.reason, who)
     }
@@ -223,13 +61,13 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     check(policy.permitted(p, target, user?.id ?? run.actor), '你没有调用该分配目标中智能体的权限。', 403)
     const blocked = readiness(p, ticket, target)
     check(!blocked, blocked, 409)
-    if (target.kind === 'member') planning.save(p, who, { ...run.classification, assigneeId: target.id }, ticket)
+    if (target.kind === 'member') save(p, who, { ...run.classification, assigneeId: target.id }, ticket)
     else {
       const input = target.kind === 'workflow' ? { workflowId: target.id, workflowRevision: target.revision }
         : { botId: target.id, botRevision: target.revision }
       // Persist the classification together with the assignment, in one
       // version. A failed binding or dispatch leaves the original intact.
-      dispatch.start(p, { ...ticket, ...run.classification }, input, user?.id ?? run.actor)
+      start(p, { ...ticket, ...run.classification }, input, user?.id ?? run.actor)
     }
     return finish(p, { ...run, classified: !!changes(run) }, 'applied', run.reason, who)
   })
@@ -263,6 +101,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
   }
 
   function decide(p, ticket, user, { runId, decision, settingsRevision, runStatus, adjustment }) {
+    check(access.allowed(user.id, p, 'dispatch'), '需要派工权限。', 403)
     check(needsTriage(ticket), '工单已离开待分配。', 409)
     const run = recent(p, ticket)
     current(run?.id ?? null, runId)
@@ -286,7 +125,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     const routing = {}
     const batch = { settings: policy.settings(p) }
     for (const item of runs.history(p)) {
-      const run = refresh(p, item, batch)
+      const { run } = refresh(p, item, batch)
       routing[run.ticketId] = view(p, run, actor)
     }
     return { routing, mode: batch.settings.mode }
@@ -296,7 +135,7 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     if (!p || !permissions.includes('dispatch')) return {}
     const { actor, id, ...cfg } = policy.settings(p)
     if (cfg.mode !== 'off' && !cfg.problem) {
-      try { requireInvocation(validate(p, { ...cfg, id, actor }).bot, user.id) }
+      try { requireInvocation(policy.validate(p, { ...cfg, id, actor }).bot, user.id) }
       catch (error) { cfg.problem = expected(error) }
     }
     const { mode, revision, botName, problem } = cfg
@@ -311,12 +150,11 @@ export function createRouting(db, store, access, workflows, planning, dispatch, 
     check(run && run.id===runId && run.status==='suggested' && run.target?.kind==='project',
       '项目建议已更新，请刷新后重试。',409)
     inspect(p,run)
-    check(policy.permitted(p,run.target,user.id) && policy.permitted(p,run.target,run.actor),
+    check(policy.permitted(p,run.target,user.id),
       '建议项目授权已变化。',403)
     return reviewed(run,ticket,adjustment).classification
   }
 
-  const client = createRoutingClient(runs.queued, store, { inspect, refresh, finish, complete,
-    prompt: policy.prompt, intake: controls.intake })
-  return { configure, confirmProject, enqueue, override, recheck, decide, snapshot, projection, ...client }
+  const client = createRoutingClient(runs.queued, store, { refresh, finish, complete, prompt:policy.prompt, intake })
+  return { configure, confirmProject, enqueue, override, recheck, decide, snapshot, projection, client }
 }

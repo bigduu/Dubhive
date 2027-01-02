@@ -14,16 +14,16 @@ function board(file = ':memory:', columns) {
   const db = new Database(file)
   const store = records(db)
   const access = createAccess(db)
-  const work = createWork(db, store, access, { columns:createColumns(store, access) })
+  const work = createWork(db, store, access, { columns:createColumns(store, access) }).order
   const order = createOrder(store, work)
   return {
     add(id, status = 'backlog', project = 'a', version = 1, columnId) {
       return store.put(project, 'ticket', { id, status, version, title: id, columnId })
     },
     read(project = 'a') {
-      return order.snapshot(project, work.snapshot(project).tickets, columns).ticketOrder
+      return order.snapshot(project, work.ordering(project).tickets, columns).ticketOrder
     },
-    tickets: () => work.snapshot('a').tickets,
+    tickets: () => work.ordering('a').tickets,
     move: db.transaction((id, input, scope = actor) => order.move(scope, id, input, columns)),
     [Symbol.dispose]() { db.close() },
   }

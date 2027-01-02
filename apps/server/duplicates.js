@@ -4,7 +4,7 @@ import { manualColumn } from './columns.js'
 
 // Never put a reference to another audience in ticket JSON, activity,
 // notifications or idempotency receipts. Resolve it for each current reader.
-export function duplicateTickets(db, store, access, rules, planning, routing) {
+export function duplicateTickets(db, store, { allowed, rules, activity, override }) {
   const duplicates = duplicateStore(db)
 
   return function change({ projectId:p, user, boardColumns }, ticket, input) {
@@ -21,7 +21,7 @@ export function duplicateTickets(db, store, access, rules, planning, routing) {
       const targetId = field(input.targetId, '原工单', 80)
       check(id !== targetId, '请选择其他工单。')
       const scope = store.locateTicket(targetId)?.scope
-      check(scope && access.allowed(user.id,scope,'dispatch'), '未找到可关联的原工单。', 404)
+      check(scope && allowed(user.id,scope,'dispatch'), '未找到可关联的原工单。', 404)
       const target = store.get(scope,'ticket',targetId)
       current(target.version, input.targetVersion)
       check(target.status !== 'duplicate' && !duplicates.hasDuplicates(id), '重复关系只允许一层，请选择原工单。', 409)
@@ -29,11 +29,11 @@ export function duplicateTickets(db, store, access, rules, planning, routing) {
       check(!rules.list(p).some(r=>r.ticketId===id && ['waiting','attention'].includes(r.status)),
         '请先处理工单上的等待条件。',409)
       duplicates.mark(id, targetId)
-      routing.override(p, ticket, user)
+      override(p, ticket, user)
       next.status = 'duplicate'
       delete next.columnId
     }
-    planning.activity(p, next, user, 'edited', restore ? '取消重复标记，恢复到待办' : '标记为重复，停止处理')
+    activity(p, next, user, 'edited', restore ? '取消重复标记，恢复到待办' : '标记为重复，停止处理')
     return store.put(p, 'ticket', next)
   }
 }

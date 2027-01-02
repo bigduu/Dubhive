@@ -21,7 +21,7 @@ export function createBoard(db, {
     const project = workspace ? {...state,projectId:null,permissions:[]} : state
     const manage = state.permissions.includes('manage')
     if (state.projectId) automations.tick(state.projectId)
-    const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
+    const stateWork = work.snapshot(state)
     const columns = layout.snapshot(state.projectId)
     const portfolio = portfolioFor(state, stateWork.ticketActions)
     if (guest) {

@@ -23,7 +23,7 @@ export function binding(scope, store, access, rule) {
   return { kind, id:target.id, revision:target.revision }
 }
 
-export function handoff(scope, work, ticket, column, input, intake) {
+export function handoff(scope, { editTicket, dispatchTicket }, ticket, column, input, intake) {
   const rule = column.handoff
   if (!rule) {
     check(!input.handoff, '交接规则已移除，请刷新。', 409)
@@ -34,10 +34,8 @@ export function handoff(scope, work, ticket, column, input, intake) {
   check(key && input.handoff?.kind === rule.kind && input.handoff.id === key &&
     input.handoff.revision === rule.revision, '交接安排已变化，请重新确认。', 409)
   const person = ['lead', 'member'].includes(rule.kind)
-  const path = 'tickets/' + ticket.id + '/'
-  const run = (action, data) => work.command(scope, path + action,
-    { ...data, operationId: id(), version: ticket.version })
-  if (person) return run('edit', { assigneeId: key })
+  const base = { operationId:id(), version:ticket.version }
+  if (person) return editTicket(scope, ticket.id, { ...base, assigneeId:key })
   check(!intake.paused, '项目已暂停接单。', 409)
-  return run('dispatch', { [rule.kind+'Id']:key, [rule.kind+'Revision']:rule.revision })
+  return dispatchTicket(scope, ticket.id, { ...base, [rule.kind+'Id']:key, [rule.kind+'Revision']:rule.revision })
 }

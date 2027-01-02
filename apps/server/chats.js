@@ -5,13 +5,14 @@ import { canInvoke, canChat } from './bot-access.js'
 import { selectHarness } from './harnesses.js'
 import { threadFor } from './threads.js'
 import { resolveProjectSkills, skillInstructions } from './project-skills.js'
-import { createCollaboration, roster } from './collaboration.js'
+import { createCollaboration } from './collaboration.js'
+import { roster } from './squad-plan.js'
 import { agentDesign } from './agent-design.js'
 import { createChatClient } from './chat-client.js'
 
 // A chat is never a ticket or an assignment. Only the explicitly confirmed
 // fields cross into shared project records, via the normal creation command.
-export function createChats(db, store, access, work, layout) {
+export function createChats(db, store, access, { client, createTicket, collaboration:actions }) {
   const records = chatStore(db)
   const paused = p => !!store.all(p, 'intake')[0]?.paused
 
@@ -46,8 +47,8 @@ export function createChats(db, store, access, work, layout) {
     return chat
   }
 
-  const collaboration = createCollaboration(db,store,work,target,send)
-  const runner = createChatClient(db, store, work, access, { authorized, paused })
+  const collaboration = createCollaboration(db,store,actions,target,send)
+  const runner = createChatClient(db, store, client, access, { authorized, paused })
   function snapshot({ projectId:p, user, permissions }) {
     if (!p || !permissions.includes('dispatch')) return { chats:[], leadBotId:null }
     const mine = listMine(p,user)
@@ -181,7 +182,7 @@ export function createChats(db, store, access, work, layout) {
       check(input.confirm === true && turn.status === 'completed', '请先核对并确认要公开的内容。')
       check(!turn.linkedTicketId, '这条回复已创建工单。', 409)
       const { title, description, acceptance, routingRevision } = input
-      const ticket = work.command({ ...scope, ...layout.snapshot(p) },'tickets',
+      const ticket = createTicket(scope,
         { title, description, acceptance, routingRevision, operationId:id() })
       store.put(p,'chat-turn',{ ...turn, linkedTicketId:ticket.id })
       store.put(p,'chat',{ ...chat, revision:chat.revision + 1 })

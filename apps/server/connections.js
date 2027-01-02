@@ -3,7 +3,7 @@ import { check, current, field, id, secret, now, digest, requireRole } from './d
 
 // Separate credentials for event ingress, creating unassigned tickets and querying the project.
 // An integration cannot choose a dispatcher, agent, instruction or authorization scope.
-export function createConnections(db, store, access, work, layout, rules, automations, repos) {
+export function createConnections(db, store, access, rules, { createTicket, signal, enablePublishing }) {
   const connections = connectionStore(db)
   function snapshot({ projectId:p, permissions }) {
     return { connections:p ? connections.list(p).filter(c=>!c.disabled && (permissions.includes('manage') ||
@@ -71,7 +71,7 @@ export function createConnections(db, store, access, work, layout, rules, automa
     check(c && a.git?.repository===c.alias && a.git.mode==='write' && a.git.head===r.sha,
       '交付仓库与项目连接不匹配。',409)
     check(access.allowed(c.actor,p,'manage'),'连接创建者已失去管理权限。',409)
-    if(publishRevision!==undefined) repos.enable(p,r,c,a,publishRevision)
+    if(publishRevision!==undefined) enablePublishing(p,r,c,a,publishRevision)
     Object.assign(r,{connectionId:c.id, branch:c.prefix+a.git.runId, repository:c.repo})
   }
   function github(p,c,b) {
@@ -104,7 +104,7 @@ export function createConnections(db, store, access, work, layout, rules, automa
     } else {
       const run=/^github:([1-9]\d{0,19}):[1-9]\d*$/.exec(b.eventId)
       check(run,'无效的 Actions 编号。')
-      result=automations.signal(p,rule,{ eventId:b.eventId,sha:b.sha,status:b.status,
+      result=signal(p,rule,{ eventId:b.eventId,sha:b.sha,status:b.status,
         runUrl:'https://github.com/'+c.repo+'/actions/runs/'+run[1] })
     }
     connections.record(c.id,b.eventId,hash,result)
@@ -133,8 +133,8 @@ export function createConnections(db, store, access, work, layout, rules, automa
       return {result:{tickets:summary}}
     }
     check(b.action==='create','仅支持新建未指派的待办。',403)
-    const t=work.command({projectId:p,user:{id:c.actor,name:c.name},permissions:['dispatch'],
-      ...layout.snapshot(p),manualIntake:true},'tickets',{operationId:c.id+'/'+field(b.eventId,'事件编号',110),
+    const t=createTicket({projectId:p,user:{id:c.actor,name:c.name},permissions:['dispatch'],
+      manualIntake:true},{operationId:c.id+'/'+field(b.eventId,'事件编号',110),
       title:field(b.title,'标题',160),description:field(b.description,'描述',4000,true)})
     return {project:p,result:{id:t.id,number:t.number}}
   })

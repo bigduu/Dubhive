@@ -4,6 +4,7 @@ import { strict as assert } from 'node:assert'
 import { WORKSPACE_SCOPE } from '../packages/resource-wire.js'
 import { createAccess } from '../apps/server/access.js'
 import { records } from '../apps/server/storage/records.js'
+import { createRouting } from '../apps/server/routing.js'
 import { createRoutingPolicy } from '../apps/server/routing-policy.js'
 import { createWorkflows } from '../apps/server/workflows.js'
 
@@ -43,7 +44,7 @@ function fixture() {
     botId: triager.id, botRevision: 1, targets: [member, bot, flow] }
   const user = { id: 'owner' }
   const save = changes => policy.configure('p', user, { ...input, ...changes })
-  return { ...policy, db, store, workflow, save, member, writer, delivery, bot, flow, user, input,
+  return { ...policy, db, store, workflow, save, member, writer, delivery, bot, flow, user, input, access, workflows, register,
     [Symbol.dispose]() { db.close() } }
 }
 
@@ -193,4 +194,43 @@ test('twelve long escaped labels and a full rationale fit without accepting over
   expect(f.parse(escaped, policy).labels).toEqual(labels)
   assert.throws(() => f.parse(JSON.stringify({ ...valid, labels: labelOptions }), policy), { status: 400 })
   assert.throws(() => f.parse(' '.repeat(8192) + escaped, policy), { status: 400 })
+})
+
+test('a project suggestion is withdrawn when its initiator loses the last grant, even if the manager keeps access', () => {
+  using f = fixture()
+  const p = WORKSPACE_SCOPE
+  const classifier = f.register('router', {}, p)
+  f.store.put(p, 'bot', { ...classifier, workspaceShared:true })
+  const device = f.store.get(p, 'device', classifier.deviceId)
+  const events = []
+  const routing = createRouting(f.db, f.store, { access:f.access, workflows:f.workflows,
+    activity: (...args) => events.push(args), intake: () => ({paused:false}) })
+  routing.configure({ projectId:p, user:f.user, permissions:['manage'] }, {
+    ...f.input, botId:classifier.id, targets:[{kind:'project', id:'p'}], labelOptions:['缺陷'],
+  })
+  const ticket = f.store.put(p, 'ticket', { id:'t', title:'修复', status:'backlog', version:1 })
+  const run = routing.enqueue(p, ticket, {id:'member'})
+  const { client, offer } = routing.client
+  const claim = { id:run.id, generation:1, claimId:'claim' }
+  client('start', p, device, claim, () => offer(p,device,true,false,true).job)
+  const report = { ...claim, sessionId:'s' }
+  client('report', p, device, { ...report, status:'running' })
+  client('report', p, device, { ...report, status:'completed',
+    summary:JSON.stringify({choice:'T1', labels:['缺陷'], reason:'私有项目'}) })
+  const current = actor => routing.projection(p, true, actor).routing.t
+  expect(current('member')).toMatchObject({ status:'suggested', target:{id:'p'} })
+  expect(current('other').target).toBeUndefined()
+  const proposal = { runId:run.id }
+  assert.throws(() => routing.decide(p, ticket, {id:'other'}, {...proposal, decision:'classify'}), {status:403})
+  expect(routing.confirmProject(p, ticket, f.user, proposal)).toMatchObject({labels:['缺陷']})
+
+  f.db.run("DELETE FROM access_members WHERE userId='member'")
+  routing.recheck()
+  f.db.run("INSERT INTO access_members VALUES ('team','member')")
+  expect(f.settings(p).mode).toBe('auto')
+  expect(current('owner').status).toBe('manual')
+  expect(current('member').target).toBeUndefined()
+  expect(current('member').classification).toBeUndefined()
+  assert.throws(() => routing.confirmProject(p, ticket, f.user, proposal), { status:409 })
+  expect(JSON.stringify(events)).not.toContain('私有项目')
 })

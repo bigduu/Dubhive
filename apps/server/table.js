@@ -3,7 +3,7 @@ import { check, distinct, field, id as newId, list, requireRole } from './data.j
 
 // Run all edits within the same immediate transaction as a single-ticket write.
 // Reuse its role, revision, workflow, activity, idempotency and triage checks.
-export function tableEdit(user, body, access, work, store, event) {
+export function tableEdit(user, body, access, editTicket, store, event) {
   const { rows, key, value } = body
   check(Array.isArray(rows) && rows.length > 0 && rows.length <= 100, '每次可以更新 1 至 100 张工单。')
   check(['priority','startDate','dueDate','labels','assigneeId','goalId'].includes(key) &&
@@ -41,7 +41,7 @@ export function tableEdit(user, body, access, work, store, event) {
         const previous=ticket.labels ?? []
         next = mode==='add' ? [...new Set([...previous,...changes])] : previous.filter(v=>!changes.includes(v))
       }
-      const updated = work.command(scopes.get(projectId), 'tickets/' + id + '/edit', {
+      const updated = editTicket(scopes.get(projectId), id, {
         version, [key]: next, operationId: newId(),
       })
       if (updated.version !== version) restore.push({ id, projectId, version:updated.version,
@@ -56,7 +56,7 @@ export function tableEdit(user, body, access, work, store, event) {
 // The browser holds a reference only. Values and exact post-edit versions come
 // from the actor's last successful edit. No partial restore on stale grants,
 // a later edit, or an assignment change. Uses the outer immediate transaction.
-export function tableUndo(user, body, access, work, store, event) {
+export function tableUndo(user, body, access, editTicket, store, event) {
   const actor = user.id
   const saved = store.get('', 'tableUndo', actor)
   check(saved.op === body.undo, '已有其他批量操作，无法撤销。', 409)
@@ -69,7 +69,7 @@ export function tableUndo(user, body, access, work, store, event) {
   }
   return store.once('', actor, 'tickets/undo', body, () => {
     for (const { id, projectId, version, value } of saved.rows) {
-      work.command(scopes.get(projectId), 'tickets/'+id+'/edit', {
+      editTicket(scopes.get(projectId), id, {
         version, [saved.key]:value, operationId: newId(),
       })
     }

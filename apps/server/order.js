@@ -39,7 +39,7 @@ export function createOrder(store, work) {
     const { projectId: project, user, permissions } = scope
     requireRole(permissions, 'dispatch')
     return store.once(project, user.id, 'tickets/' + ticketId + '/order', input, () => {
-      const { tickets, intake } = work.snapshot(project)
+      const { tickets, intake } = work.ordering(project)
       const ticket = tickets.find(t => t.id === ticketId)
       check(ticket, '当前项目中找不到该工单。', 404)
       current(ticket.version, input.version)

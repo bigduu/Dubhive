@@ -76,12 +76,24 @@ SQLite 连接、建表、索引、查询和行解码集中在 [storage](../../ap
 
 [智能体定义](../../apps/server/agent-definition.js) 供创建、编辑和草稿校验共用。资源解析由调用方传入，校验头像、开场建议或 MCP 工具列表无需初始化设备目录。
 
+## 工单业务层
+
+[服务入口](../../apps/server/index.js) 装配工单和自动化。[work.js](../../apps/server/work.js) 连接分流、派工、队列和小队，负责同步工单与派工状态。新增调用方时，只传入它用到的操作。
+
+| 修改内容 | 从哪里开始 | 必须保持的边界 |
+| --- | --- | --- |
+| 工单创建、编辑和验收 | [命令](../../apps/server/ticket-commands.js)、[创建与子单](../../apps/server/ticket-intake.js) | HTTP、对话、批量编辑和自动化共用命令。先检查委托范围和当前权限，再按上下文、用户和操作编号读取回执。新操作校验工单版本。 |
+| 看板与排序 | [工单读取](../../apps/server/work-snapshot.js) | 排序只读取工单和接单状态。完整视图按查看者权限隐藏会话和执行配置。 |
+| Triage | [策略](../../apps/server/routing-policy.js)、[运行记录](../../apps/server/routing-runs.js)、[建议解析](../../apps/server/routing-proposal.js)、[应用建议](../../apps/server/routing.js) | Workspace 的项目建议需单独校验发起人和确认人的目标项目权限。移动工单还要校验实际目的地。 |
+| 派工与续接 | [绑定](../../apps/server/dispatch-bindings.js)、[入队](../../apps/server/dispatch-enqueue.js)、[交接](../../apps/server/dispatch-handoff.js) | 交接保留原派工人和冻结的流程步骤，执行前复核授权。Workspace 原生会话只能由原派工人续接。 |
+| 自动化 | [规则](../../apps/server/automation-rules.js)、[执行](../../apps/server/automation-execution.js) | 触发时按原配置人重新授权，只委托派工权限。派工被拒时回滚内部工单写入，外层事务保留待处理记录和事件回执。 |
+
 ## Workflow Kit
 
 1. [工作流配置](../../apps/server/workflows.js) 校验步骤、条件和人员绑定。[派工](../../apps/server/dispatch.js) 冻结执行计划及版本。
 2. [任务队列](../../apps/server/assignment-queue.js) 处理预约到期、撤权和选择任务。活跃或待核对的任务占用设备，即使重连的客户端暂时不支持原会话，也不能绕过它领取新任务。
 3. [设备协议](../../apps/server/assignment-client.js) 校验领取、启动、进度与回执。完成回执通过 [work.js](../../apps/server/work.js) 交给流程或小队。原任务结束和后续派工在同一事务内完成。
-4. [流程决策](../../apps/server/workflow-run.js) 的 `transition` 根据冻结计划与回执决定推进、等待人工审查、打回、停止或完成。派工模块再次核对当前授权、目标版本和原生会话，续接只传上次交付之后的增量信息。
+4. [流程决策](../../apps/server/workflow-run.js) 的 `transition` 根据冻结计划与回执决定推进、等待人工审查、打回、停止或完成。[交接模块](../../apps/server/dispatch-handoff.js) 再次核对当前授权、目标版本和原生会话，续接只传上次交付之后的增量信息。
 5. 自动打回与 [CI 修复](../../apps/server/ci-repair.js) 共用工作流返工上限，人工打回不扣自动次数。`passedFinalStep` 统一判断最后一步是否通过。工作流完成后仍须满足 CI 和人工验收条件。
 
 ## 针对性验证
@@ -93,6 +105,7 @@ bun test tests/channels.test.js tests/automations.test.js tests/wait-conditions.
 bun test tests/server-routing.test.js tests/access.test.js tests/stream.test.js tests/assignment-queue.test.js
 bun test tests/storage-boundaries.test.js tests/access-store.test.js tests/grant-store.test.js tests/ticket-activity-store.test.js
 bun test tests/ticket-store.test.js tests/ticket-index.test.js tests/ticket-context.test.js tests/library.test.js tests/routing-policy.test.js tests/workspace-hub.test.js
+bun test tests/server-dependencies.test.js tests/work-commands.test.js tests/dispatch-bindings.test.js tests/automation-execution.test.js
 bun test tests/workflow-run-kit.test.js tests/workflow-sessions.test.js tests/manual-review.test.js
 node --test e2e/manual-review.mjs e2e/workspace-workflows.mjs e2e/workspace-dispatch.mjs
 ```

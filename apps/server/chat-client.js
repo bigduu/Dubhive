@@ -10,7 +10,7 @@ const live = turn => ['queued','running'].includes(turn.status)
 
 // The Client sees an ordinary private ACP thread. It cannot claim a chat
 // while a ticket or Triage owns the device, or a ticket while chatting.
-export function createChatClient(db, store, work, access, { authorized, paused }) {
+export function createChatClient(db, store, ticketClient, access, { authorized, paused }) {
   const queue = chatQueue(db)
 
   function save(p, turn, status, notice) {
@@ -47,7 +47,7 @@ export function createChatClient(db, store, work, access, { authorized, paused }
 
   function poll(auth, b) {
     const { project:p, device } = auth
-    const ordinary = () => work.client('poll',auth,b)
+    const ordinary = () => ticketClient('poll',auth,b)
     if (b.executing && !privateId(b.executing.id)) return ordinary()
     const ready = b.sessions === true && b.nativeSessions === true
     let first
@@ -73,7 +73,7 @@ export function createChatClient(db, store, work, access, { authorized, paused }
     if (!privateId(b.id)) {
       if (operation === 'start') check(!queue.queued(p,device.id).some(turn => turn.claimId),
         '此设备正在处理其他请求。',409)
-      return work.client(operation, auth, b)
+      return ticketClient(operation, auth, b)
     }
     // Neither message text nor tool events are broadcast to the project feed.
     const t = store.get(p,'chat-turn',b.id)

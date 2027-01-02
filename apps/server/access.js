@@ -1,3 +1,4 @@
+import { requireRole } from "./data.js";
 import { createAccountStore } from "./storage/account.js";
 import { WORKSPACE_SCOPE } from "../../packages/resource-wire.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -276,6 +277,13 @@ export function createAccess(db, onPermissionsChanged = () => {}) {
     return !!member?.admin && !member.disabled && !member.guest;
   }
 
-  return { auth, snapshot, commandScope, scopePermissions, projectPermissions, allowed, current, manages,
+  // A delegated command can narrow live permissions, never restore a revoked grant.
+  function authorize({ projectId, permissions, user }, role) {
+    requireRole(permissions, role);
+    const granted = role === "manage" ? manages(user.id, projectId) : allowed(user.id, projectId, role);
+    if (!granted) fail(403, "当前范围的权限已变化。");
+  }
+
+  return { auth, authorize, snapshot, commandScope, scopePermissions, projectPermissions, allowed, current, manages,
     ticketMembers: store.ticketMembers, dispatchMembers: store.dispatchMembers, dispatchProjects: store.dispatchProjects };
 }

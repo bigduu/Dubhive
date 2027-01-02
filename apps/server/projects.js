@@ -1,17 +1,8 @@
 import { createProjectStore } from './storage/project.js'
-import { check, current, field } from './data.js'
+import { check, current, date, field, priorities } from './data.js'
 
 const statuses = ['planned', 'in_progress', 'paused', 'completed', 'cancelled']
-export const priorities = ['urgent', 'high', 'medium', 'low', 'none']
 const defaults = { overview: '', status: 'planned', priority: 'none', startDate: null, targetDate: null }
-
-export function date(value) {
-  if (value === null) return null
-  const valid = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !value.startsWith('0000') &&
-    Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value
-  check(valid, '请输入有效的日期，格式为 YYYY-MM-DD。')
-  return value
-}
 
 function values({ overview, status, priority, startDate, targetDate }) {
   check(statuses.includes(status), '无效的项目状态。')

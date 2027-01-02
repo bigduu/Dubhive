@@ -85,12 +85,12 @@ export function createServer({
   const work = createWork(db, store, access, { columns:layout, workflows, rules, artifacts })
   const notifications = createNotifications(db, store, access, rules)
 
-  const tickets = ticketContexts(db,store,access,work,layout,rules)
+  const tickets = ticketContexts(db,store,access,work.transfer,layout,rules)
   const policy = executionPolicy(db,store)
-  const chats = createChats(db, store, access, work, layout)
-  const order = createOrder(store, work)
+  const chats = createChats(db, store, access, work.chats)
+  const order = createOrder(store, work.order)
   const events = projectEvents(access, progressReader(db))
-  const automations = createAutomations(db, store, access, work, layout, rules)
+  const automations = createAutomations(db, store, access, rules, work.automation)
 
   function recheck(project) {
     work.recheck(project)
@@ -101,18 +101,20 @@ export function createServer({
   const search = workspaceSearch(db,library)
   const statistics = usageIndex(db)
   const repos = repositories(store,access,rules,db)
-  const links = createConnections(db, store, access, work, layout, rules, automations, repos)
+  const links = createConnections(db, store, access, rules, {
+    createTicket:work.createTicket, signal:automations.signal, enablePublishing:repos.enable,
+  })
   const pool = runtimePool(db,store,policy,chats)
 
   const addresses = {}
   const board = createBoard(db, {
-    access, preferences, executionSnapshot, store, catalog, library, views, work, layout, order,
+    access, preferences, executionSnapshot, store, catalog, library, views, work:work.board, layout, order,
     automations, notifications, artifacts, statistics, chats, links, workflows, rules, policy, repos, cli, manager,
   })
   const scoped = scopedCommands({ chats, catalog, repos, recheck, links, automations, policy,
-    artifacts, workflows, store, layout, order, work, library, addresses })
+    artifacts, workflows, store, layout, order, ticketCommand:work.command, recheckWork:work.recheck, library, addresses })
   const member = memberCommands({ access, search, personalAgents, drafts, preferences, tickets,
-    library, catalog, addresses, work, store, notifications, views, scoped })
+    library, catalog, addresses, editTicket:work.editTicket, subscription:work.subscription, store, notifications, views, scoped })
   const client = clientCommands({ catalog, library, pool, repos, automations, recheck })
   const execute = commandTransaction(db, automations, events)
   const listen = httpListeners({ access, tickets, artifacts, board, events, links, automations,

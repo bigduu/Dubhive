@@ -2,10 +2,9 @@ import { assignedTicket, needsTriage, requirements } from './ticket-assignment.j
 import { ticketBlockers } from './ticket-blockers.js'
 import { parentChain } from './storage/ticket-relation.js'
 import { departedAssignees, nextGeneration } from './storage/ticket.js'
-import { check, distinct, field, id, list, now } from './data.js'
+import { check, date, distinct, field, id, list, now, priorities } from './data.js'
 import { moveEligibility } from './ticket-context.js'
 import { ticketFields } from './ticket-fields.js'
-import { date, priorities } from './projects.js'
 
 const labels = { attributes: '自定义属性', title: '标题', description: '说明', acceptance: '验收标准', goalId: '目标', parentId: '父工单',
   assigneeId: '负责人', priority: '优先级', startDate: '开始日期', dueDate: '截止日期', labels: '标签', dependencyIds: '前置工单' }

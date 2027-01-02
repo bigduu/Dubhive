@@ -36,7 +36,7 @@ export function moveEligibility(db, scope, tickets, activity, rules) {
   }
 }
 
-export function ticketContexts(db,store,access,work,layout,rules) {
+export function ticketContexts(db,store,access,{confirmProject,enqueue,override},layout,rules) {
   function lookup(user,id) {
     check(user,'请先登录。',401)
     const ticket = store.locateTicket(id)
@@ -71,8 +71,8 @@ export function ticketContexts(db,store,access,work,layout,rules) {
       const proposal = input.proposal
       if (proposal!==undefined) check(projectId && proposal && from===WORKSPACE_SCOPE &&
         typeof proposal.triage==='boolean','请核对项目建议。')
-      const classification = proposal && work.confirmProject(from,ticket,user,proposal)
-      work.cancelTriage(from,ticket,user)
+      const classification = proposal && confirmProject(from,ticket,user,proposal)
+      override(from,ticket,user,'工单范围已变更。')
       const next = {...ticket,...classification,projectId,version:version+1,updatedAt:now(),
         columnId:manualColumn(layout.snapshot(to).boardColumns),
         goalId:null,attributes:{},assigneeId:null,assigneeName:null}
@@ -86,7 +86,7 @@ export function ticketContexts(db,store,access,work,layout,rules) {
       store.put(to,'activity',{id:crypto.randomUUID(),ticketId:id,version:next.version,kind:'edited',
         createdAt:next.updatedAt,actorId:user.id,actorName:user.name,
         body:projectId ? '将工单移入本项目，等待重新分配' : '将工单移至工作空间，等待重新分配'})
-      if (proposal?.triage) work.enqueueTriage(to,next,user,true)
+      if (proposal?.triage) enqueue(to,next,user,true)
       event.projects=[from,to]
       return {id,number:ticket.number,projectId,version:next.version}
     })
