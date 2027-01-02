@@ -1,8 +1,10 @@
+import { bindDateRange } from "./form-kit.js"
 import { receipt } from "./command.js"
 import { code } from "./ticket-code.js"
 import { button, choice, field, filterBox, h, hint, icon, select, submit } from "./ui.js"
-import { fieldInputs, readFields } from "./ticket-fields.js"
-import { unscoped, scopeActions } from "./workspace-context.js"
+import { fieldInputs } from "./ticket-fields.js"
+import { unscoped } from "./workspace-context.js"
+import { dependencyOptions, ownerOptions, planningColumns, textFields, ticketEdit, ticketLabels, ticketValues, visibleDependencies } from "./ticket-form.js"
 import { priorities } from "./project-display.js"
 import { createDispatch } from "./create-dispatch.js"
 import { handoffChoices, selection } from "./column-handoff.js"
@@ -13,9 +15,7 @@ export function triageDecision(ticket, decision) {
     success: decision === "return" ? "已送回待分配" : "已移出待分配，留在待办" }
 }
 
-function dependencies(board, ticket) {
-  const options = board.tickets.filter(row => row.id !== ticket?.id && row.status !== "duplicate").reverse()
-  const other = (board.workIndex ?? []).filter(t=>t.status!=="duplicate" && t.projectId!==board.projectId && scopeActions(board,t.projectId)?.dispatch)
+function dependencies(board, ticket, { local:options, other }) {
   if (!options.length && !other.length) return null
   const chosen = new Set(ticket?.dependencyIds)
   const list = h("div", "dependency-list", options.map(row =>
@@ -56,11 +56,11 @@ function compose(form, save) {
 }
 
 export function ticketText(ticket) {
-  const title = field("工单标题", "title", { value: ticket?.title, maxLength: 160, optional: !ticket,
+  const title = field(textFields.title.label, "title", { value: ticket?.title, maxLength: textFields.title.maxLength, optional: !ticket,
     placeholder: ticket ? "写下可独立交付的一件事" : "留空时从任务描述中提取标题" })
-  const description = field("任务描述", "description", { value: ticket?.description, rows: 3, maxLength: 4000,
+  const description = field(textFields.description.label, "description", { value: ticket?.description, rows: 3, maxLength: textFields.description.maxLength,
     optional: !!ticket, required: false, placeholder: ticket ? "补充背景和工作范围" : "用一段话描述想解决的问题" })
-  const acceptance = field("验收标准", "acceptance", { value: ticket?.acceptance, rows: 2, maxLength: 2000,
+  const acceptance = field(textFields.acceptance.label, "acceptance", { value: ticket?.acceptance, rows: 2, maxLength: textFields.acceptance.maxLength,
     optional: true, placeholder: "派工或提交交付前必填，说明如何验收" })
   return {title, description, acceptance}
 }
@@ -79,15 +79,12 @@ export function editTicket(ctx, ticket, options = {}) {
 // with the workspace composer. Only the text controls outlive a scope change.
 export function ticketEditor(ctx, ticket, text, options = {}) {
   const { board, filters } = ctx
-  const command = receipt()
+  const command = ticket ? ticketEdit(ticket) : receipt()
   const workspace = unscoped(board.projectId)
-  const manual = (board.boardColumns ?? []).filter(c => c.stage === "backlog" && !c.hidden)
-  const owners = (board.members ?? []).map(m => [m.id, m.name])
-  if (ticket?.assigneeId && !owners.some(([id]) => id === ticket.assigneeId))
-    owners.push([ticket.assigneeId, (ticket.assigneeName || "原负责人") + "（已无权限）"])
+  const manual = planningColumns(board)
+  const { options:owners } = ownerOptions(board,ticket)
   const goalId = ticket ? ticket.goalId : options.goalId ?? filters.goalId
-  const owner = select("负责人", "assigneeId", [["", ticket && !ticket.needsTriage && !ticket.assigneeId
-    ? "未指派" : "未指派 · 待分配"], ...owners], ticket?.assigneeId ?? options.assigneeId ?? "", false)
+  const owner = select("负责人", "assigneeId", owners, ticket?.assigneeId ?? options.assigneeId ?? "", false)
   const mode = board.triageSettings?.mode
   const automatic = !ticket && (mode === "auto" || mode === "suggest")
   const message = automatic && h("div", "routing-notice", icon("triage"),
@@ -101,7 +98,8 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const save = submit(ticket ? "保存更改" : "创建工单")
   save.id = "save-ticket"
   const {acceptance} = text
-  const prior = dependencies(board, ticket)
+  const links = dependencyOptions(board,ticket)
+  const prior = dependencies(board,ticket,links)
   const byId = new Map(board.tickets.map(t=>[t.id,t]))
   const candidates = board.tickets.filter(t=>{
     if (t.status==="duplicate") return false
@@ -117,7 +115,7 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
   const labelInput = field("标签","labels",{value:ticket?.labels?.join("，"),optional:true,placeholder:"用逗号分隔",maxLength:328})
   const suggestions = board.ticketLabels?.map(name=>button(name,"plus",()=>{
     const input=labelInput.lastChild
-    input.value=[...new Set([...input.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),name])].join("，")
+    input.value = ticketLabels(input.value + "，" + name).join("，")
   },"quiet"))
   const planning = h("div","ticket-edit-grid",
     field("开始日期","startDate",{type:"date",value:ticket?.startDate,optional:true}), ticket && dueDate,
@@ -169,41 +167,15 @@ export function ticketEditor(ctx, ticket, text, options = {}) {
       }
       const { startDate, dueDate } = form.elements
       if (!ticket) startDate.oninvalid = () => { more.open = true }
-      startDate.onchange = () => { dueDate.min = startDate.value }
-      dueDate.onchange = () => { startDate.max = dueDate.value }
-      startDate.onchange()
-      dueDate.onchange()
+      bindDateRange(startDate, dueDate)
       if (options.focus) queueMicrotask(() => form.elements.namedItem(options.focus)?.focus())
     },
+    authorized: next => visibleDependencies(next,links.other,true),
     watch: next => ticket ? next.tickets.find(t => t.id === ticket.id)?.version :
       [next.triageSettings?.revision, next.triageSettings?.inherited, dispatch?.changed(next), next.columnRevision],
     onSubmit: data => {
-      const values = Object.fromEntries(data)
-      readFields(board,ticket,values)
-      for (const key of ["goalId", "assigneeId", "dueDate", "startDate", "parentId"]) values[key] ||= null
-      if (workspace) delete values.goalId
-      values.labels = [...new Set(values.labels.split(/[,，]/).map(s => s.trim()).filter(Boolean))]
-      values.dependencyIds = data.getAll("dependencyIds")
-      const cross = data.getAll("crossDependencyIds")
-      const editable = new Set((board.workIndex ?? []).filter(t=>scopeActions(board,t.projectId)?.dispatch).map(t=>t.id))
-      const priorCross = (ticket?.crossDependencyIds ?? []).filter(id=>editable.has(id))
-      if (cross.length !== priorCross.length || cross.some(id=>!priorCross.includes(id))) {
-        values.crossDependencyIds = [...cross,...(ticket?.crossDependencyIds ?? []).filter(id=>!editable.has(id))]
-      }
-      if (ticket) {
-        const changes = {}
-        for (const [key, value] of Object.entries(values)) {
-          const unchanged = key === "dependencyIds" || key === "labels"
-            ? value.length === (ticket[key]?.length ?? 0) && value.every((id,index) => ticket[key][index] === id)
-            : value === (ticket[key] ?? null)
-          if (!unchanged) changes[key] = value
-        }
-        if (!Object.keys(changes).length) return ctx.closeModal()
-        return { ...command("tickets/" + encodeURIComponent(ticket.id) + "/edit", { version: ticket.version, ...changes }),
-          success: "已更新工单" }
-      }
-      if (!values.title.trim()) delete values.title
-      values.routingRevision = board.triageSettings?.revision
+      const values = ticketValues(board,ticket,data,links)
+      if (ticket) return command(values) ?? ctx.closeModal()
       dispatch?.apply(values)
       const children = options.children.values()
       if (children.length) values.children = children

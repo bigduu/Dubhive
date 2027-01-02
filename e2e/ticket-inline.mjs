@@ -68,6 +68,7 @@ test("inline edits use the active audience, keep conflicts and respect viewer ac
   await side.getByRole("option",{name:"高",exact:true}).click()
   await side.locator(".issue-prop").filter({hasText:"优先级"}).getByRole("combobox").filter({hasText:"高"}).waitFor()
   await detail.locator("#ticket-activity").getByText("更新了优先级").waitFor()
+  assert.equal(await side.locator(".optional-props").evaluate(node => node.open), false)
   await side.getByText("添加属性").click()
   await side.locator("#change-dueDate").click()
   await side.locator("input[name=dueDate]").fill("2030-01-31")

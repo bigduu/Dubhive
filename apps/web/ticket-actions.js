@@ -1,3 +1,4 @@
+import { visibleDependencies } from "./ticket-form.js"
 import { ticketContent } from "./ticket-content.js"
 import { badge, button, choice, field, h, hint, icon, select, stamp, submit, tool, warning } from "./ui.js"
 import { executionLocation } from "./execution-location.js"
@@ -365,13 +366,14 @@ export function ticketActions(ctx, id, move, { page = false } = {}) {
     init: form => syncRouting(ctx, ticket, form),
     sync: (fresh, form) => syncRouting(fresh, ticket, form),
     threads: agentHistory.length ? (form, previous) => ticketThreads(ctx, ticket, form, previous, agentHistory.toReversed(), delivery) : null,
+    authorized: next => visibleDependencies(next,external),
     // A read receipt or a follow toggle must not invalidate an in-progress review.
     watch: next => [{ ...find(next.tickets, id), unread: undefined, subscribed: undefined }, latest(next, ticket),
       squad && squad.childIds.map(key=>{
         const child=find(next.tickets,key)
         return [child?.version, child?.status, next.ciBlocked?.[key]]
       }),
-      next.ciBlocked?.[id], preconditions.map(row => find(next.tickets, row.id)?.version),
+      next.ciBlocked?.[id], external.map(t => find(next.workIndex,t.id)), preconditions.map(row => find(next.tickets, row.id)?.version),
       next.assignments.find(a => a.ticketId === id && a.canContinue)?.id,
       prepareWork && [next.profiles[next.projectId]?.revision, next.bots, next.knowledge, next.workflows, next.workflowSettings,
         next.devices.map(item => [item.id, item.revoked, item.defaultHarnessId, item.harnesses,item.checkoutId,item.repositoryUnavailable])],

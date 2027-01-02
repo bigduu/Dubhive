@@ -1,28 +1,22 @@
 import { markDuplicate } from "./duplicates.js"
 import { moveToPlanningLane } from "./dnd.js"
 import { dismiss, popup } from "./popup.js"
-import { calendar } from "./project-profile.js"
+import { calendar } from "./form-kit.js"
 import { inlineText } from "./inline-text.js"
-import { receipt } from "./command.js"
+import { textFields, ticketEdit } from "./ticket-form.js"
 import { picker } from "./picker.js"
 import { button, icon } from "./ui.js"
 
 function update(ctx, ticket, key, label) {
-  const command = receipt()
-  return (value, after) => ctx.save({
-    ...command("tickets/" + encodeURIComponent(ticket.id) + "/edit", { version: ticket.version, [key]: value }),
-    success: "已更新" + label, after,
-  }, ctx.board.projectId)
-}
-
-const fields = {
-  title: { label: "工单标题", maxLength: 160, heading: "h1" },
-  description: { label: "任务描述", maxLength: 4000, empty: "添加描述…" },
-  acceptance: { label: "验收标准", maxLength: 2000, empty: "添加验收标准，填写后可派工或提交人工交付…" },
+  const edit = ticketEdit(ticket)
+  return (value, after) => {
+    const command = edit({ [key]:value }, "已更新" + label)
+    return command && ctx.save({ ...command, after })
+  }
 }
 
 export function ticketContent(ctx, ticket, key) {
-  const field = fields[key]
+  const field = textFields[key]
   if (!ticket.canEdit && !ticket[key]) return null
   return inlineText(ctx, {
     ...field, key, value: ticket[key] || "", id: "edit-" + key, className: "issue-" + key,
@@ -44,7 +38,7 @@ export function ticketChoice(ctx, ticket, key, label, options, glyph, searchable
     const value = input.value
     input.value = initial
     input.dispatchEvent(new Event("change"))
-    if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
+    if (ctx.guardEditor()) return
     if (key === "columnId" && value === "duplicate") return markDuplicate(ctx,ticket)
     input.disabled = true
     await save(value || null)
@@ -57,11 +51,11 @@ export function ticketDate(ctx, ticket, key, label, display) {
   const trigger = button(display || "设置日期", key === "dueDate" && display ? null : "calendar", null, "resource", "change-" + key)
   trigger.setAttribute("aria-label", "更改" + label)
   const save = update(ctx, ticket, key, label)
-  const dates = { startDate:ticket.startDate, dueDate:ticket.dueDate, targetDate:ticket.dueDate }
-  const menu = calendar(key, dates, label, async next => {
+  const range = key === "startDate" ? { max:ticket.dueDate } : { min:ticket.startDate }
+  const menu = calendar(key, label, { value:ticket[key], ...range }, async next => {
     dismiss()
     trigger.focus()
-    if (ctx.busyEditing()) return ctx.toast("请先保存或取消当前编辑。")
+    if (ctx.guardEditor()) return
     if (next === ticket[key]) return
     trigger.disabled = true
     await save(next)

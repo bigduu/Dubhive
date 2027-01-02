@@ -29,3 +29,9 @@ export function attributes(ticket) {
     ticket.assigneeName && h("span", { className: "ticket-owner", title: "负责人 · " + ticket.assigneeName },
       icon("person"), h("span", "truncate", ticket.assigneeName)))
 }
+
+export function ticketDetailState({ board, filters }, ticket) {
+  const scope = JSON.stringify([board.user.id,board.projectId,ticket.id])
+  if (filters.ticketDetail?.scope !== scope) filters.ticketDetail = { scope, collapsed:false, openPropsAt:null }
+  return filters.ticketDetail
+}

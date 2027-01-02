@@ -5,7 +5,7 @@ import { projectAside, projectHeader } from "./project-frame.js"
 import { pages, workspaceTabs, canOpen } from "./pages.js"
 import { screens } from "./screens.js"
 import { navigation, renderShell, findWork } from "./shell.js"
-import { ticketHeader, ticketProperties } from "./ticket.js"
+import { ticketHeader, ticketProperties } from "./ticket-frame.js"
 import { code } from "./ticket-code.js"
 import { viewState } from "./saved-views.js"
 

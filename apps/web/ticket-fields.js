@@ -1,3 +1,4 @@
+import { ticketLabels } from "./ticket-form.js"
 import { button, field, h, hint, icon, select, submit } from "./ui.js"
 import { dismiss } from "./popup.js"
 
@@ -8,7 +9,7 @@ export function ticketTags(board, ticket, changed = () => {}) {
   const chips = h("div", "triage-tags")
   const suggestions = h("div", "triage-suggestions")
   const input = h("input", { placeholder: "添加标签，按回车确认", "aria-label": "添加标签" })
-  const values = () => [...new Set([...selected, ...input.value.split(/[,，]/).map(s => s.trim()).filter(Boolean)])]
+  const values = () => ticketLabels(input.value,selected)
   function suggest() {
     suggestions.replaceChildren(...known.filter(s => !selected.has(s) &&
       s.toLowerCase().includes(input.value.trim().toLowerCase())).slice(0, 6).map(s =>
@@ -73,16 +74,4 @@ export function fieldInputs(board, ticket) {
     return f.type==="select" ? select(f.name,f.id,[["","未设置"],...f.options.map(o=>[o,o])],value,false) :
       field(f.name,f.id,{value,optional:true,maxLength:160})
   })
-}
-
-export function readFields(board, ticket, values) {
-  const next = {}
-  let changed = false
-  for (const {id} of board.ticketFields || []) {
-    const value = values[id]?.trim()
-    delete values[id]
-    if (value) next[id] = value
-    if (value !== (ticket?.attributes?.[id] || "")) changed = true
-  }
-  if (changed) values.attributes = next
 }

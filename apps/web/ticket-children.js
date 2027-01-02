@@ -77,7 +77,7 @@ export function childEditor(parent, onCount = () => {}) {
   return {field,input,bind,values}
 }
 
-export function batchChildren(ctx, parent) {
+export function batchChildren(ctx, parent, state) {
   const save = submit("添加子工单")
   const children = childEditor(parent, size => {
     save.disabled = !size
@@ -99,7 +99,7 @@ export function batchChildren(ctx, parent) {
       return { ...command("tickets/" + encodeURIComponent(parent.id) + "/children",
         {version:parent.version, routingRevision:board.triageSettings?.revision, children:rows}),
         success:"已添加 " + rows.length + " 张子工单",
-        clearDraft:draft.clear, after() { ctx.filters.collapsedChildren?.delete(parent.id) } }
+        clearDraft:draft.clear, after() { state.collapsed = false } }
     },
   })
 }

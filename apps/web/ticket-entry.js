@@ -1,3 +1,4 @@
+import { ticketLabels } from "./ticket-form.js"
 import { ticketDraft } from "./ticket-draft.js"
 import { childEditor } from "./ticket-children.js"
 import { ticketFiles } from "./ticket-files.js"
@@ -119,7 +120,7 @@ export function workspaceTicket(ctx, initialProjectId = null, options = {}) {
     const caption = h("span", "truncate")
     quickTag.append(caption)
     const showTags = () => {
-      const tags = labels.value.split(/[,，]/).map(s => s.trim()).filter(Boolean)
+      const tags = ticketLabels(labels.value)
       caption.textContent = tags.length ? tags[0] + (tags.length > 1 ? " +" + (tags.length-1) : "") : "添加标签"
       quickTag.title = tags.join("、") || "添加标签"
     }
