@@ -285,7 +285,7 @@ bun run start
 
 只接入可信的项目和工作区。任务会使用本机账号的权限，可能修改文件、调用工具并产生模型费用。工作区指定程序的工作目录，无法限制智能体对其他目录的访问。
 
-1. 工作空间预装官方 Bamboo 插件。新设备通过 `connect` 自动发现时会为缺少可用 Bamboo 的 Client 安装私有副本。可加 `--no-agent-setup` 禁止预装和远程安装。其他官方插件在「插件管理 → 官方插件」按需安装并启用，随后选择「接入 Client」。[接入指引](packages/agent-plugins/README.md#在页面接入-client)列出各平台要求。限定单一入口请用 `--bamboo` 或[本机配置](#本机配置)中的 `harness`。
+1. 工作空间预装官方 Bamboo 插件。新设备通过 `connect` 自动发现时会为缺少可用 Bamboo 的 Client 安装私有副本。可加 `--no-agent-setup` 禁止预装和远程安装。其他官方插件在「插件管理 → 官方插件」按需安装并启用，随后选择「接入 Client」。由 Client 安装的 Codex、Claude Code、Qoder CLI 和 ZCode 可直接点「开始授权」，在厂商网页确认后自动检测。[接入指引](packages/agent-plugins/README.md#在页面接入-client)列出各平台要求。限定单一入口请用 `--bamboo` 或[本机配置](#本机配置)中的 `harness`。
 2. 项目管理员进入**执行设备 → 设备接入指南**，下载 DubHive 客户端，点击**生成连接命令**。在执行机的下载目录粘贴并运行整行命令。配对码 10 分钟内单次有效，请勿分享。也可以用 `--code-stdin` 替换 `--code=…`，从标准输入提供配对码。
 3. `connect` 自动创建 `$DUBHIVE_CLIENT_HOME/workspace`。需要使用 Git 或已有目录时追加 `--workspace` 和已授权的绝对路径。默认设备名为主机名，可用 `--name` 更改。CLI 将程序副本放在设备数据目录，连续确认两次心跳后报告上线。
 4. macOS 使用 LaunchAgent，Linux 使用 systemd 用户服务，通常在重启后登录时自动接单。服务异常退出会由系统重新拉起。在 macOS 上，局域网访问可能需要单独允许本地网络权限。优先将客户端数据保存在用户主目录内，确保登录时可用。临时运行可追加 `--foreground`，不会安装自启服务。

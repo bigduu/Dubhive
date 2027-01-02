@@ -18,6 +18,12 @@ const signIn = {
 
 function loginGuide(plugin,client,label,required) {
   if (!plugin.builtin || !plugin.official || !Object.hasOwn(signIn,plugin.id) || (!required && !client.canLogin)) return
+  if (client.webLogin && !required) return
+  if (client.webLogin && required) return h("section",{id:"plugin-login"},
+    h("strong","",plugin.name+" · 需要授权"),
+    hint(["qoder","zcode"].includes(plugin.id) ? "开始后在此打开官方登录页。授权完成后自动检测，无需输入命令。"
+      : "将在「"+label+"」上打开官方登录页。请在这台设备的浏览器确认，完成后自动检测。"),
+    hint("登录仅用于此 Client 的独立账号目录。密码和密钥请勿填写在 DubHive。"))
   const steps = [
     client.canLogin && command("在「"+label+"」的终端执行", "dubhive harnesses --login "+plugin.id),
     client.canLogin && hint("使用独立配置时，在命令末尾加 --profile 和配对时的配置名。"),
@@ -86,6 +92,18 @@ export function clientSetup(ctx,plugin,guide) {
     if (!client) return detail.replaceChildren(warning("此 Client 已不可用，请重新选择。"))
     const {online,managed,task,status,version} = client
     if (taskId && task?.id!==taskId) return detail.replaceChildren(warning("接入任务已变化，请刷新后核对结果。"))
+    if (pending(task) && task.action==="login") {
+      const link = task.link
+      const remote = ["qoder","zcode"].includes(pluginId)
+      detail.replaceChildren(h("strong","",name+" · 等待授权"),
+        hint(!online ? "Client 暂时离线，正在等待重连。" : link ? "在官方页面确认授权。完成后本页会自动检测。"
+          : task.status==="pending" ? "正在等待 Client 空闲…" : remote ? "正在获取登录入口…" : "请在「"+label(client)+"」的浏览器完成登录。"),
+        hint("仅用于本次授权，最长等待 6 分钟。关闭弹窗后可以重新打开查看。"))
+      actions.append(button("取消授权",null,()=>load("cancel",task.id),"quiet","plugin-login-cancel"))
+      if (link) actions.append(h("a",{href:link,target:"_blank",rel:"noopener noreferrer",className:"primary",id:"plugin-login-link"},"打开官方登录页"))
+      timer = setTimeout(()=>load(null,task.id),1500)
+      return
+    }
     if (pending(task)) {
       const verb = task.action==="install" ? "安装" : "检测"
       detail.replaceChildren(h("strong","",task.status==="running" ? "正在"+verb+"…" : "等待 Client "+verb+"…"),
@@ -96,9 +114,20 @@ export function clientSetup(ctx,plugin,guide) {
     if (!online) return detail.replaceChildren(hint("Client 已离线。请启动设备上的 Client 后刷新，或选择其他设备。"))
     if (managed && action==="select") return load("detect")
     actions.append(managed ? detect : button("刷新状态","refresh",()=>load(),"quiet"))
-    const login = task?.code==="login_required" || (!task && status==="login_required")
+    const login = task?.code==="login_required" || (status==="login_required" && (!task || task.action==="login"))
+    if (task?.code==="no_models" || status==="no_models" && task?.status!=="ready") {
+      detail.replaceChildren(h("strong","",name+" · 已登录"),hint("当前账号没有可用模型。请核对厂商的模型权限或额度，完成后重新检测。"))
+      return
+    }
     const account = loginGuide(plugin,client,label(client),login)
-    if (login && account) return detail.replaceChildren(account)
+    if (login && account) {
+      detail.replaceChildren(account)
+      if (client.webLogin && status==="login_required") {
+        if (task?.action==="login") detail.append(hint(({cancelled:"本次授权已取消。",expired:"本次授权已过期。"})[task.status] || task.message || "未完成授权，请重试。"))
+        actions.append(button("开始授权","right",()=>load("login"),"primary","plugin-login-start"))
+      }
+      return
+    }
     if (managed && ["failed","expired"].includes(task?.status)) {
       const reason = task.status==="expired" ? "任务已过期" : "接入失败"
       return detail.replaceChildren(warning(reason+"。"+(task.message || "请检查 Client 后重新检测。")))
@@ -140,9 +169,9 @@ export function clientSetup(ctx,plugin,guide) {
     stop()
     controller = new AbortController()
     const {signal} = controller
-    const post = action==="detect" || action==="install"
-    const data = post ? {userId,pluginId,revision,deviceId,action,operationId:crypto.randomUUID()} : undefined
-    actions.replaceChildren()
+    const post = ["detect","install","login","cancel"].includes(action)
+    const data = post ? {userId,pluginId,revision,deviceId,action,operationId:crypto.randomUUID(),...(action==='cancel' && {taskId})} : undefined
+    if (!taskId || post) actions.replaceChildren()
     refresh.disabled = true
     if (!taskId) detail.replaceChildren(hint(post ? "正在提交请求…" : "正在读取 Client…"))
     try {
@@ -153,10 +182,18 @@ export function clientSetup(ctx,plugin,guide) {
         ctx.toast("插件或账号已变化，请重新打开。")
         return ctx.refresh()
       }
+      const checking = result.clients.find(c=>c.id===deviceId)?.task
+      if (taskId && !post && checking?.id===taskId && checking.action==="login" && pending(checking) &&
+          checking.link && actions.querySelector("#plugin-login-link")?.href===checking.link) {
+        timer = setTimeout(()=>load(null,taskId),1500)
+        return
+      }
+      actions.replaceChildren()
       render(result,action,taskId)
     } catch (error) {
       if (signal.aborted) return
       list.replaceChildren()
+      actions.replaceChildren()
       detail.replaceChildren(warning(error.status ? error.message : "暂时无法确认 Client 状态，请刷新后核对。"))
       if ([401,403,404,409].includes(error.status)) ctx.refresh()
     } finally {
@@ -169,7 +206,7 @@ export function clientSetup(ctx,plugin,guide) {
     authorized:b=>b.user.admin && !b.projectId && b.view==="plugins" &&
       b.plugins.some(p=>p.id===pluginId && p.enabled && p.revision===revision),
     fields:[h("section","plugin-picker",title,list),detail,guide],
-    actions:[button("取消",null,ctx.closeModal,"quiet"),actions],
+    actions:[button("关闭",null,ctx.closeModal,"quiet"),actions],
     init:()=>load(),dispose:stop,
   })
 }

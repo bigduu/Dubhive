@@ -84,7 +84,13 @@ Workspace 默认安装并启用官方 Bamboo 插件。新配对的自动发现�
 | ZCode | 从官方 4.2.4 发行包提取 CLI 0.18.4，另装[社区 ACP 桥](https://github.com/william0wang/zcode-acp) | `zcode login --no-browser` |
 | Kimi Code | Kimi Code 2.12.0 独立程序 | `kimi login` |
 
-页面提供可复制的 `dubhive harnesses --login <插件 ID>`。在所选 Client 的终端执行，使用独立配置时加 `--profile` 和原配置名。示例为 `dubhive harnesses --login bamboo --base-url http://127.0.0.1:45987/v1 --model qwen-native`。服务地址来自设备所有者，密钥只在设备上输入。授权完成后点「重新检测」。可从 ACP 返回的模型中选择，或留空使用默认模型。
+**登录授权**　工作空间管理员只能为本人配对且已开启托管的工作空间 Client 发起授权。选择已安装的执行端，点击「开始授权」。Qoder CLI 和 ZCode 在弹窗提供短时官方登录入口，Codex 和 Claude Code 由 Client 启动本机浏览器，需能使用该设备的图形桌面。每次请求最多 6 分钟。关闭弹窗可稍后查看，点击「取消授权」会中止本次请求。成功后自动检测，再选模型并创建智能体。Qoder 如已登录但无可用模型，请核对账号权限后重新检测。
+
+授权链接仅临时保存在服务端内存，仅设备所有者可见。Client 使用独立目录完成登录并验证 ACP，授权撤销或超时后不采用本次账号。插件、Agent 和项目授权各自生效。更改账号不会将原生会话转给另一个账号。
+
+**本机模型**　管理员可以在 Codex 或 Claude Code 的专用账号目录中放置可选的 `.dubhive-model.json`，仅本人可读写（0600）。例如 `{"baseUrl":"http://127.0.0.1:63370/v1","model":"qwen-native"}`。此地址仅为示例，需由本机提供支持相应 Responses 或 Messages 接口的服务。仅支持无密钥的回环端点，停用或更改配置后旧会话不会转移。页面无法指定设备的服务地址。
+
+**手动设置**　Bamboo、Kimi Code 与未升级的 Client 仍可使用终端。页面提供可复制的 `dubhive harnesses --login <插件 ID>`。在所选 Client 的终端执行，使用独立配置时加 `--profile` 和原配置名。示例为 `dubhive harnesses --login bamboo --base-url http://127.0.0.1:45987/v1 --model qwen-native`。服务地址来自设备所有者，密钥只在设备上输入。授权完成后点「重新检测」。可从 ACP 返回的模型中选择，或留空使用默认模型。
 
 托管安装支持 Linux x64、arm64 与 macOS arm64，除 Bamboo 外也支持 macOS x64。Codex、Claude Code、Qoder 和 ZCode 请准备 Node.js 24。ZCode 还需 macOS 的 unzip 或 Linux 的 tar 与 xz。ZCode 的社区桥使用 plan 模式，可读取专用 ZCode 账号配置。Official 只标记 DubHive 维护的插件，未替第三方程序背书。仅接入可信设备，程序仍有操作系统用户的权限。
 

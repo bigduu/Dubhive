@@ -3,6 +3,7 @@ import { h, hint, select } from "./ui.js"
 
 const status = {
   ready: ["可选", ""],
+  no_models: ["无可用模型", "已登录，请核对账号的模型权限或额度"],
   login_required: ["需登录", "请在设备上登录"],
   missing_adapter: ["缺少适配器", "请安装 ACP 适配器"],
   unavailable: ["不可用", "请检查安装和执行权限"],
