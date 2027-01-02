@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { privateDirectory } from '../../packages/acp/session-home.js';
 import { setupRecipe } from '../../packages/agent-plugins/recipes.js';
 import qwen from '../../plugins/qwen-code/client.example.json';
+import { download, verify } from './official-files.js';
 import { locations } from './discovery.js';
 
 // This release bundles its dependencies. Use the verified archive directly,
@@ -16,21 +17,6 @@ const contents = '2G4lN4msmqgGjjHldWE2W1mJw4NrRvFS2MpFdIg0iL/uPMUcLdN/ID4zBy+4BB
 
 function fail(code) {
   throw Object.assign(new Error(code), { code });
-}
-
-async function download(url, limit, signal) {
-  const response = await fetch(url, { signal, redirect:'error', credentials:'omit', proxy:'' });
-  if (!response.ok || Number(response.headers.get('content-length')) > limit) {
-    await response.body?.cancel();
-    throw Error();
-  }
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of response.body) {
-    if ((size += chunk.length) > limit) throw Error();
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks, size);
 }
 
 // A matching executable name or package.json is insufficient. Check the
@@ -67,7 +53,7 @@ async function install(base, target, signal) {
   await mkdir(base, { mode:0o700, recursive:true });
   const identity = await privateDirectory(base);
   const data = await download(archive, 52 * 1024 * 1024, signal);
-  if (createHash('sha512').update(data).digest('base64') !== integrity) fail('install_failed');
+  verify(data, integrity);
   if (await privateDirectory(base) !== identity) fail('conflict');
   const stage = await mkdtemp(join(base, '.install-'));
   try {
