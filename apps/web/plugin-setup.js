@@ -21,14 +21,14 @@ const signIn = {
 function loginGuide(plugin,client,label,required) {
   if (!plugin.builtin || !plugin.official || !Object.hasOwn(signIn,plugin.id) || (!required && !client.canLogin)) return
   if (client.setupKey && plugin.id==="bamboo") return required && h("section",{id:"plugin-login"},
-    h("strong","","使用自己的 API 密钥"),hint("选择服务商或连接兼容端点，保存后 Client 会自动检测模型。"))
+    h("strong","","使用自己的 API 密钥"),hint("选择服务商、Magpie 本机网关或自定义端点，保存后 Client 会自动检测模型。"))
   if (client.webLogin && !required) return
   if (client.webLogin && required) return h("section",{id:"plugin-login"},
     h("strong","",plugin.name+" · 需要授权"),
     hint(deviceLogin(plugin.id) ? "开始后在此打开官方登录页。授权完成后自动检测，无需输入命令。"
       : "将在「"+label+"」上打开官方登录页。请在这台设备的浏览器确认，完成后自动检测。"),
     hint(plugin.id==="qoder" ? "Qoder 需先登录厂商账号。自带密钥仅限该账号支持的服务商，无法直接配置任意端点。"
-      : client.setupKey ? "已有兼容服务？可直接配置自己的 API 密钥，无需登录厂商账号。" : "登录仅用于此 Client 的独立账号目录。"))
+      : client.setupKey ? "也可以使用 Magpie 网关或自己的 API 密钥，无需登录厂商账号。" : "登录仅用于此 Client 的独立账号目录。"))
   const steps = [
     client.canLogin && command("在「"+label+"」的终端执行", "dubhive harnesses --login "+plugin.id),
     client.canLogin && hint("使用独立配置时，在命令末尾加 --profile 和配对时的配置名。"),
