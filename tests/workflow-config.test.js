@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { strict as assert } from 'node:assert'
-import { records } from '../apps/server/data.js'
+import { records } from '../apps/server/records.js'
 import { createWorkflows } from '../apps/server/workflows.js'
 
 const a = { projectId: 'a', user: { id: 'manager', admin: true }, permissions: ['view', 'manage'] }

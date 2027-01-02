@@ -1,8 +1,9 @@
 import { expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { strict as assert } from 'node:assert'
+import { WORKSPACE_SCOPE } from '../packages/resource-wire.js'
 import { createAccess } from '../apps/server/access.js'
-import { records } from '../apps/server/data.js'
+import { records } from '../apps/server/records.js'
 import { createRoutingPolicy } from '../apps/server/routing-policy.js'
 import { createWorkflows } from '../apps/server/workflows.js'
 
@@ -11,7 +12,7 @@ function fixture() {
   const access = createAccess(db)
   const store = records(db)
   const workflows = createWorkflows(store)
-  const policy = createRoutingPolicy(db, store, access, workflows)
+  const policy = createRoutingPolicy(store, access, workflows)
   db.exec(`INSERT INTO access_projects VALUES ('p','项目'), ('q','其他项目');
     INSERT INTO access_users(id,name,passwordHash,admin) VALUES
       ('owner','管理人','',1), ('member','执行者','',0), ('review','验收人','',0), ('other','他人','',0);
@@ -45,6 +46,17 @@ function fixture() {
   return { ...policy, db, store, workflow, save, member, writer, delivery, bot, flow, user, input,
     [Symbol.dispose]() { db.close() } }
 }
+
+test('workspace routing lists only dispatchable projects and drops revoked team grants immediately', () => {
+  using f = fixture()
+  const projects = actor => f.options(WORKSPACE_SCOPE, actor).targets.filter(t => t.kind === 'project').map(t => t.id)
+  expect(projects('owner')).toEqual(['p'])
+  expect(projects('member')).toEqual(['p'])
+  expect(projects('review')).toEqual([])
+  f.db.exec("DELETE FROM access_members WHERE userId='member'")
+  expect(projects('member')).toEqual([])
+  expect(projects('other')).toEqual(['q'])
+})
 
 test('routing choices are local, executable and explicitly authorized, with a versioned off switch', () => {
   using f = fixture()

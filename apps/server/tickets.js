@@ -1,3 +1,4 @@
+import { assignedTicket, needsTriage, requirements } from './ticket-assignment.js'
 import { ticketBlockers } from './ticket-blockers.js'
 import { check, distinct, field, id, list, now } from './data.js'
 import { moveEligibility } from './ticket-context.js'
@@ -22,27 +23,6 @@ function titleFromDescription(description) {
   const sentence = line.match(/^.*?[。！？.!?]/u)?.[0]
   if (sentence && sentence.length <= titleLimit) return sentence
   return points.slice(0, 60).join('').trimEnd()
-}
-
-// Existing unassigned tickets join automatically. Deferral ends at the next
-// assignment so cancellation or rework can bring the ticket back.
-export const needsTriage = t => t.status === 'backlog' && !t.assigneeId && !t.triageDeferred
-
-export function assignedTicket({ triageDeferred, ...ticket }, assignment) {
-  return { ...ticket, version: ticket.version + 1, assignmentId: assignment.id, status: assignment.status,
-    updatedAt: assignment.updatedAt, runAt: assignment.runAt ?? null }
-}
-
-// Store what the person or agent actually agreed to, independent of later
-// planning edits, board moves and workflow transitions.
-export function requirements(ticket) {
-  const { title, description, acceptance, goalId, version, assigneeId, assigneeName, dueDate, priority, dependencyIds } = ticket
-  return { title, description, acceptance, goalId, version, assigneeId, assigneeName, dueDate, priority, dependencyIds }
-}
-
-export function dispatchMembers(db, project) {
-  return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r ON u.id=r.userId
-    WHERE r.projectId=? AND r.role IN ('owner','dispatcher') ORDER BY u.name,u.id`).all(project)
 }
 
 export function createTickets(db, store, rules, access) {
@@ -87,18 +67,13 @@ export function createTickets(db, store, rules, access) {
         if (event.kind === 'routing') event.body = '更新了工单分配进度'
       }
     }
-    return { ticketActions, members: dispatch ? dispatchMembers(db, p) : [], activity,
-      mentionable: canComment ? projectPeople(p) : [] }
-  }
-
-  function projectPeople(p) {
-    return db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r
-      ON u.id=r.userId WHERE r.projectId=? ORDER BY u.name`).all(p)
+    return { ticketActions, members: dispatch ? access.dispatchMembers(p) : [], activity,
+      mentionable: canComment ? access.ticketMembers(p) : [] }
   }
 
   function comment(p, ticket, user, input) {
     const body = field(input.body, '评论', 4000)
-    const people = projectPeople(p)
+    const people = access.ticketMembers(p)
     const mentions = distinct(list(input.mentions ?? [], '提及', 16), '提及').map(key => {
       const person = people.find(m => m.id === key)
       check(person && body.includes('@' + person.name), '提及的成员或正文已发生变化。', 409)
@@ -148,7 +123,7 @@ export function createTickets(db, store, rules, access) {
     const data = { ...base, ...input }
     const ticketId = previous?.id ?? id()
     validateParent(p, ticketId, data.parentId)
-    const assignee = data.assigneeId === null ? null : dispatchMembers(db, p).find(m => m.id === data.assigneeId)
+    const assignee = data.assigneeId === null ? null : access.dispatchMembers(p).find(m => m.id === data.assigneeId)
     check(assignee !== undefined, '请选择当前项目中有派工权限的成员。', 409)
     const categories = classification(data)
     const startDate = date(data.startDate), dueDate = date(data.dueDate)
@@ -201,8 +176,8 @@ export function createTickets(db, store, rules, access) {
   // later rejoin the team. Completed rounds keep their original attribution.
   function clearDeparted() {
     const rows = db.query(`SELECT scope, id FROM workspace_tickets e WHERE json_extract(body,'$.assigneeId') IS NOT NULL AND json_extract(body,'$.status')!='accepted'
-      AND NOT EXISTS (SELECT 1 FROM access_ticket_roles r WHERE r.projectId=e.scope
-        AND r.userId=json_extract(e.body,'$.assigneeId') AND r.role IN ('owner','dispatcher'))`).all()
+      AND NOT EXISTS (SELECT 1 FROM access_ticket_dispatchers r WHERE r.projectId=e.scope
+        AND r.userId=json_extract(e.body,'$.assigneeId'))`).all()
     for (const { scope:project, id } of rows) {
       const old = store.get(project,'ticket',id)
       const ticket = store.put(project, 'ticket', { ...old, assigneeId: null, assigneeName: null,

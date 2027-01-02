@@ -1,7 +1,7 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { canInvoke, visibleBot } from './bot-access.js'
 import { check } from './data.js'
-import { runtimeSeen } from './runtime-pool.js'
+import { runtimePresence, runtimeSeen } from './runtime-store.js'
 import { workspaceStore } from './workspace-store.js'
 
 // Workspace recipes and runtimes stay in the library. Both the scheduler
@@ -86,9 +86,7 @@ export function workspaceExecution(db, records) {
       bots.push(item)
       if (devices.has(bot.deviceId)) continue
       const device = store.get(WORKSPACE_SCOPE,'device',bot.deviceId)
-      const stamp = seen.get(device.id)
-      devices.set(device.id,{...device,canEdit:false,online:!!stamp && stamp>Date.now()-20000,
-        lastSeenAt:stamp ? new Date(stamp).toISOString() : null})
+      devices.set(device.id,{...device,canEdit:false,...runtimePresence(seen.get(device.id))})
     }
     return {bots,devices:[...devices.values()],projectSkills:[...projectSkills.values()],
       knowledgeFolders:store.all(WORKSPACE_SCOPE,'knowledge-folder'),knowledgeActivity:{}}

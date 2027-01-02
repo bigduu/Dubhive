@@ -9,12 +9,14 @@ import { agentDrafts } from './agent-drafts.js'
 import { ticketDrafts } from './ticket-drafts.js'
 import { personalPreferences } from './preferences.js'
 import { createAccess } from './access.js'
-import { records, check } from './data.js'
+import { check } from './data.js'
+import { records } from './records.js'
 import { createLibrary } from './library.js'
 import { runtimePool } from './runtime-pool.js'
 import { createCatalog } from './catalog.js'
 import { createColumns } from './columns.js'
 import { createOrder } from './order.js'
+import { progressReader } from './progress.js'
 import { projectEvents } from './events.js'
 import { createWorkflows } from './workflows.js'
 import { usageIndex } from './statistics.js'
@@ -80,15 +82,15 @@ export function createServer({
   const workflows = createWorkflows(store, db)
   const rules = automationStore(db)
   const artifacts = createArtifacts(db, store, access)
-  const work = createWork(db, store, access, workflows, rules, artifacts)
+  const layout = createColumns(store, access)
+  const work = createWork(db, store, access, { columns:layout, workflows, rules, artifacts })
   const notifications = createNotifications(db, store, access, rules)
 
-  const layout = createColumns(store, access)
   const tickets = ticketContexts(db,store,access,work,layout,rules)
   const policy = executionPolicy(db,store)
   const chats = createChats(db, store, access, work, layout)
   const order = createOrder(store, work)
-  const events = projectEvents(access, work)
+  const events = projectEvents(access, progressReader(db))
   const automations = createAutomations(db, store, access, work, layout, rules)
 
   function recheck(project) {
@@ -106,7 +108,7 @@ export function createServer({
   const addresses = {}
   const board = createBoard(db, {
     access, preferences, executionSnapshot, store, catalog, library, views, work, layout, order,
-    automations, notifications, artifacts, statistics, chats, links, workflows, policy, repos, cli, manager,
+    automations, notifications, artifacts, statistics, chats, links, workflows, rules, policy, repos, cli, manager,
   })
   const scoped = scopedCommands({ chats, catalog, repos, recheck, links, automations, policy,
     artifacts, workflows, store, layout, order, work, library, addresses })

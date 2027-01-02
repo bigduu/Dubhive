@@ -1,6 +1,6 @@
 import { planBrief, squadBlock } from './squad-autonomy.js'
 import { roster } from './collaboration.js'
-import { assignedTicket, requirements } from './tickets.js'
+import { assignedTicket, requirements } from './ticket-assignment.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { canInvoke, requireInvocation } from './bot-access.js'
 import { checkoutPlan, compatible } from './git.js'

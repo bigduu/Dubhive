@@ -1,7 +1,7 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check, current, field, id, now } from './data.js'
 import { selectHarness } from './harnesses.js'
-import { runtimeSeen } from './runtime-pool.js'
+import { runtimeOnline, runtimeSeen } from './runtime-store.js'
 import { threadFor } from './threads.js'
 
 // A first agent has no bot yet. Use a private, disposable ACP turn directly
@@ -32,7 +32,7 @@ export function agentDesign(db, store, access, paused) {
     if (data.actorId) current(actor,data.actorId)
     const runtimeId = field(data.deviceId,'运行时')
     const selected = target(p,actor,runtimeId,data.harnessId)
-    check(runtimeSeen(db,p).get(selected.deviceId) > Date.now()-20000, '执行设备离线，请连接后重试。', 409)
+    check(runtimeOnline(runtimeSeen(db,p).get(selected.deviceId)), '执行设备离线，请连接后重试。', 409)
     const goal = field(data.goal,'职责要求',3000)
     const modelId = field(data.modelId,'ACP 模型 ID',120,true)
     check(!/\s/.test(modelId), '模型 ID 请勿包含空白字符。')

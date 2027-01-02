@@ -61,6 +61,14 @@ GitHub 适配器负责验签与工作流匹配，`hookDelivery(env)` 对临时�
 
 在 `commandTransaction` 中同步执行写操作。处理函数只记录受影响的范围和事件，自动化在事务中检查触发条件，提交后才发出页面通知。不要在事务内等待网络请求。
 
+### 数据访问与权限
+
+- [data.js](../../apps/server/data.js) 只放校验、标识和时间等通用函数。[records.js](../../apps/server/records.js) 负责按范围读写、事务内通知和按范围与操作人隔离的幂等回执。读取记录前，调用方须先核实授权。
+- [access-store.js](../../apps/server/access-store.js) 查询成员、团队和当前有效授权。[access.js](../../apps/server/access.js) 合并角色并判断权限。看板批量读取项目权限，写操作在事务中单独复核。分流候选项目使用 `dispatchProjects`，要求当前操作人拥有该项目的派工权。
+- [ticket-store.js](../../apps/server/ticket-store.js) 维护工作空间内唯一的工单编号。普通保存只写原范围。[移动工单](../../apps/server/ticket-context.js) 核对来源和目标权限、清理原项目字段后，在一条语句中校验来源与版本并更新项目和内容。
+- [ticket-index.js](../../apps/server/ticket-index.js)、详情中的跨项目依赖和搜索共用 `visibleTicketScopes`，首个 SQL 参数绑定当前登录用户的 ID。关联工单也要单独过滤。隐藏的前置工单可阻止交付，页面仅显示受限提示。[portfolio.js](../../apps/server/portfolio.js) 负责分组、统计和待办列表。
+- [runtime-store.js](../../apps/server/runtime-store.js) 按授权绑定查询心跳和占用情况。[runtime-pool.js](../../apps/server/runtime-pool.js) 负责选择执行队列。跨项目复用一台设备时，项目只接收自己的绑定标识。
+
 ## Workflow Kit
 
 1. [工作流配置](../../apps/server/workflows.js) 校验步骤、条件和人员绑定。[派工](../../apps/server/dispatch.js) 冻结执行计划及版本。
@@ -76,6 +84,7 @@ node --test e2e/select.mjs e2e/workspace-navigation.mjs
 bun test tests/agent-kit.test.js tests/discovery.test.js tests/harness-routing.test.js tests/session-isolation.test.js tests/acp-resume.test.js
 bun test tests/channels.test.js tests/automations.test.js tests/wait-conditions.test.js
 bun test tests/server-routing.test.js tests/access.test.js tests/stream.test.js tests/assignment-queue.test.js
+bun test tests/ticket-store.test.js tests/ticket-index.test.js tests/ticket-context.test.js tests/library.test.js tests/routing-policy.test.js tests/workspace-hub.test.js
 bun test tests/workflow-run-kit.test.js tests/workflow-sessions.test.js tests/manual-review.test.js
 node --test e2e/manual-review.mjs e2e/workspace-workflows.mjs e2e/workspace-dispatch.mjs
 ```

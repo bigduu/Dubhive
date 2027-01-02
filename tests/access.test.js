@@ -119,6 +119,41 @@ test("a space admin manages accounts and teams without access to private project
   expect(board(owner.cookie).projects).toEqual([rename.body]);
 });
 
+test("directory visibility follows only the selected project and current team membership", async () => {
+  const { post, board, signIn } = fixture();
+  const admin = await signIn("管理员");
+  const lead = await signIn("项目负责人", admin.cookie);
+  const peer = await signIn("团队成员", admin.cookie);
+  const { body: team } = await post("teams", { name: "产品组", memberIds: [peer.id] }, admin.cookie);
+  const { body: owned } = await post("projects", { name: "交付" }, lead.cookie);
+  const { body: other } = await post("projects", { name: "只读" }, admin.cookie);
+  const grant = (subjectType, subjectId) =>
+    post("projects/" + other.id + "/grants", { subjectType, subjectId, role: "viewer" }, admin.cookie);
+  await grant("user", lead.id);
+  await grant("team", team.id);
+
+  const managed = board(lead.cookie, owned.id);
+  expect(managed.users.map(u => u.id)).toContain(peer.id);
+  expect(managed.teams).toEqual([{ ...team, memberIds: [] }]);
+  expect(managed.grants).toEqual([{ subjectType: "user", subjectId: lead.id, role: "owner" }]);
+  function restricted(scope) {
+    const view = board(lead.cookie, scope);
+    expect(view.users.map(u => u.id)).toEqual([lead.id]);
+    expect(view.teams).toEqual([]);
+    expect(view.grants).toEqual([]);
+    expect(view.leadCandidates).toEqual([]);
+  }
+  restricted(other.id);
+  restricted(WORKSPACE_SCOPE);
+  const joined = { ...team, memberIds: [peer.id, lead.id] };
+  await post("teams", joined, admin.cookie);
+  expect(board(lead.cookie, other.id).teams).toEqual([joined]);
+  await post("teams", team, admin.cookie);
+  restricted(other.id);
+  restricted(WORKSPACE_SCOPE);
+  expect(board(lead.cookie, owned.id).teams).toEqual([{ ...team, memberIds: [] }]);
+});
+
 test("current direct and Team permissions are combined per project and revoked immediately", async () => {
   const { post, board, signIn, api } = fixture();
   const owner = await signIn("管理员");

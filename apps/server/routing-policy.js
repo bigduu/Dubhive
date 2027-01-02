@@ -3,7 +3,6 @@ import { check, current, distinct, field, list } from './data.js'
 import { compatible } from './git.js'
 import { priorities } from './projects.js'
 import { selectHarness } from './harnesses.js'
-import { dispatchMembers } from './tickets.js'
 import { canInvoke, requireInvocation } from './bot-access.js'
 
 const reference = ({ id, name, revision }) => ({ id, name, revision })
@@ -71,11 +70,7 @@ function parse(summary, settings) {
   return decision
 }
 
-export function createRoutingPolicy(db, store, access, workflows) {
-  const manager = (p, actor) => p === WORKSPACE_SCOPE
-    ? !!db.query('SELECT 1 FROM access_users WHERE id=? AND admin AND NOT disabled').get(actor)
-    : access.allowed(actor,p,'manage')
-
+export function createRoutingPolicy(store, access, workflows) {
   function settings(p) {
     const local = p && store.all(p,'routing-settings')[0]
     if (!p || p===WORKSPACE_SCOPE || (local && local.mode!=='inherit')) return local || disabled()
@@ -125,18 +120,20 @@ export function createRoutingPolicy(db, store, access, workflows) {
     if (!p) return { agents: [], targets: [] }
     const agents = eligible(store.all(p, 'bot').filter(bot => canInvoke(bot, actor)), bot => agent(p, bot).bot)
     const flows = eligible(workflows.list(p), flow => workflow(p, flow))
+    const projects = p === WORKSPACE_SCOPE && actor ? access.dispatchProjects(actor) : []
     const targets = [
-      ...(p===WORKSPACE_SCOPE ? db.query('SELECT id,name FROM access_projects ORDER BY name,id').all()
-        .map(project=>({kind:'project',...project})) : []),
-      ...dispatchMembers(db, p).map(member => ({ kind: 'member', ...member })),
+      ...access.dispatchMembers(p).map(member => ({ kind: 'member', ...member })),
       ...agents.map(bot => ({ kind: 'bot', ...bot })),
       ...flows.map(flow => ({ kind: 'workflow', ...flow })),
     ]
-    return { agents, targets: targets.filter(t => permitted(p, t, actor)) }
+    return { agents, targets: [
+      ...projects.map(project => ({ kind: 'project', ...project })),
+      ...targets.filter(t => permitted(p, t, actor)),
+    ] }
   }
 
   function bindings(p, policy) {
-    check(manager(policy.inherited ? WORKSPACE_SCOPE : p,policy.actor), '分流配置人已无管理权限。', 403)
+    check(access.manages(policy.actor, policy.inherited ? WORKSPACE_SCOPE : p), '分流配置人已无管理权限。', 403)
     check(['suggest', 'auto'].includes(policy.mode), '项目未启用智能分流。', 409)
     const bot = store.get(p, 'bot', policy.botId)
     current(bot.revision, policy.botRevision)
@@ -144,15 +141,16 @@ export function createRoutingPolicy(db, store, access, workflows) {
     const classifier = agent(p, bot)
     const candidates = list(policy.targets, '分流目标', 32)
     check(candidates.length, '请至少选择一个分流目标。')
-    const people = candidates.some(t => t?.kind === 'member') ? dispatchMembers(db, p) : []
+    const people = candidates.some(t => t?.kind === 'member') ? access.dispatchMembers(p) : []
+    const projects = p === WORKSPACE_SCOPE && candidates.some(t => t?.kind === 'project')
+      ? access.dispatchProjects(policy.actor) : []
     const targets = candidates.map(item => {
       check(item && typeof item === 'object', '分流目标无效。')
       const { kind, id, revision } = item
       const hint = field(item.hint, '分流目标说明', 300, true)
       if (kind === 'project') {
-        check(typeof id==='string' && permitted(p,item,policy.actor),'项目不在可分配范围内。',403)
-        const project = db.query('SELECT id,name FROM access_projects WHERE id=?').get(id)
-        check(project,'未找到可分配的项目。',404)
+        const project = projects.find(item => item.id === id)
+        check(project, '项目不在可分配范围内。', 403)
         return {kind,...project,hint}
       }
       if (kind === 'member') {
@@ -178,7 +176,7 @@ export function createRoutingPolicy(db, store, access, workflows) {
   // must remain possible after a selected device or project member disappears.
   function configure(p, user, input) {
     fields(input, ['operationId', 'revision', 'mode', 'botId', 'botRevision', 'instructions', 'targets', 'labelOptions', 'autoPriority'])
-    check(manager(p,user.id), '仅管理员可配置分流。', 403)
+    check(access.manages(user.id, p), '仅管理员可配置分流。', 403)
     current(settings(p).revision, input.revision)
     const next = { ...disabled(), mode: input.mode, actor: user.id, revision: input.revision + 1 }
     if (input.mode === 'inherit') {

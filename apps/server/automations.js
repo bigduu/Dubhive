@@ -40,8 +40,6 @@ export function createAutomations(db, store, access, work, layout, rules) {
   const waits = createWaitConditions(db,store,access,work.continuation)
   const members = db.query(`SELECT DISTINCT u.id,u.name FROM access_users u JOIN access_ticket_roles r
     ON u.id=r.userId WHERE r.projectId=? AND r.role IN ('owner','dispatcher','reviewer') ORDER BY u.name,u.id`)
-  const workspaceManager = db.query("SELECT 1 FROM access_users WHERE id=? AND admin AND NOT disabled AND NOT guest")
-  const manages = (actor,p) => p===WORKSPACE_SCOPE ? !!workspaceManager.get(actor) : access.allowed(actor,p,'manage')
   // List only summaries and run outcomes. Templates and target bindings remain
   // in the selected context and are loaded with a fresh access check.
   function directory({user}) {
@@ -64,7 +62,7 @@ export function createAutomations(db, store, access, work, layout, rules) {
     return name
   }
   function context(p,r) {
-    check(access.allowed(r.actor,p,'dispatch') && (!recurring(r) || manages(r.actor,p)),
+    check(access.allowed(r.actor,p,'dispatch') && (!recurring(r) || access.manages(r.actor,p)),
       '规则创建者的管理或派工权限已变化。',403)
     if (r.publisher) {
       const writer=store.get(p,'device',r.publisher.deviceId)

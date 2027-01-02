@@ -1,5 +1,5 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
-import { runtimeSeen } from './runtime-pool.js'
+import { runtimeOnline, runtimePresence, runtimeSeen } from './runtime-store.js'
 import { canInvoke, canChat } from './bot-access.js'
 
 export function describe(resource, read) {
@@ -42,7 +42,7 @@ function sharedAgents(db,store,user) {
     const selected=device.harnesses?.find(h=>h.id===(bot.harnessId ?? device.defaultHarnessId))
     return {id:bot.id,resourceId:bot.id,kind:'bot',name:bot.name,avatar:bot.avatar,description:bot.description,
       ownerId:bot.ownerId,ownerName:bot.ownerName,revision:bot.revision,
-      deviceName:device.name,harness:selected?.name ?? device.harness,online:seen.get(device.id)>Date.now()-20000,
+      deviceName:device.name,harness:selected?.name ?? device.harness,online:runtimeOnline(seen.get(device.id)),
       projectId:null,grants:[],workspaceShared:bot.workspaceShared,allowChat:canChat(bot,user.id),canInvoke:canInvoke(bot,user.id),canEdit:false,canShare:false}
   })
 }
@@ -67,8 +67,9 @@ function activity(db,item) {
 
 export function directory(db,store,access,{projects,user,users},agent) {
   if (user.guest) return {managers:[],items:[],devices:[],bots:[],members:[],projectSkills:[],canCreate:false}
-  const managers=projects.filter(p=>access.allowed(user.id,p.id,'manage')).map(p=>p.id)
-  const visible=new Set(projects.map(p=>p.id))
+  const permissions=access.projectPermissions(user.id)
+  const visible=projects.filter(p=>permissions.has(p.id)).map(p=>p.id)
+  const managers=visible.filter(id=>permissions.get(id).includes('manage'))
   const mine=db.query(`SELECT r.*,d.seen FROM workspace_resources r LEFT JOIN devices d ON d.device=r.id
     WHERE r.owner=? ORDER BY r.rowid`).all(user.id)
   const resources=new Map()
@@ -77,8 +78,7 @@ export function directory(db,store,access,{projects,user,users},agent) {
     const body=JSON.parse(row.body)
     if (body.revoked) continue
     if (row.kind==='runtime') {
-      body.online=!!row.seen && row.seen>Date.now()-20000
-      body.lastSeenAt=row.seen ? new Date(row.seen).toISOString() : null
+      Object.assign(body,runtimePresence(row.seen))
       result.devices.push(body)
     } else if (row.kind==='skill') result.projectSkills.push(body)
     else if (row.kind==='bot') result.bots.push(body)
@@ -116,8 +116,9 @@ export function directory(db,store,access,{projects,user,users},agent) {
   }
   // Combine grants only when the underlying resource is visible in its own
   // right. Project-only access never reveals the workspace identity.
-  for (const g of db.query('SELECT * FROM resource_grants WHERE revokedAt IS NULL ORDER BY rowid').all()) {
-    if (!visible.has(g.target)) continue
+  const grants=db.query(`SELECT g.*,d.seen FROM resource_grants g LEFT JOIN devices d ON d.device=g.device
+    WHERE g.revokedAt IS NULL AND g.target IN (SELECT value FROM json_each(?)) ORDER BY g.rowid`)
+  for (const g of grants.all(JSON.stringify(visible))) {
     const key=g.direct ? g.resource : g.kind==='bot' ? g.id : g.kind==='runtime' ? g.binding :
       g.kind==='skill' ? JSON.parse(g.refs)[0].id : g.resource
     const grant={id:g.id,projectId:g.target,revision:g.revision,canRevoke:managers.includes(g.target),
@@ -141,9 +142,8 @@ export function directory(db,store,access,{projects,user,users},agent) {
       const device=deviceId && store.get(g.target,'device',deviceId)
       const body=bot || (g.kind==='runtime' ? device : device?.[g.kind==='mcp'?'mcp':'skills']?.find(m=>m.id===key))
       if (!body || body.revoked) continue
-      const stamp=db.query('SELECT seen FROM devices WHERE device=?').get(g.device)?.seen
       Object.assign(item,{name:body.name,deviceId,deviceName:device?.name,harness:device?.harness,
-        online:!!stamp && stamp>Date.now()-20000,version:body.version,tools:body.tools})
+        online:runtimeOnline(g.seen),version:body.version,tools:body.tools})
       if (bot) Object.assign(item,{avatar:bot.avatar,ownerId:bot.ownerId,ownerName:users.find(u=>u.id===bot.ownerId)?.name,
         personal:bot.access?.mode==='private',modelId:bot.modelId})
       grant.targetDeviceId=deviceId

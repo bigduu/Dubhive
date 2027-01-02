@@ -10,7 +10,6 @@ export function duplicateTickets(db, store, access, rules, planning, routing) {
     CHECK(source<>target)
   ) STRICT;
   CREATE INDEX IF NOT EXISTS duplicate_target ON ticket_duplicates(target)`)
-  const find = db.query('SELECT scope FROM workspace_tickets WHERE id=?')
   const incoming = db.query('SELECT 1 FROM ticket_duplicates WHERE target=? LIMIT 1')
   const blocked = db.query(`SELECT 1 FROM ticket_blockers WHERE target=?1
     UNION ALL SELECT 1 FROM workspace_tickets t, json_each(t.body,'$.dependencyIds') d
@@ -30,7 +29,7 @@ export function duplicateTickets(db, store, access, rules, planning, routing) {
       check(ticket.status === 'backlog', '只有待办工单可以标记为重复。', 409)
       const targetId = field(input.targetId, '原工单', 80)
       check(id !== targetId, '请选择其他工单。')
-      const scope = find.get(targetId)?.scope
+      const scope = store.locateTicket(targetId)?.scope
       check(scope && access.allowed(user.id,scope,'dispatch'), '未找到可关联的原工单。', 404)
       const target = store.get(scope,'ticket',targetId)
       current(target.version, input.targetVersion)

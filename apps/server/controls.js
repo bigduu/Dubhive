@@ -1,5 +1,5 @@
 import { check, current, field, now } from './data.js'
-import { runtimeSeen } from './runtime-pool.js'
+import { runtimeOnline, runtimeSeen } from './runtime-store.js'
 
 const audit = (user, input) => ({
   byId: user.id, by: user.name, at: now(), reason: field(input.reason, '操作原因', 2000),
@@ -35,7 +35,7 @@ export function createControls(db, store, update) {
     check(input.confirmed === true, '请先核实原执行已终止，并检查工作区及交付。')
     const seen = runtimeSeen(db,p).get(a.deviceId)
     check(a.status === 'unknown' || (a.status === 'running' &&
-      (a.stopRequest || !seen || seen <= Date.now() - 20000)), '执行仍在线，请先请求停止。', 409)
+      (a.stopRequest || !runtimeOnline(seen))), '执行仍在线，请先请求停止。', 409)
     a.resolution = { ...audit(user, input), previousStatus: a.status, ...(a.notice && { previousNotice: a.notice }) }
     a.handoffStopped = true
     a.notice = '管理员已核对并结束本轮，可按需重新派工。'

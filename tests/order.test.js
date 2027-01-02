@@ -3,15 +3,18 @@ import { Database } from 'bun:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { records } from '../apps/server/data.js'
+import { createAccess } from '../apps/server/access.js'
+import { records } from '../apps/server/records.js'
 import { createOrder } from '../apps/server/order.js'
+import { createColumns } from '../apps/server/columns.js'
 import { createWork } from '../apps/server/work.js'
 
 const actor = { projectId: 'a', user: { id: 'owner' }, permissions: ['view', 'dispatch'] }
 function board(file = ':memory:', columns) {
   const db = new Database(file)
   const store = records(db)
-  const work = createWork(db, store, { allowed: () => true })
+  const access = createAccess(db)
+  const work = createWork(db, store, access, { columns:createColumns(store, access) })
   const order = createOrder(store, work)
   return {
     add(id, status = 'backlog', project = 'a', version = 1, columnId) {

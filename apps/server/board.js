@@ -1,14 +1,16 @@
 import { existsSync } from 'node:fs'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { check } from './data.js'
+import { createPortfolio } from './portfolio.js'
 import { ticketCatalog } from './ticket-catalog.js'
 
 // Keep the board's reads and time-based updates in one snapshot. Mutating
 // endpoints use access.commandScope and never construct this directory.
 export function createBoard(db, {
   access, preferences, executionSnapshot, store, catalog, library, views, work, layout, order,
-  automations, notifications, artifacts, statistics, chats, links, workflows, policy, repos, cli, manager,
+  automations, notifications, artifacts, statistics, chats, links, workflows, rules, policy, repos, cli, manager,
 }) {
+  const portfolioFor = createPortfolio(db, { store, access, columns:layout, rules, routingProjection:work.routingProjection })
   return db.transaction((req, selected, { directory, hub, agent }) => {
     const state = access.snapshot(req, selected ?? (hub === 'personal' || hub === 'documents' || hub === 'statistics' ? WORKSPACE_SCOPE : null))
     if (!state.user) return state
@@ -21,7 +23,7 @@ export function createBoard(db, {
     if (state.projectId) automations.tick(state.projectId)
     const stateWork = work.snapshot(state.projectId, state.permissions.includes('dispatch'), state)
     const columns = layout.snapshot(state.projectId)
-    const portfolio = work.portfolio(state, stateWork.ticketActions)
+    const portfolio = portfolioFor(state, stateWork.ticketActions)
     if (guest) {
       // Do not materialize workspace catalogs or execution settings for a guest.
       const assignments = stateWork.assignments.map(({id,ticketId,generation,kind,botName,status,

@@ -1,8 +1,8 @@
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { squadAutonomy } from './squad-autonomy.js'
-import { createTickets, needsTriage } from './tickets.js'
+import { createTickets } from './tickets.js'
 import { duplicateTickets } from './duplicates.js'
-import { createSubscriptions, personalFlags } from './subscriptions.js'
+import { createSubscriptions } from './subscriptions.js'
 import { createAssignmentClient } from './assignment-client.js'
 import { createAssignmentQueue, active, pending } from './assignment-queue.js'
 import { hasRoute, passedFinalStep } from './workflow-run.js'
@@ -10,11 +10,8 @@ import { check, current, field, id, list, now, requireRole } from './data.js'
 import { createDispatch } from './dispatch.js'
 import { verifyStageMove } from './stage-move.js'
 import { returnStep } from './threads.js'
-import { createColumns, manualColumn } from './columns.js'
-import { laneOf } from './order.js'
-import { progressReader } from './progress.js'
+import { manualColumn } from './columns.js'
 import { createControls } from './controls.js'
-import { runtimeSeen } from './runtime-pool.js'
 import { createRouting } from './routing.js'
 import { canInvoke } from './bot-access.js'
 
@@ -46,9 +43,8 @@ function initialDispatch(input) {
   return target
 }
 
-export function createWork(db, store, access, workflows, rules, artifacts) {
+export function createWork(db, store, access, { columns, workflows, rules, artifacts }) {
   const dispatch = createDispatch(db, store, access, workflows)
-  const columns = createColumns(store)
   const planning = createTickets(db, store, rules, access)
   const subscription = createSubscriptions(db, store, access)
   const controls = createControls(db, store, update)
@@ -117,145 +113,6 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     })
     return { ...(scope && { ...planning.snapshot(scope, tickets), ...routing.snapshot(scope) }), intake: controls.intake(p),
       goals: store.all(p, 'goal'), tickets, assignments: deliveries }
-  }
-
-  const progress = progressReader(db)
-
-  const indexed = db.query(`SELECT t.scope projectId,t.id, json_extract(t.body,'$.title') title,
-    f.subscribed, f.readVersion, pin.ticket pinned, original.id duplicateOf, original.scope originalScope, original.number originalNumber,
-    t.number, json_extract(t.body,'$.status') status,
-    json_extract(t.body,'$.updatedAt') updatedAt, json_extract(t.body,'$.runAt') runAt,
-    json_extract(t.body,'$.createdAt') createdAt, json_extract(t.body,'$.columnId') columnId,
-    json_extract(t.body,'$.attributes') attributes,json_extract(t.body,'$.startDate') startDate, json_extract(t.body,'$.labels') labels,
-    json_extract(t.body,'$.goalId') goalId, json_extract(g.body,'$.title') goalTitle,
-    json_extract(t.body,'$.parentId') parentId,
-    coalesce(json_array_length(t.body,'$.dependencyIds'),0) dependencyCount,
-    (SELECT json_group_array(other.scope) FROM ticket_blockers b JOIN workspace_tickets other ON other.id=b.target
-      WHERE b.source=t.id) otherScopes,
-    json_extract(c.body,'$.actorId') creatorId, json_extract(c.body,'$.actorName') creatorName,
-    json_extract(a.body,'$.botId') botId, json_extract(a.body,'$.botName') botName, json_extract(a.body,'$.kind') kind,
-    json_extract(a.body,'$.workflow.id') workflowId, json_extract(a.body,'$.workflow.name') workflowName,
-    json_extract(a.body,'$.workflow.index') stepNumber,
-    json_extract(a.body,'$.workflow.steps[' || json_extract(a.body,'$.workflow.index') || ']') workflowStep,
-    json_extract(a.body,'$.handoffStopped') stopped, json_extract(a.body,'$.authorityLost') authorityLost,
-    json_extract(a.body,'$.pendingReview') pendingReview, json_extract(a.body,'$.workflow.runId') workflowRun,
-    json_extract(t.body,'$.assigneeId') assigneeId, json_extract(t.body,'$.assigneeName') assigneeName,
-    json_extract(t.body,'$.version') version, json_extract(t.body,'$.priority') priority,
-    json_extract(t.body,'$.triageDeferred') triageDeferred, length(json_extract(t.body,'$.acceptance')) > 0 hasAcceptance,
-    json_extract(t.body,'$.dueDate') dueDate, json_extract(a.body,'$.stopRequest.at') stopRequestedAt,
-    json_extract(a.body,'$.autonomy.phase') squadPhase,
-    json_extract(a.body,'$.deviceId') deviceId, json_extract(a.body,'$.generation') generation, json_extract(a.body,'$.completedAt') completedAt
-    FROM workspace_tickets t LEFT JOIN entities a ON t.scope=a.project AND a.kind='assignment'
-      AND a.id=json_extract(t.body,'$.assignmentId')
-    LEFT JOIN entities g ON g.project=t.scope AND g.kind='goal' AND g.id=json_extract(t.body,'$.goalId')
-    LEFT JOIN entities c ON c.rowid=(SELECT rowid FROM entities WHERE project=t.scope AND kind='activity'
-      AND json_extract(body,'$.kind')='created' AND CAST(json_extract(body,'$.ticketId') AS TEXT)=t.id ORDER BY rowid LIMIT 1)
-    LEFT JOIN ticket_duplicates duplicate ON duplicate.source=t.id
-    LEFT JOIN workspace_tickets original ON original.id=duplicate.target
-    LEFT JOIN ticket_pins pin ON pin.actor=? AND pin.ticket=t.id
-    LEFT JOIN ticket_subscriptions f ON f.actor=? AND f.project=t.scope AND f.ticket=t.id
-    WHERE t.scope=?`)
-
-  // Derive direct-child progress from this project's rows only. A child
-  // changing state must never invalidate an in-flight parent assignment.
-  function attachHierarchy(rows) {
-    const tickets = new Map()
-    for (const row of rows) {
-      row.childCount = 0
-      row.childAccepted = 0
-      tickets.set(row.id, row)
-    }
-    for (const row of rows) {
-      const parent = tickets.get(row.parentId)
-      row.parentTitle = parent?.title ?? null
-      if (!parent) continue
-      parent.childCount++
-      if (row.status === 'accepted') parent.childAccepted++
-    }
-  }
-
-  function portfolio({ user, projects, projectId }, ticketActions) {
-    const ciBlocked = {}, stats = {}, reviews = [], workIndex = [], triage = [], projectActions = {}
-    const commonFields = user.guest ? [] : store.all(WORKSPACE_SCOPE,'ticketField').map(f=>f.id)
-    let selectedRouting = {}, workspaceActions = {dispatch:false, manage:false}
-    const contexts = user.guest ? projects : [null,...projects]
-    const readable = new Set(contexts.map(c=>c?.id ?? WORKSPACE_SCOPE))
-    for (const context of contexts) {
-      const id = context?.id ?? WORKSPACE_SCOPE
-      const actions = {
-        dispatch: access.allowed(user.id, id, 'dispatch'),
-        manage: context ? access.allowed(user.id, id, 'manage') : user.admin,
-      }
-      if (context) projectActions[id] = actions
-      else workspaceActions = actions
-      const canReview = access.allowed(user.id, id, 'review')
-      const { routing: routes, mode } = routing.projection(id, actions.dispatch, user.id)
-      if (id === projectId) selectedRouting = routes
-      const rows = indexed.all(user.id, user.id, id)
-      const { boardColumns } = columns.snapshot(id)
-      const seen = runtimeSeen(db,id)
-      const onlineAfter = Date.now() - 20000
-      const counts = { total: rows.length, accepted: 0, review: 0, running: 0 }
-      attachHierarchy(rows)
-      for (const row of rows) {
-        const { generation, completedAt, kind, assigneeId, assigneeName, dueDate, stopRequestedAt, deviceId } = row
-        const duplicate = row.status === 'duplicate'
-        if (duplicate) counts.total--
-        const columnId = duplicate ? 'duplicate' : laneOf(row, boardColumns)
-        const classification = { columnId, columnName: duplicate ? '重复' : boardColumns.find(c => c.id === columnId)?.name,
-          priority: row.priority ?? 'none', labels: row.labels ? JSON.parse(row.labels) : [] }
-        const item = { projectId: context?.id ?? null, id: row.id, number: row.number, title: row.title, status: row.status,
-          updatedAt: row.updatedAt, runAt: row.runAt, botName: row.botName }
-        if (row.workflowRun && rules.gated(id,row.id,row.workflowRun)) ciBlocked[row.id] = true
-        const triageNeeded = actions.dispatch && needsTriage(row)
-        if (triageNeeded) {
-          triage.push({ projectId: context?.id ?? null, id: row.id, number: row.number, title: row.title, version: row.version,
-            ...(mode !== 'off' && { routingMode: mode }), ...(routes[row.id] && { routing: routes[row.id] }),
-            updatedAt: row.updatedAt, ...classification, dueDate, hasAcceptance: !!row.hasAcceptance })
-        }
-        const human = kind === 'human' ? { kind } : row.pendingReview ? { pendingReview: true } : {}
-        // Derive from the pinned plan so editing a workflow never moves an existing run.
-        const step = row.workflowStep && JSON.parse(row.workflowStep)
-        const handler = row.pendingReview && step?.humanStep
-        const interrupted = row.stopped || row.authorityLost
-        if (step) Object.assign(item, { workflowStage:step.boardStage || step.name, stepNumber:row.stepNumber,
-          ...(interrupted && { handoffStopped:true }), ...(handler && { humanStage:handler.name,
-            handlerId:handler.memberId, handlerName:handler.memberName }) })
-        const checking = item.status === 'unknown' || (item.status === 'running' && row.squadPhase !== 'waiting' && (stopRequestedAt || (seen.get(deviceId) ?? 0) <= onlineAfter))
-        const personal = personalFlags(row.version, row)
-        if (row.pinned) personal.pinned = true
-        if (row.duplicateOf && readable.has(row.originalScope)) {
-          personal.duplicateOf = row.duplicateOf
-          personal.originalNumber = row.originalNumber
-        }
-        if (id === projectId) Object.assign(ticketActions[row.id], personal)
-        if (commonFields.length && row.attributes) {
-          const values = JSON.parse(row.attributes)
-          const shared = commonFields.filter(k=>values[k]).map(k=>[k,values[k]])
-          if (shared.length) item.attributes=Object.fromEntries(shared)
-        }
-        workIndex.push({ ...item, ...human, ...classification, createdAt: row.createdAt ?? row.updatedAt,
-          creatorId: row.creatorId, creatorName: row.creatorName, startDate: row.startDate,
-          goalId: row.goalId, goalTitle: row.goalTitle, botId: row.botId, workflowId: row.workflowId, workflowName: row.workflowName,
-          version: row.version, parentId: row.parentId, parentTitle: row.parentTitle,
-          childCount: row.childCount, childAccepted: row.childAccepted,
-          dependencyCount: row.dependencyCount + JSON.parse(row.otherScopes).filter(p=>readable.has(p)).length,
-          needsTriage: triageNeeded, ...(checking && { needsCheck: true }), ...(assigneeId && { assigneeId, assigneeName }), ...(dueDate && { dueDate }),
-          ...(stopRequestedAt && item.status === 'running' && { stopRequestedAt }), ...personal })
-        if (item.status === 'accepted') counts.accepted++
-        if (item.status === 'running') counts.running++
-        if (item.status === 'review' && (row.pendingReview || !ciBlocked[row.id])) {
-          counts.review++
-          if (canReview && completedAt && (!handler || interrupted || handler.memberId === user.id)) reviews.push({ projectId: item.projectId, id: item.id, title: item.title,
-            number: item.number, ...human, botName: item.botName, ...(handler && {humanStage:handler.name}), generation, completedAt })
-        }
-      }
-      if (context) stats[id] = counts
-    }
-    workIndex.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    triage.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    reviews.sort((a, b) => a.completedAt.localeCompare(b.completedAt))
-    return { ciBlocked, stats, reviews, workIndex, triage, projectActions, workspaceActions, routing: selectedRouting }
   }
 
   function createTicket({ projectId: p, user, boardColumns, manualIntake, squadPlanId }, input) {
@@ -392,7 +249,7 @@ export function createWork(db, store, access, workflows, rules, artifacts) {
     const { plan, target } = dispatch.targets(project, input, actor)
     return plan?.name ?? target.botName
   }
-  return { snapshot, command, client, recheck, portfolio, progress, subscription, previewDispatch, continuation:dispatch.continuation,
+  return { snapshot, command, client, recheck, routingProjection:routing.projection, subscription, previewDispatch, continuation:dispatch.continuation,
     confirmProject:routing.confirmProject, enqueueTriage:routing.enqueue,
     cancelTriage:(p,t,user)=>routing.override(p,t,user,'工单范围已变更。'),
     holdRouting: (p, ticket, user) => routing.override(p, ticket, user, '已设置等待条件，停止自动分配。') }

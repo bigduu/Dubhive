@@ -40,11 +40,9 @@ export function moveEligibility(db, scope, tickets, activity, rules) {
 }
 
 export function ticketContexts(db,store,access,work,layout,rules) {
-  const find = db.query(`SELECT id,number,projectId,scope,json_extract(body,'$.version') version
-    FROM workspace_tickets WHERE id=?`)
   function lookup(user,id) {
     check(user,'请先登录。',401)
-    const ticket = find.get(id)
+    const ticket = store.locateTicket(id)
     check(ticket && access.allowed(user.id,ticket.scope,'view'),'未找到该工单。',404)
     return ticket
   }
@@ -82,8 +80,7 @@ export function ticketContexts(db,store,access,work,layout,rules) {
         columnId:manualColumn(layout.snapshot(to).boardColumns),
         goalId:null,attributes:{},assigneeId:null,assigneeName:null}
       delete next.triageDeferred
-      db.query('UPDATE workspace_tickets SET projectId=? WHERE id=? AND scope=?').run(projectId,id,from)
-      store.put(to,'ticket',next)
+      store.moveTicket(from,to,next)
       // Only neutral authorship follows the ticket. Keep scoped audit events
       // in the original context, out of the destination activity feed.
       const created = events.find(e=>e.ticketId===id && e.kind==='created')

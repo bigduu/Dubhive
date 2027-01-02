@@ -2,7 +2,7 @@ import { check } from './data.js'
 
 // Subscribers are bound to the original authenticated HTTP request, never to
 // a supplied actor id. No replay buffer: reconnect starts at the live snapshot.
-export function projectEvents(access, work) {
+export function projectEvents(access, progress) {
   const groups = new Map()
   const encoder = new TextEncoder()
   const frame = (event, value) => encoder.encode('event: ' + event + '\ndata: ' + JSON.stringify(value) + '\n\n')
@@ -44,7 +44,7 @@ export function projectEvents(access, work) {
         listeners.add(send)
         req.signal.addEventListener('abort', dispose, { once: true })
         timer = setInterval(() => send(encoder.encode(': heartbeat\n\n')), 12000)
-        send(frame('progress', user.guest ? [] : work.progress(project)))
+        send(frame('progress', user.guest ? [] : progress(project)))
       },
       cancel: dispose,
     }, { highWaterMark: 8 })
@@ -56,7 +56,7 @@ export function projectEvents(access, work) {
     if (!clients?.size) return
     // Called only after commit. Stream trouble must never change the response
     // for an already committed claim, update, or final report.
-    const data = action === 'progress' ? frame('progress', work.progress(project)) : frame('change', {})
+    const data = action === 'progress' ? frame('progress', progress(project)) : frame('change', {})
     for (const send of clients) send(data, action === 'progress')
   }
   function recheck() {

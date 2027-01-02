@@ -233,3 +233,24 @@ test('one Client appears once across independent project bindings, preferring an
   const sameName={id:uid(),name:aliases[0].name}
   expect(activeClients([...devices,sameName])).toHaveLength(2)
 })
+
+test('a live Client exposes presence only through each visible and current runtime grant', async()=>{
+  await using f=await setup()
+  const {owner,member,b,c,deviceId,grant,revoke,list,poll}=f
+  await poll()
+  const local=await grant('runtime',deviceId)
+  const sibling=await grant('runtime',deviceId,{targetId:c.id})
+  const directory=await list(member)
+  expect(directory.find(r=>r.id===local.bindingId)).toMatchObject({online:true,imported:true})
+  for (const hidden of [deviceId,sibling.bindingId,sibling.id,c.id]) {
+    expect(JSON.stringify(directory)).not.toContain(hidden)
+  }
+  expect((await member.board(b)).devices[0]).toMatchObject({online:true,id:local.bindingId})
+  await revoke(local.id)
+  await poll()
+  const archived=(await member.board(b)).devices[0]
+  expect(archived).toMatchObject({revoked:true,online:false,lastSeenAt:null})
+  expect(archived.clientGroup).toBeUndefined()
+  expect(await list(member)).toHaveLength(0)
+  expect((await owner.board(c)).devices[0]).toMatchObject({online:true,id:sibling.bindingId})
+})

@@ -1,4 +1,5 @@
 import { check, current, id } from './data.js'
+import { runtimeOnline } from './runtime-store.js'
 
 // A use receipt belongs to one member. New consent creates a new receipt so
 // withdrawing and granting again can never resume an old session.
@@ -58,7 +59,7 @@ export function workspaceUse(db,resources) {
         if (raw.revoked || !raw.sharedProjects) continue
         const {id,name,harness,harnesses,defaultHarnessId,supportsMcp}=raw
         body={id,name,harness,harnesses,defaultHarnessId,supportsMcp,sharedProjects:true,
-          skills:[],mcp:[],workspace:'已获使用权',online:row.seen>Date.now()-20000}
+          skills:[],mcp:[],workspace:'已获使用权',online:runtimeOnline(row.seen)}
       } else if (row.kind==='skill') {
         const version=raw.versions.find(v=>v.revision===row.revision)
         if (!version) continue

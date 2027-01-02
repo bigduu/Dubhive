@@ -1,6 +1,6 @@
 import { check, current, id, now, requireRole } from './data.js'
 import { priorities } from './projects.js'
-import { needsTriage } from './tickets.js'
+import { needsTriage } from './ticket-assignment.js'
 import { createRoutingPolicy } from './routing-policy.js'
 import { createRoutingClient } from './routing-client.js'
 import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
@@ -56,7 +56,7 @@ function changes(run) {
 // A routing decision never owns a ticket or advances its delivery generation.
 // Keep earlier runs as receipt fences, with only the latest visible per ticket.
 export function createRouting(db, store, access, workflows, planning, dispatch, controls) {
-  const policy = createRoutingPolicy(db, store, access, workflows)
+  const policy = createRoutingPolicy(store, access, workflows)
   const latest = db.query(`SELECT body FROM entities WHERE kind='routing' AND project=?
     AND json_extract(body,'$.ticketId')=? ORDER BY rowid DESC LIMIT 1`)
   const pending = db.query(`SELECT body FROM entities WHERE kind='routing' AND project=?

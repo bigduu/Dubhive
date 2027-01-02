@@ -1,4 +1,4 @@
-import { WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
+import { visibleTicketScopes } from './access-store.js'
 import { check, distinct, field, list } from './data.js'
 
 // Cross-context links never enter the ticket JSON, execution snapshot, activity
@@ -17,9 +17,12 @@ export function ticketBlockers(db,access) {
     UNION ALL SELECT target FROM ticket_blockers WHERE source=?1`)
   const pending = db.query(`SELECT 1 FROM ticket_blockers b JOIN workspace_tickets t ON t.id=b.target
     WHERE b.source=? AND json_extract(t.body,'$.status')!='accepted' LIMIT 1`)
-  const links = db.query(`SELECT b.source,b.target,t.scope,json_extract(t.body,'$.status') state
+  // A restricted dependency can block delivery without identifying the ticket.
+  const links = db.query(`WITH visible AS (${visibleTicketScopes})
+    SELECT DISTINCT b.source, CASE WHEN t.scope IN visible THEN b.target END target,
+      json_extract(t.body,'$.status')!='accepted' pending
     FROM workspace_tickets s JOIN ticket_blockers b ON b.source=s.id JOIN workspace_tickets t ON t.id=b.target
-    WHERE s.scope=?`)
+    WHERE s.scope=?2 AND s.scope IN visible`)
 
   function save(scope,user,id,local,input) {
     const keys = values=>distinct(list(values,'前置工单').map(v=>field(v,'编号',80)),'前置工单')
@@ -48,16 +51,14 @@ export function ticketBlockers(db,access) {
     return { dependencyIds, changed: !!(added.length || removed.length) }
   }
 
-  function project({projectId,projects,user},actions) {
-    const scopes = new Set(projects.map(p=>p.id))
-    if (!user.guest) scopes.add(WORKSPACE_SCOPE)
-    for (const row of links.all(projectId)) {
-      const action = actions[row.source]
-      if (scopes.has(row.scope)) {
+  function project({projectId,user},actions) {
+    for (const {source,target,pending} of links.all(user.id,projectId)) {
+      const action = actions[source]
+      if (target) {
         action.crossDependencyIds ??= []
-        action.crossDependencyIds.push(row.target)
-        if (row.state!=='accepted') action.blockedBy.push(row.target)
-      } else if (row.state!=='accepted' && !action.restrictedBlocker) {
+        action.crossDependencyIds.push(target)
+        if (pending) action.blockedBy.push(target)
+      } else if (pending) {
         action.restrictedBlocker=true
         action.blockedBy.push(null)
       }

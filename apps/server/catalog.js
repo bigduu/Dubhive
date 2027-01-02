@@ -1,6 +1,6 @@
 import { WORKSPACE_ID, WORKSPACE_SCOPE } from '../../packages/resource-wire.js'
 import { createKnowledge } from './knowledge.js'
-import { runtimeSeen } from './runtime-pool.js'
+import { runtimePresence, runtimeSeen } from './runtime-store.js'
 import { registration } from './git.js'
 import { invocationPolicy, visibleBot } from './bot-access.js'
 import { inventory, selectHarness } from './harnesses.js'
@@ -192,15 +192,14 @@ export function createCatalog(db, store, access) {
     }
     return {
       devices: store.all(project, 'device').map(d => {
-        const stamp = seen.get(d.id)
+        const stamp = d.revoked ? null : seen.get(d.id)
         if (readOnly.has(d.id)) d.canEdit=false
         if (!manage) {
           delete d.pairingId
           delete d.repositoryKey
         }
         if (hiddenDevices.has(d.id)) Object.assign(d,{skills:[],mcp:[]})
-        return { ...d, clientGroup:clientGroups.get(d.id), lastSeenAt: stamp ? new Date(stamp).toISOString() : null,
-          online: Boolean(!d.revoked && stamp && stamp > Date.now() - 20000) }
+        return { ...d, clientGroup:clientGroups.get(d.id), ...runtimePresence(stamp) }
       }),
       bots,
       projectSkills: sharedSkills.snapshot(project).filter(s=>!hiddenSkills.has(s.id)).map(s=>imported.has(s.id) ? {...s,shared:true,botOnly:imported.get(s.id)==='bot'} : readOnly.has(s.id) ? {...s,canEdit:false} : s),
