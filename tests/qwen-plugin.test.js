@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineNpmPlugin } from '../packages/agent-plugins/sdk.js'
-import { configure } from '../apps/cli/local.js'
+import { configure, scan } from '../apps/cli/local.js'
 import { runAcp } from '../packages/acp/index.js'
 import pkg from '../plugins/qwen-code/package.json'
 import example from '../plugins/qwen-code/client.example.json'
@@ -26,8 +26,11 @@ test.skipIf(!command)('Qwen Code reloads the first prompt from its own isolated 
     const workspace = join(root,'project'), storage = join(root,'profile')
     for (const path of [workspace,storage]) mkdirSync(path,{mode:0o700})
     const settings = {harness:{...example.harness,command}}
-    const {harness} = await configure({workspace,settings})
+    const profile = await configure({workspace,settings})
+    const {harness} = profile
     expect(harness.capabilities.resume).toBe(true)
+    // Repeated cold probes used to intermittently report a healthy CLI as unavailable on macOS.
+    for (let i=0;i<8;i++) expect((await scan(profile)).harness.status).toBe('ready')
     const label = 'QA-' + randomUUID().slice(0,7)
     const options = {storage,timeoutMs:120000}
     const first = await runAcp(harness,workspace,

@@ -78,19 +78,27 @@ function rpcError(error) {
 async function release(child, closed) {
   child.stdin.end();
   if (!child.pid) return;
-  const kill = signal => {
+  const kill = async signal => {
     try {
       return grouped ? process.kill(-child.pid, signal) : child.kill(signal);
     } catch (error) {
-      if (error.code !== 'ESRCH') throw failure('STOP', '无法确认 ACP 客户端已退出，请手动核对。');
+      if (error.code === 'ESRCH') return false;
+      // On macOS an exiting group can reject a signal just before close.
+      // Require both the launcher close and a now-absent process group.
+      if (process.platform === 'darwin' && error.code === 'EPERM' &&
+          await Promise.race([closed, delay(250, false)])) {
+        try { process.kill(-child.pid, 0); }
+        catch (probe) { if (probe.code === 'ESRCH') return false; }
+      }
+      throw failure('STOP', '无法确认 ACP 客户端已退出，请手动核对。');
     }
   };
   await Promise.race([closed, delay(250, null, { ref: false })]);
-  if (kill('SIGTERM')) {
+  if (await kill('SIGTERM')) {
     // A launcher may already have exited while its process group is still
     // draining. Racing against the closed launcher would skip this grace time.
     await delay(250);
-    if (!grouped || kill(0)) kill('SIGKILL');
+    if (!grouped || await kill(0)) await kill('SIGKILL');
   }
   child.stdout.destroy();
   child.stdin.destroy();
