@@ -1,6 +1,7 @@
 import { accessSync, constants, existsSync, mkdtempSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { installedOfficial, needsLogin } from './official-agents.js';
 import { probeAcp } from '../../packages/acp/index.js';
 import { isolationFor, providers, supportsSessionMcp } from '../../packages/acp/providers.js';
 
@@ -101,11 +102,20 @@ export function locations(workspace, options) {
 }
 
 async function initialize(temp, client, options) {
-  // Never initialize in a working repository or create a session. A
-  // successful initialize alone cannot guarantee later account access.
+  // Bamboo advertises resume only with a private session directory.
+  // Probe that exact mode outside both the checkout and any real thread.
   const cwd = mkdtempSync(join(temp, 'dubhive-probe-'));
-  try { return await probeAcp(client, cwd, options); }
-  finally { rmSync(cwd, { recursive: true, force: true }); }
+  let slot;
+  try {
+    if (client.id === 'bamboo' && client.accountRoot) {
+      slot = mkdtempSync(join(temp,'dubhive-bamboo-'));
+      client = {...client,args:[...client.args,'--session-dir',slot]};
+    }
+    return await probeAcp(client, cwd, options);
+  } finally {
+    if (slot) rmSync(slot,{recursive:true,force:true});
+    rmSync(cwd, { recursive:true, force:true });
+  }
 }
 
 export function discoverHarnesses(workspace, options = {}) {
@@ -125,21 +135,39 @@ async function discover({ find, file, desktop, temp, searchPath }, options) {
     const { id, name, commands, args = [], raw, pluginVersion } = plugin;
     const descriptor = { id, name, ...(pluginVersion && { pluginVersion }) };
     const inactive = status => ({ ...descriptor, status, supportsMcp: false });
+    const record = options.installations?.[id];
+    if (record) {
+      try {
+        const {login,bin,...managed} = await installedOfficial(id,record,options.setupSignal ?? AbortSignal.timeout(30000));
+        if (await needsLogin(id,managed.accountRoot)) return inactive('login_required');
+        if (bin) managed.searchPath = [bin,searchPath].join(delimiter);
+        return await probe({id,...managed},true);
+      } catch (error) {
+        options.onManagedFailure?.(error.code ?? 'conflict');
+        return inactive('unavailable');
+      }
+    }
     const command = pluginVersion ? plugin.command && file(plugin.command) : find(commands);
     if (pluginVersion && !command) return inactive('unavailable');
     if (!command) return inactive(raw && (find([raw]) || desktop(plugin)) ? 'missing_adapter' : 'missing');
-    if (!temp) return inactive('unavailable');
-    try {
-      const client = pluginVersion ? plugin : { command, args:[...args], id, ...plugin.launcher?.(find) };
-      const { capabilities, ...agent } = await initialize(temp, client, { timeoutMs, searchPath, verifySession: options.verifyId === id });
-      if (!/^[\p{L}\p{N}_. -]{1,100}$/u.test(agent.name)) agent.name = name;
-      if (!/^v?\d+(?:\.\d+){0,5}(?:[-+][\w.-]+){0,2}$/.test(agent.version)) agent.version = '';
-      return {
-        ...client, name, status: 'ready', capabilities, supportsMcp: supportsSessionMcp(isolationFor(client), agent.name),
-        ...(agent.version && { version: agent.version }), agent, searchPath,
-      };
-    } catch (error) {
-      return inactive(error?.code === 'ACP_AUTH' ? 'login_required' : 'unavailable');
+    return probe(pluginVersion ? plugin : { command, args:[...args], id, ...plugin.launcher?.(find) });
+
+    async function probe(client,managed = false) {
+      if (!temp) return inactive('unavailable');
+      try {
+        const { capabilities, ...agent } = await initialize(temp, client, {
+          timeoutMs:managed ? 20000 : timeoutMs, searchPath:client.searchPath ?? searchPath,
+          verifySession:options.verifyId === id || managed,
+        });
+        if (!/^[\p{L}\p{N}_. -]{1,100}$/u.test(agent.name)) agent.name = name;
+        if (!/^v?\d+(?:\.\d+){0,5}(?:[-+][\w.-]+){0,2}$/.test(agent.version)) agent.version = '';
+        return {
+          ...client, name, status: 'ready', capabilities, supportsMcp: supportsSessionMcp(isolationFor(client), agent.name),
+          ...(agent.version && { version: agent.version }), agent, searchPath:client.searchPath ?? searchPath,
+        };
+      } catch (error) {
+        return inactive(error?.code === 'ACP_AUTH' ? 'login_required' : 'unavailable');
+      }
     }
   }));
 }

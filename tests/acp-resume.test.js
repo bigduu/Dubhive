@@ -23,6 +23,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     const agentCapabilities = mode === 'unsupported' ? {} : mode === 'load' ? { loadSession: true }
       : { sessionCapabilities: { resume: {} }, loadSession: true };
     emit({ id, result: { protocolVersion: 1, agentCapabilities } });
+  } else if (method === 'session/new' && mode.startsWith('selector')) {
+    emit({id,result:{sessionId,configOptions:[{id:'mode',category:'mode',type:'select'},
+      {id:'model',category:'model',type:'select',currentValue:'first'}]}});
+  } else if (method === 'session/set_config_option') {
+    emit({id,result:{configOptions:[{id:'model',currentValue:mode==='selector' ? params.value : 'wrong'}]}});
   } else if (method === 'session/new') emit({ id, result: { sessionId } });
   else if (method === 'session/set_model') {
     if (mode === 'model') emit({ id, result: {} });
@@ -68,6 +73,18 @@ function fixture(mode, kind = 'custom') {
 }
 
 const resumeId = 'original-session';
+
+test('ACP configOptions selects only the model and requires confirmation before prompting',async()=>{
+  using f = fixture('selector');
+  await f.run({modelId:'second'});
+  assert.deepEqual(f.calls()[2],{method:'session/set_config_option',params:{sessionId:resumeId,configId:'model',value:'second'}});
+  using unchanged = fixture('selector');
+  await unchanged.run({modelId:'first'});
+  assert.equal(unchanged.calls()[2].method,'session/prompt');
+  using wrong = fixture('selector-wrong');
+  await assert.rejects(wrong.run({modelId:'second'}),{code:'ACP_MODEL'});
+  assert(!wrong.calls().some(row => row.method==='session/prompt'));
+});
 
 test('explicit model is set before prompting, unsupported models never fall back to defaults', async () => {
   using accepted = fixture('model');

@@ -13,6 +13,7 @@ import { runCheck } from './check.js';
 import { sourceFiles } from './files.js';
 import { progressReporter } from './progress.js';
 import { authorizedJob, sharedProfile } from './shared.js';
+import { officialSetup } from './official-agents.js';
 import { allowsAgentSetup, runAgentSetup } from './agent-setup.js';
 
 async function post(profile, action, body, signal) {
@@ -70,6 +71,7 @@ async function pollServer(journal, profile, stop, executing) {
     sharedProjects: true, sameProjectBindings: true, gitPool: gitPool(entries), nativeProjects,
     ...inventory(profile), models: true, sessions: true, nativeSessions: true, executing,
     agentSetup: allowsAgentSetup(profile),
+    ...(allowsAgentSetup(profile) && {officialSetup:officialSetup(profile)}),
     ...(profile.harnesses && { supportsRefresh: true, refreshed: profile.refreshed }),
   }, stop);
   return { ...result, publishing };

@@ -196,7 +196,7 @@ export async function scan(profile, options) {
   }));
   const { rows, searchPath } = await scanLocations(profile.workspace.real, {
     ...options, previousPath: profile.searchPath, gitRoot: profile.git?.root,
-    externalOnly:profile.externalOnly, plugins,
+    externalOnly:profile.externalOnly, plugins, installations:profile.installations,
   });
   const harnesses = rows.map(row => {
     if (row.id === profile.defaultHarnessId) row.name = profile.harness.name;

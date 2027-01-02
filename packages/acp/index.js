@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { basename, isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isolationFor, provider, supportsSessionMcp } from './providers.js';
+import { advertisedModels } from '../harness-wire.js';
 import { sessionHome } from './session-home.js';
 import { openCodeProject } from './opencode-project.js';
 import { toolActivity } from './progress.js';
@@ -248,7 +249,7 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
     if (!pending || owner !== pending.id || id !== pending.id || method !== undefined) throw invalid();
     if (error !== undefined) {
       const reason = rpcError(error);
-      if (reason.code === 'ACP_RPC' && pending.method === 'session/set_model') {
+      if (reason.code === 'ACP_RPC' && ['session/set_model','session/set_config_option'].includes(pending.method)) {
         throw failure('MODEL', '执行端不支持所选模型，请核对模型 ID 与 ACP 版本。');
       }
       if (reason.code === 'ACP_RPC' && (pending.method === 'session/load' || pending.method === 'session/resume')) {
@@ -349,7 +350,23 @@ export function acpConversation(client, workspace, { mcpServers = [], searchPath
       await delay(0);
     }
     if (openCode && probing) info.projectId = await confirmProject(sessionId);
-    if (modelId) await request('session/set_model', { sessionId, modelId });
+    // ACP config options supersede set_model. Only send the advertised
+    // model selector, never a mode/permission switch supplied by a peer.
+    const selector = Array.isArray(result.configOptions) && result.configOptions.find(option =>
+      option?.type === 'select' && (option.category === 'model' || !option.category && option.id === 'model'));
+    if (probing && client.accountRoot) {
+      const choices = selector?.options ?? result.models?.availableModels;
+      if (Array.isArray(choices)) info.models = advertisedModels(choices.map(o=>o?.value ?? o?.modelId));
+    }
+    if (modelId && selector) {
+      if (!validSessionId(selector.id)) throw invalid();
+      if (selector.currentValue !== modelId) {
+        const updated = await request('session/set_config_option',{sessionId,configId:selector.id,value:modelId});
+        if (!Array.isArray(updated.configOptions) ||
+            !updated.configOptions.some(option=>option?.id===selector.id && option.currentValue===modelId))
+          throw failure('MODEL','执行端未确认所选模型，未发送任务。');
+      }
+    } else if (modelId) await request('session/set_model', { sessionId, modelId });
     return info;
   }
 

@@ -25,6 +25,8 @@ const plugins = {
     configurationOnly: args => args?.includes('--isolated'),
   },
   codex: {
+    executable:client => client.codexExecutable,
+    environment(env,client) { if (client.codexExecutable) env.CODEX_PATH = client.codexExecutable; },
     isolate(env) { env.CODEX_SQLITE_HOME = env.CODEX_HOME; },
     commands:['codex-acp'], raw:'codex', bins:['.codex/bin'],
     bundles:['Codex.app/Contents/Resources/codex', 'ChatGPT.app/Contents/Resources/codex',
@@ -47,10 +49,22 @@ const plugins = {
     sessionMeta: persistent => ({ claudeCode:{ options:{ persistSession:persistent } } }),
   },
   qoder: {
+    managedFiles:['.auth'],
+    isolate(env) { env.QODER_CONFIG_DIR = env.QODER_HOME; },
     commands:['qodercli', 'qoder'], args:['--acp'], bins:['.qoder/bin', '.qodercli/bin'],
     home:'QODER_HOME', dir:'.qoder', prefixes:['QODER_'], files:[],
   },
   zcode: {
+    managedFiles:['v2/provider_config.json','v2/credentials.json'],
+    executable:client => client.zcodeExecutable,
+    isolate(env,root) {
+      env.ZCODE_DATA_BASE_DIR = root;
+      delete env.ZCODE_STORAGE_DIR;
+    },
+    environment(env,client) {
+      if (client.zcodeExecutable) Object.assign(env,{ZCODE_BIN:client.zcodeExecutable,
+        ZCODE_ACP_MODE:'plan', ZCODE_ACP_RUNTIME:'node', ZCODE_ACP_COMPILE:'0'});
+    },
     commands:['zcode-acp'], raw:'zcode', bins:['.zcode/bin'],
     bundles:['ZCode.app/Contents/Resources/glm/zcode.cjs'],
     windows:'AppData/Local/Programs/ZCode/resources/glm/zcode.cjs', linux:'/opt/ZCode/zcode',

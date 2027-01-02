@@ -23,6 +23,7 @@ export function threadBinding(journal, profile, job, { harness, mcpServers }) {
     harness.id, harness.command, harness.args, harness.cli?.real, job.skills, job.mcp, mcpServers,
     profile.git?.repository, profile.git?.base, job.git?.mode, profile.git?.files,
     ...(job.pluginRevision !== undefined ? [{ pluginRevision:job.pluginRevision }] : []),
+    ...(harness.accountRoot ? [{ accountIdentity:harness.accountIdentity }] : []),
     ...(harness.pluginVersion ? [{ version:harness.pluginVersion, isolation:isolationFor(harness) }] : []),
     ...(harness.projectAdapter ? [harness.projectAdapter, harness.repository] : []),
     ...(job.repositoryKey ? [job.bindingId, job.repositoryKey] : []),

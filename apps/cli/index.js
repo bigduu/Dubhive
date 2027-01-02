@@ -9,7 +9,8 @@ import { lockWorkspace, openJournal } from './journal.js';
 import { discoverHarnesses } from './discovery.js';
 import { check, enableDiscovery, label, scan } from './local.js';
 import { daemon, moveDevice, setup } from './service.js';
-import { allowsAgentSetup } from './agent-setup.js';
+import { loginOfficial } from './official-agents.js';
+import { allowsAgentSetup, preinstallBamboo } from './agent-setup.js';
 import { installService, serviceStatus, uninstallService } from './autostart.js';
 import { readSkill, skills, skillsUsage } from './skills.js';
 import { grantRepository, nativeProjects } from './native-projects.js';
@@ -22,6 +23,8 @@ const usage = [
   '  可选 --name 设备名 --workspace /absolute/path [--skill ./SKILL.md | --config /absolute/client.json] --bamboo /absolute/bamboo',
   '  默认创建独立工作目录并安装用户登录时自动启动的后台服务。--foreground 仅在当前终端运行。',
   '  connect 和 setup 可加 --no-agent-setup 禁止从页面检测和安装受支持的智能体程序。',
+  '  connect 在自动发现的 Workspace 设备上预装官方 Bamboo，已有可用版本会保留。',
+  'dubhive harnesses --login <id> [--profile 名称]   在专用账号目录登录，Bamboo 可加 --base-url URL --model ID。',
   'dubhive harnesses --no-agent-setup | --agent-setup  停止 Client 后关闭或开启页面接入。',
   'dubhive service install [--server HTTPS_URL --pin SHA256] [--login-shell]',
   'dubhive service status',
@@ -119,6 +122,7 @@ async function register(journal, args, connect) {
     mkdirSync(parsed.workspace, { recursive: true, mode: 0o700 });
   }
   await setup(journal, parsed);
+  if (connect) await preinstallBamboo(journal);
   return parsed.foreground;
 }
 
@@ -222,6 +226,19 @@ async function main(argv) {
     return;
   }
   if (command === 'harnesses') {
+    if (args[0] === '--login') {
+      const {login, 'base-url':url, model} = parse(args,['login','base-url','model']);
+      check(!url || label(model), '自定义端点需要同时指定 --model 和模型 ID。');
+      const journal = openJournal(home,true);
+      try {
+        const profile = journal.profile();
+        check(profile && allowsAgentSetup(profile) && Object.hasOwn(profile.installations ?? {},login),
+          '请指定本 Client 已安装的官方执行端，使用 dubhive status 查看登记情况。');
+        await loginOfficial(home,profile,login,url,model).catch(() => check(false,'授权未完成，请检查登录状态、地址和程序完整性。'));
+        console.log('请在插件页重新检测，确认模型可用后创建智能体。');
+      } finally { journal.close(); }
+      return;
+    }
     if (args.length === 1 && ['--agent-setup', '--no-agent-setup'].includes(args[0])) {
       const journal = openJournal(home);
       try {
