@@ -55,9 +55,23 @@ repositories: project("Git 仓库","git",{permission:"manage"}),
 
 ## Agent Kit
 
-1. 在 `harness-wire.js` 登记公开 ID。在 `providers.js` 声明本机 ACP 入口、参数、MCP 能力、独立目录和可继承的环境。`custom` 只接受显式配置。
-2. [发现逻辑](../../apps/cli/discovery.js) 负责探测。[session-home.js](../../packages/acp/session-home.js) 负责为执行会话准备独立环境。新增执行端时核对临时探测、并发会话和重启后的原生续接。
-3. `publicHarness` 仅发送公开字段，`isHarnessEntry` 检查清单结构，服务端复核显示字段和权限。`readyHarness` 查找指定执行端，不可用时拒绝派工。启动路径、登录信息和会话目录留在设备上。
+内置插件覆盖 Bamboo、Codex、Claude Code、Qoder、ZCode 和 Kimi Code。`custom` 只接受 Client 所有者的显式配置。
+
+1. [公共目录](../../packages/agent-plugins/catalog.js) 登记 ID、名称和表单字段。新增执行端时在 [Client 插件](../../packages/acp/providers.js) 补充启动入口、目录、允许继承的设置和必要的会话钩子。可执行文件和启动参数只由本机决定。
+2. [发现逻辑](../../apps/cli/discovery.js) 在隔离环境对每个入口执行 ACP 初始化。原生续接由 `session/resume` 或 `session/load` 决定。会话 MCP 同时受插件支持和本机授权约束。
+3. [公开清单](../../packages/harness-wire.js) 限定可上报字段。服务端生成模型输入框和原生项目选择框，Web 按字段作用域显示。插件的元数据无法指定任意控件、脚本和请求地址。
+4. [项目授权](../../apps/server/native-projects.js) 由项目管理员管理。服务端记录项目设备授权、插件和绑定版本，派工、开始执行、续接和撤权时复核。[Client](../../apps/cli/native-projects.js) 只按项目、插件和授权编号三者一起查找本机 ID。操作步骤见[原生项目](client.md#原生项目)。
+
+### ACP 扩展
+
+原生项目是 DubHive 的可选扩展。插件在 `initialize` 结果的 `agentCapabilities._meta.dubhive` 中声明能力，例如 `{"nativeProject":"required","model":false}`。
+
+| 字段 | 取值和行为 |
+| --- | --- |
+| `nativeProject` | 缺省为 `none`。`optional` 可不绑定，已绑定后失效则暂停使用。`required` 只在已绑定的项目内运行。 |
+| `model` | 设为 `false` 会关闭模型配置。缺省允许用户尝试 `session/set_model`，执行端拒绝时停止任务。 |
+
+Client 只在本机向 `session/new`、`session/load` 或 `session/resume` 发送 `params._meta.dubhive.projectId`。结果必须在 `_meta.dubhive.projectId` 回显相同的 ID。缺失、意外返回或不一致都会在发送提示词前终止。可参考[协议测试](../../tests/plugin-kit.test.js)和[双项目联调](../../tests/native-projects.test.js)。
 
 ## Integration Kit
 

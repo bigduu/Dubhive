@@ -126,12 +126,15 @@ export function accessEditor(board, bot, api) {
   limited.hidden = true
   return {
     fields:[field,limited],
-    setResources(device, pins) {
+    setResources(device, pins, plugin) {
       if (!board.workspace) return
       sharing = sharingScope(board, device, pins)
+      const projectOnly = plugin?.capabilities?.nativeProject === "required"
+      if (projectOnly) sharing.isolated = false
       field.hidden = sharing.borrowed
       limited.hidden = !sharing.borrowed
-      unavailableSharing.textContent = device ? "此执行环境不支持隔离。更换执行环境后可使用无项目派工与个人对话。" :
+      unavailableSharing.textContent = projectOnly ? "此插件必须绑定原生项目，仅可在已授权的项目内使用。" :
+        device ? "此执行环境不支持隔离。更换执行环境后可使用无项目派工与个人对话。" :
         "绑定支持隔离的执行环境后，可开启派工和对话共享。"
       update()
     },

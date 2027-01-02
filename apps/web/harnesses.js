@@ -1,3 +1,4 @@
+import { modelField, nativeProblem, pluginLabels } from "./plugin-config.js"
 import { h, hint, select } from "./ui.js"
 
 const status = {
@@ -7,9 +8,7 @@ const status = {
   unavailable: ["不可用", "请检查安装和执行权限"],
   missing: ["未安装", "请在设备上安装命令行工具"],
 }
-export const harnessState = item => item?.id === "bamboo" && item.status === "unavailable"
-  ? ["不可用", "请检查 Bamboo 版本是否支持 acp --isolated"]
-  : status[item?.status] ?? status.unavailable
+export const harnessState = item => status[item?.status] ?? status.unavailable
 export const authHint = "“可选”表示通过本机检测。账号授权与额度请在设备上确认。"
 
 // Devices registered before discovery exposed just one fixed execution target.
@@ -48,7 +47,8 @@ export function bindings(board, { includeRestricted = false } = {}) {
     const repo = device?.git && board.repositories?.find(r=>r.id===device.git.repository)
     if (repo && (repo.base!==device.git.base || !repo.deviceIds.includes(device.id))) continue
     const harness = harnessFor(device, bot.harnessId)
-    if (harness?.status === "ready" && (!bot.mcp?.length || harness.supportsMcp))
+    if (harness?.status === "ready" && !nativeProblem(harness) && (!bot.modelId || modelField(harness)) &&
+        (!bot.mcp?.length || harness.supportsMcp))
       result.set(bot.id, { ...bot, device, harness, projectSkills:bot.projectSkills?.map(ref => ({
         ...ref, name:board.projectSkills?.find(item=>item.id===ref.id)?.versions.find(v=>v.revision===ref.revision)?.name,
       })) })
@@ -70,7 +70,7 @@ export function inventory(device) {
       return h("li", { "data-harness": item.id, "data-status": item.status },
         h("div", "harness-name", h("strong", "", item.name),
           item.id === device.defaultHarnessId && h("small", "", "默认"),
-          item.supportsMcp && h("small", "", "MCP"),
+          pluginLabels(item).map(text => h("small", "", text)),
           item.version && h("code", "", item.version)),
         h("div", "harness-status", help && h("span", "", help),
           h("span", "harness-signal", label)))

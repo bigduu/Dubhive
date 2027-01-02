@@ -1,4 +1,5 @@
 import { badge, button, choice, filterBox, h, hint, icon, select, warning } from "./ui.js"
+import { nativeProblem, pluginLabels } from "./plugin-config.js"
 import { executionLocation } from "./execution-location.js"
 import { authHint, harnessFor, harnessPicker, harnessState } from "./harnesses.js"
 
@@ -67,7 +68,7 @@ export function chooseRuntime(ctx, options) {
         h("span", "grow", h("strong", "", item.name), item.version && h("code", "", item.version),
           item.id && item.id === device.defaultHarnessId && h("small", "", "设备默认"),
           h("span", "runtime-detail", usable
-            ? [device.git ? "仅 Git 工作流" : "常规工单", item.supportsMcp && "支持 MCP"].filter(Boolean).join(" · ")
+            ? [device.git ? "仅 Git 工作流" : "常规工单", ...pluginLabels(item)].join(" · ")
             : help)),
         !usable && h("span", "runtime-status", label), input)
       return { row, usable, keywords: [device.name, environment(device), owner || "", item.id, item.name].join(" ").toLowerCase() }
@@ -192,8 +193,8 @@ export function runtimeSettings(board, { bot, source, state, grants, onChange })
   function configure() {
     const device = current()
     target.replaceChildren(location)
-    onChange(device)
     if (!device) {
+      onChange(null)
       resources.replaceChildren(origin?.deviceId && !devices.some(d => d.id === origin.deviceId)
         ? warning("原设备已撤销。请重新选择，或稍后绑定执行环境。")
         : bot?.deviceId ? warning("确认保存将解除原设备绑定，清空设备本地 Skill 和 MCP。其他 Skill 保留。")
@@ -208,21 +209,26 @@ export function runtimeSettings(board, { bot, source, state, grants, onChange })
       same && origin.skills.some(x => x.id === s.id && x.version === s.version),
       { index, name: s.name, detail: s.id + " · v" + s.version }))
     const scope = h("div", "agent-scope")
-    function updateMcp() {
+    function updatePlugin() {
       const harness = harnessFor(device, picker?.lastChild.value)
       state.deviceId = device.id
       state.harnessId = picker?.lastChild.value
+      onChange(device, harness)
       const original = bot && same && harnessFor(device, bot.harnessId)?.id === harness?.id
       const servers = harness?.supportsMcp ? device.mcp.map((m, index) =>
         authorized("mcp", JSON.stringify([device.id, "mcp", harness.id, m.id, m.tools]),
           !!original && bot.mcp.some(x => x.id === m.id && JSON.stringify(x.tools) === JSON.stringify(m.tools)),
           { index, name: m.name, detail: m.tools.join("、") })) : []
-      scope.replaceChildren(servers.length ? grantList("MCP 连接", servers, "每个连接将开放列出的整组工具。")
+      const problem = nativeProblem(harness)
+      scope.replaceChildren(problem && hint(board.workspace
+        ? "仅支持项目内执行。授权给项目后，请在执行设备详情中绑定原生项目。"
+        : problem + "。保存后，请在本项目的执行设备详情中完成绑定。") || "",
+        servers.length ? grantList("MCP 连接", servers, "每个连接将开放列出的整组工具。")
         : hint(!harness ? "请选择可用执行端，原绑定不会自动切换。" : harness.supportsMcp
           ? "MCP · 设备尚未登记连接。" : "MCP · 当前执行端不支持附加连接。"))
     }
-    if (picker) picker.onchange = updateMcp
-    updateMcp()
+    if (picker) picker.onchange = updatePlugin
+    updatePlugin()
     availability.replaceChildren(online(device))
     resources.replaceChildren(h("div", "agent-runtime-info",
       h("div", "row", icon("device"), h("div", "grow", h("strong", "", picker ? device.name : device.harness),

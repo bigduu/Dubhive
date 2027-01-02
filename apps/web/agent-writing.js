@@ -1,6 +1,7 @@
 import { button, h, hint } from "./ui.js"
 import { proposal } from "./agent-builder.js"
 import { contextRoot } from "./workspace-context.js"
+import { nativeProblem } from "./plugin-config.js"
 import { harnessFor } from "./harnesses.js"
 
 export function agentWriting(ctx, runtime, fields, model) {
@@ -42,7 +43,7 @@ export function agentWriting(ctx, runtime, fields, model) {
       device.git || device.legacyGit ? "请更换为普通执行环境。" :
       ctx.workspace && !device.sharedProjects ? "请接入支持独立工作目录的 Client。" :
       !device.online ? "执行设备离线，请连接后重试。" :
-      harness?.status !== "ready" ? "请选择可用执行端。" : ""
+      harness?.status !== "ready" ? "请选择可用执行端。" : nativeProblem(harness)
     const next = reason ? null : {...selection, modelId:model().trim()}
     if (JSON.stringify(target) !== JSON.stringify(next)) {
       target = next

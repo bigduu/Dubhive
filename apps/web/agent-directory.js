@@ -1,5 +1,6 @@
 import { avatar, button, empty, h, hint, icon, stamp, tool } from "./ui.js"
 import { executionLocation } from "./execution-location.js"
+import { nativeProblem } from "./plugin-config.js"
 import { harnessFor, harnessState, bindings } from "./harnesses.js"
 import { settingsButton } from "./routing-settings.js"
 import { versionOf } from "./skills.js"
@@ -41,7 +42,7 @@ function records(board) {
     const harness = harnessFor(device, bot.harnessId)
     const usable = !bot.missingBinding && bound.has(bot.id)
     const status = !bot.deviceId ? "待绑定" : !device || device.revoked ? "授权已撤销"
-      : harness?.status !== "ready" ? harnessState(harness)[0] : !usable ? "需重新绑定"
+      : harness?.status !== "ready" ? harnessState(harness)[0] : !usable ? nativeProblem(harness) || "需重新绑定"
       : device.online ? "设备在线" : "设备离线"
     const runs = (histories.get(bot.id) ?? []).reverse()
     const current = runs.find(a => a.status==="running") ?? runs.find(a => activity.has(a.status))
@@ -95,10 +96,11 @@ function detail(ctx, r, studio, connect, back) {
   const { board:b, can } = ctx
   const { bot, device, harness, usable } = r
   const manage = can("manage") && !bot.shared && bot.canEdit!==false
+  const native = !device?.revoked && nativeProblem(harness)
   const bind = () => b.devices.some(d=>!d.revoked) ? studio({ bot }) : connect(bot.id)
   const dispatch = usable && bot.canInvoke !== false && !device.git && can("dispatch") && !b.intake?.paused
   const note = device?.repositoryUnavailable ? "本机仓库批准已变更，请到项目 Git 仓库重新绑定，再保存关联工作流。" : bot.missingBinding ? "共享资源已撤销。请重新选择执行环境、Skill 和 MCP 并保存。" : !usable ? !bot.deviceId ? "绑定设备和执行端后才能派工。"
-    : device?.revoked ? "原设备已撤销，请重新绑定。" : harnessState(harness)[1] || "请重新核对执行端和 MCP 授权。"
+    : device?.revoked ? "原设备已撤销，请重新绑定。" : native ? native + "。请联系项目管理员在执行设备详情中设置。" : harnessState(harness)[1] || "请重新核对执行端和 MCP 授权。"
     : device.git ? "此设备只接收 Git 工作流中的任务。" : b.intake?.paused ? "项目已暂停接单。"
     : !device.online ? "设备离线，派工后将等待设备上线。" : ""
   const fact = (name, value) => value && h("div","",h("dt","",name),h("dd","",value))
@@ -106,7 +108,8 @@ function detail(ctx, r, studio, connect, back) {
     h("div","agent-top",button("全部智能体","back",back,"quiet","agent-back"),h("span","grow"),
       manage && tool("复制智能体","copy",()=>studio({ source:bot, after:(fresh,id)=>open(fresh,id) })),
       manage && tool("编辑智能体","edit",()=>studio({ bot })),
-      !usable && manage && button("绑定设备","device",bind,"primary","agent-bind"),
+      native ? can("manage") && button("设置原生项目","folder",()=>ctx.openResource("devices","device",device.id),"primary","agent-native-project") :
+        !usable && manage && button("绑定设备","device",bind,"primary","agent-bind"),
       dispatch && ctx.openChat && button("发起对话","chat",()=>ctx.openChat(bot.id),"light","agent-chat"),
       dispatch && button("新建工单","plus",()=>ctx.createTicketForAgent(bot.id),"primary","agent-ticket")),
     h("header","agent-identity",avatar(bot),h("div","grow",

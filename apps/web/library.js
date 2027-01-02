@@ -2,7 +2,8 @@ import { grants, findResource, deviceFor, prerequisite, targets, memberTargets, 
 import { agentActivity } from "./agent-activity.js"
 import { avatar, button, empty, h, hint, icon, submit, tool } from "./ui.js"
 import { picker } from "./picker.js"
-import { inventory } from "./harnesses.js"
+import { harnessFor, inventory } from "./harnesses.js"
+import { nativeProblem } from "./plugin-config.js"
 import { receipt } from "./command.js"
 
 const kinds = {
@@ -27,7 +28,16 @@ function marker(item) {
 
 const fact = (name,value) => value && h("div","",h("dt","",name),h("dd","",value))
 
+function workspaceUse(board, item) {
+  if (item.kind !== "bot") return {}
+  const bot = item.canEdit && board.library.bots.find(b => b.id === item.id)
+  const device = bot && board.library.devices.find(d => d.id === bot.deviceId)
+  const projectOnly = device && nativeProblem(harnessFor(device, bot.harnessId))
+  return { projectOnly, chat: !projectOnly && (item.allowChat || device?.sharedProjects) }
+}
+
 function summary(board,item) {
+  const { projectOnly } = workspaceUse(board, item)
   const access = item.canEdit && item.kind==="bot" && board.library.bots.find(b=>b.id===item.id)?.access
   const scope = access?.mode==="members" ? ["所有者", ...access.memberIds.map(id=>(board.library.members ?? board.users).find(u=>u.id===id)?.name || "不可用成员")].join("、") :
     item.personal ? "仅所有者" : access ? "全部派工成员" : ""
@@ -44,8 +54,9 @@ function summary(board,item) {
       item.kind === "bot" && item.canEdit && fact("模型",item.modelId || "执行端默认"),
       item.kind === "bot" && item.canInvoke && [fact("状态",state(item)),
         fact("工作空间派工",item.workspaceShared ? "已授权" : "仅自己")],
-      item.kind === "bot" && item.canEdit && fact("工作空间派工",item.workspaceShared ? "按调用范围共享" : "仅自己"),
-      item.kind === "bot" && (item.canEdit || item.allowChat || item.canInvoke) && fact("无项目对话", item.allowChat ? "按调用范围共享" : "仅所有者"),
+      projectOnly ? fact("使用范围","仅限已绑定原生项目的项目") :
+        item.kind === "bot" && item.canEdit && fact("工作空间派工",item.workspaceShared ? "按调用范围共享" : "仅自己"),
+      !projectOnly && item.kind === "bot" && (item.canEdit || item.allowChat || item.canInvoke) && fact("无项目对话", item.allowChat ? "按调用范围共享" : "仅所有者"),
       chips("Skill",item.skills), chips("MCP",item.mcp), chips("工具",item.tools)))
 }
 
@@ -204,7 +215,7 @@ function detail(ctx,item) {
     grant.canRevoke && h("button",{type:"button",className:"quiet","data-revoke":grant.id,
       onclick:()=>revoke(ctx,item,grant)},"撤销授权")))
   const actions=[
-    item.kind==="bot" && (item.allowChat || (item.canEdit && board.library.devices.find(d=>d.id===item.deviceId)?.sharedProjects)) &&
+    workspaceUse(board,item).chat &&
       button("开始对话","chat",()=>personalChat(ctx,item),"light","library-chat"),
     item.canEdit && ["bot","skill"].includes(item.kind) &&
       button("编辑","edit",()=>ctx.libraryCreate(item.kind,item),"light","library-edit"),
@@ -274,7 +285,7 @@ function agentProfile(ctx,topbar,item) {
   document.title=item.name+" · 智能体 · Dubhive"
   const bot=item.canEdit && b.library.bots.find(row=>row.id===item.id)
   const runnable=!item.imported && b.library.runnable.includes(item.id)
-  const talk=item.allowChat || (bot && b.library.devices.some(d=>d.id===item.deviceId && d.sharedProjects))
+  const { chat:talk, projectOnly } = workspaceUse(b,item)
   const edit=()=>ctx.libraryCreate("bot",item)
   const settings=()=>detail(ctx,item)
   const grant=targets(b,item).length
@@ -282,7 +293,7 @@ function agentProfile(ctx,topbar,item) {
   topbar.append(h("strong","truncate",item.name),h("span","grow"))
   if (talk) topbar.append(tool("开始对话","chat",()=>personalChat(ctx,item),"profile-chat"))
   if (bot) topbar.append(tool("编辑智能体","edit",edit,"profile-edit"))
-  if (runnable && ctx.can("dispatch")) topbar.append(button("新建工单","plus",()=>ctx.createTicketForAgent(item.id),"primary","profile-create-ticket"))
+  if (!projectOnly && runnable && ctx.can("dispatch")) topbar.append(button("新建工单","plus",()=>ctx.createTicketForAgent(item.id),"primary","profile-create-ticket"))
   const access=bot?.access?.mode==="members"?"指定成员":bot?.access?.mode==="private"?"仅自己":"全部派工成员"
   const group=(title,items)=>h("section","agent-part",h("h3","row",h("span","grow",title+" · "+items.length),
     button("管理","edit",()=>ctx.libraryCreate("bot",item,title==="MCP"?"mcp":"skills"),"quiet")),items.length ? h("div","agent-chips",items.map(t=>h("span","",t))) : hint("尚未配置 "+title))
@@ -300,7 +311,7 @@ function agentProfile(ctx,topbar,item) {
           fact("状态",state(item)),fact("所有者",owner(b,item)),fact("设备",item.deviceName),
           fact("执行端",item.harness),bot && fact("模型",item.modelId || "执行端默认"),
           bot && fact("调用范围",access),!item.imported && fact("无项目派工",runnable ? "可使用" : "不可用"),
-          bot && fact("版本",version(item))),item.problem && hint(item.problem)),
+          bot && fact("版本",version(item))),projectOnly && hint("仅限项目内使用。授权后，请在项目的执行设备详情中绑定原生项目。"),item.problem && hint(item.problem)),
         bot && button("全部设置","display",edit,"agent-setting"),
         (bot || visible.length>0) && h("section","agent-part agent-grant-list",
           h("h3","row",h("span","grow","项目授权 · "+visible.length),grant>0 && tool("授权到项目","plus",()=>authorize(ctx,item),"profile-grant")),

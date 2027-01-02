@@ -1,6 +1,7 @@
 import { badge, block, button, empty, h, hint, icon, stamp } from "./ui.js"
 import { executionLocation } from "./execution-location.js"
 import { activeClients, clientKey } from "./client-groups.js"
+import { nativeProjects } from "./native-projects.js"
 import { inventory } from "./harnesses.js"
 
 const available = d=>d.revoked ? [] : d.harnesses?.filter(x=>x.status==="ready").map(x=>x.name) ?? [d.harness]
@@ -43,6 +44,7 @@ export function devicesPage(ctx, { pair, download, revoke, studio }) {
           d.refreshId ? hint("已请求重新发现 · 等待 Client 空闲") :
           button("重新发现执行端","refresh",refresh,"light","refresh-harnesses"),
           d.refreshedAt && hint("上次刷新 "+stamp(d.refreshedAt))),
+        nativeProjects(ctx,d),
         d.botOnly && hint("下方仅展示当前智能体授权的工具，其他智能体的配置请在各自详情中查看。"),
         h("h3","","本地 Skill"),links(d.skills,skill=>button([skill.name,badge(skill.version)],"skill",
           ()=>ctx.openResource("skills","skill",d.id+"/"+skill.id),"skill-history")),

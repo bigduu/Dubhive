@@ -4,6 +4,22 @@
 
 **建议将 `dubhive` 做成单独下载的 CLI。一个用 Bun 构建的 JavaScript 可执行文件包含注册命令和常驻 Client。用户在网页上给 Bot 派工，本机 Client 通过 ACP 把本轮任务交给 Agent。** 当前版本使用项目页生成的 `connect` 命令。可在同一设备上选择不同的执行端，每条工单会话有独立目录，返工可在原会话继续。实际命令、支持的适配器与限制见[接入说明](../../README.zh-CN.md#自动发现与会话隔离)。下文保留后续产品设计。
 
+## 原生项目
+
+执行端可以提供自己的项目空间。DubHive 的 Workspace 智能体可以复用，每个项目分别绑定，Git 仓库和工作目录仍单独授权。
+
+1. 在已登记的设备运行 `dubhive status`。只有表示“原生项目可选”或“需要原生项目”的执行端才支持绑定。自动发现模式可以运行 `dubhive harnesses --refresh` 重新探测。
+2. 项目管理员打开该项目的运行时详情，找到“原生项目”，选中插件后复制登记命令。请设备所有者在对应的 Client 配置下执行，替换原生项目 ID 和公开名称。
+3. 等待 Client 同步，在同一页面选择已登记的名称，保存绑定。普通成员只能看到绑定状态。无项目工单和个人对话不会继承项目绑定。
+
+```sh
+dubhive native-projects add --project "$PROJECT_UUID" --plugin "$PLUGIN_ID" --native "$NATIVE_ID" --name "$LABEL"
+dubhive native-projects list
+dubhive native-projects remove --key "$GRANT_KEY"
+```
+
+同一 Client 配置下，同一个插件的同一原生项目只能授权给一个 DubHive 项目。原生 ID 存在本机，登记清单仅同步项目、插件、公开名称和随机授权编号。设备所有者可用最后一条命令撤销授权，项目管理员也可以在页面解除绑定。绑定变化后必须开启新会话。协议说明见 [Agent Kit](kits.md#agent-kit)。
+
 ## 1　从用户的角度看
 
 假设已有一台 Dubhive Server。办公室 Mac 安装了 Bamboo、Codex 和 Claude Code。用户希望项目能用其中两种。
